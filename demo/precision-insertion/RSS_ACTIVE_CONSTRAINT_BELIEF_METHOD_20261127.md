@@ -491,6 +491,16 @@ as the paper contribution. The proposed model must expose contact counterpart,
 constraint activation and model-form uncertainty as structured latent
 variables and improve likelihood/calibration on held-out compositions.
 
+The first explicit diagnostic now implements those variables as a global
+contact HMM plus a probabilistic predicate-activation DAG. On beta held-out
+sequences it raises macro contact recall from 88.98% to 94.31%, movable-
+neighbour recall from 69.57% to 95.65%, and reduces contact NLL from 0.1642 to
+0.1583 relative to independent geometry emissions. Contact-only top-1 falls
+from 95.15% to 93.83% and activation Brier slightly worsens, so this is not yet
+the proposed method or R2 evidence. It establishes a useful structured floor:
+the learned model must condition transitions and emissions on geometry,
+motion and contact response while calibrating their joint uncertainty.
+
 `precision_layer.physical_observation` is the real-data bridge. It converts a
 native MV-GoTrack CAD-frame pose journal and, when available, measured Franka
 controller traces into the same deployment-visible observation sequence. It

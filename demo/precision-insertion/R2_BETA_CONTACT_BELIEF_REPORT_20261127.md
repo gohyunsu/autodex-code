@@ -83,6 +83,9 @@ python scripts/precision_layer/train_geometry_contact_history_baseline.py \
 python scripts/precision_layer/train_geometry_contact_history_baseline.py \
   /tmp/precision_observations_beta /tmp/beta_contact_history_without_wrench \
   --exclude-wrench --seed 4 --epochs 120 --hidden-size 32
+
+python scripts/precision_layer/export_structured_graph_beliefs.py \
+  /tmp/precision_observations_beta /tmp/beta_structured_graph
 ```
 
 ## 4. Contact support
@@ -186,6 +189,36 @@ both weaker and less stable than explicit known-geometry association on this
 diagnostic. This falsifies the simpler novelty claim that adding force history
 to a shared sequence encoder is sufficient for transferable precision.
 
+### 5.3 First structured contact and activation belief
+
+A third diagnostic replaces unconstrained recurrent state with explicit latent
+variables. Contact counterpart is a causal categorical Bayes filter over
+`none`, `goal`, `boundary`, and `movable_neighbour`. One global transition
+matrix is estimated from training sequences with Dirichlet smoothing. The
+known-geometry emission power is selected from `{0.5, 1, 2, 4}` using only
+training class-balanced NLL. Separately, a probabilistic forward pass over the
+declared predicate/stage DAG exports activation probabilities without a named-
+task phase machine. Task, case, stage and predicate IDs are not model features;
+renaming stage and predicate IDs leaves the numerical belief unchanged.
+
+| Contact metric | Independent geometry emission | Structured contact belief |
+| --- | ---: | ---: |
+| all-waypoint top-1 | 0.9246 | **0.9501** |
+| macro recall | 0.8898 | **0.9431** |
+| all-waypoint NLL | 0.1642 | **0.1583** |
+| contact-only top-1 | **0.9515** | 0.9383 |
+| contact-only NLL | 0.2358 | **0.1982** |
+| movable-neighbour recall | 0.6957 | **0.9565** |
+
+The result is informative rather than conclusive. Explicit temporal contact
+state substantially improves minority-class association, macro recall and
+likelihood, while losing 1.32 percentage points of contact-only top-1. The
+probabilistic activation graph also slightly worsens active-state Brier from
+0.00196 to 0.00269. It therefore demonstrates that the proposed representation
+has useful structure, not that R2 has passed. The next model must learn
+geometry-conditioned transition/observation uncertainty and calibrate the
+joint margin/contact/activation posterior rather than using one global HMM.
+
 ## 6. Evidence boundary and next experiment
 
 R2-beta still does not pass R2:
@@ -194,9 +227,8 @@ R2-beta still does not pass R2:
   or calibrated tracker posteriors;
 - the wrench comes from primitive MuJoCo contacts, not a calibrated robot and
   wrist force/torque sensor;
-- contact identity truth exists and implicit history baselines have learned it,
-  but the proposed explicit graph belief has not;
-- no explicit graph/contact belief estimator has been trained;
+- a first explicit graph/contact filter exists, but its global transition and
+  analytic emission models are not the proposed learned, calibrated belief;
 - nominal policies remain trajectory corruption classes rather than
   independently implemented upstream policies.
 
@@ -205,7 +237,7 @@ The next estimator experiment must compare, under the same beta histories:
 1. Gaussian pose belief;
 2. the completed geometry/history GRU with and without wrench;
 3. geometry-conditioned contact association without learned history;
-4. proposed graph-structured active-constraint belief;
+4. the first structured filter and the proposed learned graph belief;
 5. privileged contact/state oracle.
 
 Only if the proposed estimator reduces false-safe error and improves
