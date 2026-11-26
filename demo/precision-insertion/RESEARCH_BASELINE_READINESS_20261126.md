@@ -17,7 +17,7 @@ already been completed.
 | Direct VLA baseline | No OpenVLA/pi0/Octo/direct action-model source, checkpoint, demonstration dataset or execution adapter was found in the relevant local projects.  Existing Qwen/Gemini code is a read-only VLM checker/grounder, not a VLA policy. | none | **not implemented** |
 | Task A: cylindrical insertion | Key/socket geometry, calibration/runtime assets, modular execution and proprioceptive simulation task exist. | Existing results were produced under different start-state and success protocols. | **hardware available; common protocol not yet run** |
 | Task B: constrained passage/placement | No frozen physical geometry, direction (placement versus extraction), target distribution or success detector was found. | none | **not specified** |
-| Shared episode record | Existing precision runtime writes detailed implementation-specific attempt records; the proprioception project writes its own evaluator reports. | No method-neutral record existed.  `config/research_episode.schema.json` now defines one without changing either runtime. | **schema specified; adapters pending** |
+| Shared episode record | Existing precision runtime writes detailed implementation-specific attempt records; the proprioception project writes its own evaluator reports. | `config/research_episode.schema.json` defines the common record. `precision_insertion/research_episode.py` now exports finalized visual attempts without relabeling unknown outcomes; the proprioception and VLA adapters remain pending. | **visual adapter validated; other method adapters pending** |
 
 ## 2. Evidence boundary by method
 
@@ -96,6 +96,37 @@ These are experimental definitions, not implementation failures:
 4. Choose primary clearance values and held-out target poses.
 5. Define the matched observation set for the direct VLA.
 6. Declare equal demonstration/interaction budgets or report them explicitly.
+
+### 3.1 Visual episode export
+
+One finalized visual attempt can be normalized without changing the source
+record:
+
+```bash
+python3 scripts/precision_layer/export_visual_research_episode.py \
+  ATTEMPT_DIR \
+  --method-family geometry_conditioned_inference \
+  --method-name legacy_sam_half_ellipse_xy \
+  --method-version 2026-10 \
+  --split development \
+  --target-pose-id fixed_socket_2026-10 \
+  --visibility partial \
+  --attachment tabletop_pick \
+  --end-effector "Inspire Hand" \
+  --output /tmp/research_episode.json
+```
+
+The method family/name/version are mandatory because the adapter cannot infer
+whether a historical visual attempt used endpoint heuristics or MV-GoTrack.
+It refuses an attempt whose insertion outcome is still unknown.  Manual and
+VLM labels remain separate, and the current cylinder success definition
+explicitly states that `inside_socket` does not independently prove 20 mm
+physical depth.
+
+The adapter and common schema were validated on the NAS episodes
+`attempt_3c8ff1b830d347a2b8c45aa7ae1a5363` (human/VLM positive) and
+`attempt_3a18d70727a14fe1a7be58cf8ce8e8a5` (human/VLM negative).  These are
+development records, not a controlled baseline comparison.
 
 ## 4. Recommended execution order
 
