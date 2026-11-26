@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://snuvclab.org/schemas/constraint-compiler-sample-v1.json",
+  "title": "Constraint compiler evaluation sample",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "sample_id", "instruction", "scene_entities", "oracle_program_path", "predicted_program_path"],
+  "properties": {
+    "schema": {"const": "precision_constraint_compiler_sample_v1"},
+    "sample_id": {"type": "string", "minLength": 1},
+    "instruction": {"type": "string", "minLength": 1},
+    "scene_entities": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["entity_id", "role"],
+        "properties": {
+          "entity_id": {"type": "string", "minLength": 1},
+          "role": {"enum": ["manipulated", "target", "environment", "robot", "tool", "other"]}
+        }
+      }
+    },
+    "oracle_program_path": {"type": "string", "minLength": 1},
+    "predicted_program_path": {"type": "string", "minLength": 1}
+  }
+}

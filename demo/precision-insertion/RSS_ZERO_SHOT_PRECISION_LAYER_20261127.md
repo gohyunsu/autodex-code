@@ -6,6 +6,8 @@ Relation to the cylinder thesis: separate scientific claim and apparatus
 
 Detailed estimator, controller and VLA interfaces are specified in
 `RSS_ACTIVE_CONSTRAINT_BELIEF_METHOD_20261127.md`.
+The exact semantic compiler prompt, validation boundary and independent metrics
+are frozen in `VLA_CONSTRAINT_COMPILER_PROTOCOL_20261127.md`.
 The nearest-work overlap and explicit no-go tests are maintained in
 `RSS_NOVELTY_STRESS_TEST_20261127.md`.
 

@@ -56,7 +56,7 @@ cross-manifestation real evidence.
 | R3: decision value of belief | matched controllers and action/time budgets | posterior-aware controller beats point-state MPC and implicit recurrent residual | missing |
 | R4: policy-agnostic zero-shot transfer | at least three upstream interfaces with one policy class held out | the same frozen layer improves planner, imitation/diffusion and held-out VLA/policy class | missing |
 | R5: real modular benchmark | reproducible manifestations spanning at least four constraint motifs | tolerance sweeps, violation metrology and complete episode evidence without test-task updates | missing |
-| R6: semantic compiler | language/scene to constraint-program model | graph-generation error separated from execution error; frozen executor unchanged | optional final stage; missing |
+| R6: semantic compiler | language/scene to constraint-program model | graph-generation error separated from execution error; frozen executor unchanged | evaluation schema, frozen vocabulary validation and graph/entity scorer implemented; model outputs, direct-VLA baseline and physical compiled-program execution missing |
 
 ## 3. Dependency order
 
