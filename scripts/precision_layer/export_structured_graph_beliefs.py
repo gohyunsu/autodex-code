@@ -49,6 +49,12 @@ def main() -> int:
         "--entity-motion-mode",
         choices=("full", "vision_only", "contact_only"), default="full",
         help="Ablate pose measurements or contact transitions.")
+    parser.add_argument(
+        "--entity-motion-transition-model",
+        choices=("action_vector", "contact_normal"),
+        default="action_vector",
+        help=("Map contact action directly or project it into the local "
+              "interaction normal before predicting entity motion."))
     args = parser.parse_args()
     output = args.output_directory.expanduser().resolve()
     if output.exists() and any(output.iterdir()):
@@ -68,7 +74,9 @@ def main() -> int:
         calibrate_disturbance_on_validation=(
             args.calibrate_disturbance_on_validation),
         continuous_entity_motion=args.continuous_entity_motion,
-        entity_motion_mode=args.entity_motion_mode)
+        entity_motion_mode=args.entity_motion_mode,
+        entity_motion_transition_model=(
+            args.entity_motion_transition_model))
     samples_path = output / "belief_samples.jsonl"
     samples_path.write_text(
         "".join(json.dumps(sample, sort_keys=True) + "\n"

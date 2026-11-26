@@ -34,12 +34,13 @@ def main() -> int:
     parser.add_argument("--test-count", type=int, default=6)
     parser.add_argument("--physics-steps-per-waypoint", type=int, default=5)
     parser.add_argument(
-        "--contact-profile", choices=("alpha", "beta", "gamma"),
+        "--contact-profile", choices=("alpha", "beta", "gamma", "epsilon"),
         default="alpha",
         help=("alpha preserves the original kinematic corpus; beta adds "
               "role-balanced native contacts; gamma additionally separates "
               "pre-contact alignment from contact and creates development "
-              "support for active contact/disturbance outcomes"))
+              "support for active contact/disturbance outcomes; epsilon adds "
+              "progressive contact motion for dynamics identifiability"))
     args = parser.parse_args()
 
     output = args.output_dir
@@ -134,10 +135,21 @@ def main() -> int:
             "multiple_independent_nominal_policy_implementations",
             "calibrated_contact_sensor_and_robot_dynamics_models",
         ]
-    else:
+    elif args.contact_profile == "gamma":
         schema = "precision_physics_corpus_gamma_v1"
         claim_scope = (
             "procedural_primitive_mujoco_joint_belief_support_corpus")
+        missing = [
+            "validated_mesh_geometry_generators",
+            "observation_and_calibration_corruptions",
+            "multiple_independent_nominal_policy_implementations",
+            "calibrated_contact_sensor_and_robot_dynamics_models",
+            "full_SE3_contact_and_constraint_transitions",
+        ]
+    else:
+        schema = "precision_physics_corpus_epsilon_v1"
+        claim_scope = (
+            "procedural_primitive_mujoco_progressive_contact_support_corpus")
         missing = [
             "validated_mesh_geometry_generators",
             "observation_and_calibration_corruptions",

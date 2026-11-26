@@ -69,6 +69,77 @@ def test_sequence_can_render_noisy_environment_entity_hypotheses():
         assert "movable_neighbour" in identities
 
 
+def test_environment_blackout_is_contiguous_deterministic_and_label_free():
+    case, scene, trajectory = _inputs()
+    case["program"]["entities"].append({
+        "entity_id": "movable_neighbour",
+        "role": "environment",
+        "geometry": None,
+        "state_source": "online_estimate",
+    })
+    trajectory["positions_m"] = [
+        [0.01 * index, 0.0, 0.1] for index in range(8)]
+    environment = [{
+        "entity_positions_m": {
+            "movable_neighbour": [0.1 + 0.001 * index, 0.0, 0.1],
+        },
+    } for index in range(8)]
+    config = ObservationGeneratorConfig(
+        seed=19,
+        view_count=2,
+        include_environment_entities=True,
+        environment_entity_blackout_count=1,
+        environment_entity_blackout_length_samples=3,
+    )
+
+    first = build_observation_sequence(
+        case=case, scene=scene, trajectory=trajectory,
+        program=case["program"], config=config,
+        environment_trace=environment)
+    second = build_observation_sequence(
+        case=case, scene=scene, trajectory=trajectory,
+        program=case["program"], config=config,
+        environment_trace=environment)
+
+    assert first == second
+    missing = [
+        sample["sample_index"] for sample in first["samples"]
+        if "movable_neighbour" not in {
+            item["entity_id"]
+            for item in sample["vision"]["entity_hypotheses"]}]
+    assert len(missing) == 3
+    assert missing == list(range(missing[0], missing[0] + 3))
+
+
+def test_environment_blackout_configuration_must_leave_visible_support():
+    config = ObservationGeneratorConfig(
+        include_environment_entities=True,
+        environment_entity_blackout_count=2,
+        environment_entity_blackout_length_samples=3,
+    )
+    case, scene, trajectory = _inputs()
+    case["program"]["entities"].append({
+        "entity_id": "movable_neighbour",
+        "role": "environment",
+        "geometry": None,
+        "state_source": "online_estimate",
+    })
+    environment = [
+        {"entity_positions_m": {"movable_neighbour": [0.1, 0.0, 0.1]}},
+        {"entity_positions_m": {"movable_neighbour": [0.1, 0.0, 0.1]}},
+    ]
+
+    try:
+        build_observation_sequence(
+            case=case, scene=scene, trajectory=trajectory,
+            program=case["program"], config=config,
+            environment_trace=environment)
+    except ValueError as error:
+        assert "leave at least one visible sample" in str(error)
+    else:
+        raise AssertionError("invalid blackout support was accepted")
+
+
 def test_generator_writes_auditable_corpus_without_reading_label_contents(
         tmp_path, monkeypatch):
     case, scene, trajectory = _inputs()

@@ -95,12 +95,37 @@ def disturbance_entity_bindings(
     return result
 
 
+def _contact_motion_feature(
+    action: np.ndarray,
+    payload_position: np.ndarray | None,
+    entity_position: np.ndarray | None,
+    transition_model: str,
+) -> np.ndarray | None:
+    """Return the task-free action component that can move a contact entity."""
+
+    if transition_model == "action_vector":
+        return action
+    if transition_model != "contact_normal":
+        raise ValueError(
+            "entity transition model must be action_vector or contact_normal")
+    if payload_position is None or entity_position is None:
+        return None
+    direction = entity_position - payload_position
+    norm = float(np.linalg.norm(direction))
+    if norm <= 1e-9:
+        return None
+    normal = direction / norm
+    closing = max(float(action @ normal), 0.0)
+    return closing * normal
+
+
 def fit_contact_entity_motion(
     training_sequences: Sequence[
         tuple[Mapping, Mapping, Sequence[Mapping]]],
     *,
     contact_identities: Sequence[str],
     variance_floor_m2: float = 1e-8,
+    transition_model: str = "action_vector",
 ) -> dict:
     """Fit one shared contact-action translation factor from train only."""
 
@@ -108,6 +133,9 @@ def fit_contact_entity_motion(
         raise ValueError("training sequences cannot be empty")
     if not math.isfinite(variance_floor_m2) or variance_floor_m2 <= 0:
         raise ValueError("variance_floor_m2 must be finite and positive")
+    if transition_model not in {"action_vector", "contact_normal"}:
+        raise ValueError(
+            "transition_model must be action_vector or contact_normal")
     numerator = 0.0
     denominator = 0.0
     contact_residuals = []
@@ -120,26 +148,38 @@ def fit_contact_entity_motion(
             raise ValueError("training observation/label length mismatch")
         for entity_id in sorted(set(bindings.values())):
             previous = None
+            previous_payload = None
             for sample, label in zip(observation["samples"], labels):
                 measurement = fuse_entity_se3(
                     sample.get("vision") or {}, entity_id)
+                payload_measurement = fuse_entity_se3(
+                    sample.get("vision") or {}, "payload")
                 action = _optional_translation_action(sample)
                 if measurement is None:
                     previous = None
+                    previous_payload = (
+                        None if payload_measurement is None
+                        else payload_measurement[0][:3])
                     continue
                 current = measurement[0][:3]
                 if previous is not None and action is not None:
                     delta = current - previous
+                    feature = _contact_motion_feature(
+                        action, previous_payload, previous, transition_model)
                     in_contact = (
                         label["native_contact"]["identity"] == entity_id)
-                    if in_contact and float(action @ action) > 1e-12:
-                        numerator += float(delta @ action)
-                        denominator += float(action @ action)
+                    if (in_contact and feature is not None and
+                            float(feature @ feature) > 1e-12):
+                        numerator += float(delta @ feature)
+                        denominator += float(feature @ feature)
                         contact_transitions += 1
                     elif not in_contact:
                         free_residuals.append(delta)
                         free_transitions += 1
                 previous = current
+                previous_payload = (
+                    None if payload_measurement is None
+                    else payload_measurement[0][:3])
     if contact_transitions == 0 or denominator <= 0:
         raise ValueError(
             "training observations lack visible bound-entity contact motion")
@@ -150,19 +190,31 @@ def fit_contact_entity_motion(
         bindings = disturbance_entity_bindings(program, contact_identities)
         for entity_id in sorted(set(bindings.values())):
             previous = None
+            previous_payload = None
             for sample, label in zip(observation["samples"], labels):
                 measurement = fuse_entity_se3(
                     sample.get("vision") or {}, entity_id)
+                payload_measurement = fuse_entity_se3(
+                    sample.get("vision") or {}, "payload")
                 action = _optional_translation_action(sample)
                 if measurement is None:
                     previous = None
+                    previous_payload = (
+                        None if payload_measurement is None
+                        else payload_measurement[0][:3])
                     continue
                 current = measurement[0][:3]
                 if previous is not None and action is not None and (
                         label["native_contact"]["identity"] == entity_id):
-                    contact_residuals.append(
-                        current - previous - gain * action)
+                    feature = _contact_motion_feature(
+                        action, previous_payload, previous, transition_model)
+                    if feature is not None:
+                        contact_residuals.append(
+                            current - previous - gain * feature)
                 previous = current
+                previous_payload = (
+                    None if payload_measurement is None
+                    else payload_measurement[0][:3])
     contact_variance = max(
         float(np.mean(np.asarray(contact_residuals) ** 2)),
         variance_floor_m2)
@@ -172,6 +224,7 @@ def fit_contact_entity_motion(
     return {
         "schema": "precision_shared_contact_entity_motion_v1",
         "contact_action_translation_gain": float(gain),
+        "transition_model": transition_model,
         "contact_process_variance_m2": contact_variance,
         "free_process_variance_m2": free_variance,
         "rotation_process_variance_rad2": 1e-6,
@@ -236,6 +289,8 @@ def predict_entity_motion_sequence(
         parameters.get("use_contact_transition", True))
     use_pose_measurements = bool(
         parameters.get("use_pose_measurements", True))
+    transition_model = str(
+        parameters.get("transition_model", "action_vector"))
     entity_states = {
         entity_id: {
             "reference": _initial_entity_position(scene, entity_id),
@@ -244,15 +299,24 @@ def predict_entity_motion_sequence(
         }
         for entity_id in sorted(set(bindings.values()))}
     output = []
+    previous_payload_position = None
     for sample, contact in zip(samples, contact_beliefs):
         action = _optional_translation_action(sample)
         action = np.zeros(3) if action is None else action
+        payload_measurement = fuse_entity_se3(
+            sample.get("vision") or {}, "payload")
         beliefs = {}
         for predicate_id, entity_id in bindings.items():
             state = entity_states[entity_id]
             probability_contact = float(contact[entity_id])
+            feature = _contact_motion_feature(
+                action,
+                previous_payload_position,
+                state["reference"] + state["mean"][:3],
+                transition_model)
+            feature = np.zeros(3) if feature is None else feature
             predicted_motion = (
-                probability_contact * gain * action
+                probability_contact * gain * feature
                 if use_contact_transition else np.zeros(3))
             state["mean"][:3] += predicted_motion
             state["covariance"][:3] += free_variance
@@ -260,7 +324,7 @@ def predict_entity_motion_sequence(
                 state["covariance"][:3] += (
                     probability_contact * contact_variance +
                     probability_contact * (1.0 - probability_contact) *
-                    (gain * action) ** 2)
+                    (gain * feature) ** 2)
             state["covariance"][3:] += rotation_variance
 
             measurement = fuse_entity_se3(
@@ -294,4 +358,8 @@ def predict_entity_motion_sequence(
                 "bound_entity_contact_probability": probability_contact,
             }
         output.append(beliefs)
+        if payload_measurement is not None:
+            previous_payload_position = payload_measurement[0][:3]
+        elif previous_payload_position is not None:
+            previous_payload_position = previous_payload_position + action
     return output

@@ -1,0 +1,65 @@
+{
+  "claim_scope": "synthetic_occluded_interaction_falsification_only_not_R2_or_physical_evidence",
+  "contact_support": {
+    "contact_action_translation_gain": 0.2707015640333347,
+    "contact_motion_transitions_train": 69,
+    "free_motion_transitions_train": 369,
+    "held_out_occluded_bound_contact_samples": 56,
+    "held_out_occluded_bound_contact_violations": 37,
+    "transition_model": "contact_normal"
+  },
+  "corpus": {
+    "blackout_count_per_sequence": 2,
+    "blackout_length_samples": 8,
+    "blackout_schedule_reads_privileged_labels": false,
+    "estimator_manifest_sha256": "f62cf78086aaf38bdd47f334eef5d877e9a99a60cb3eece8516ecced13b6b6b0",
+    "physics_profile": "epsilon_progressive_interaction"
+  },
+  "matched_test_metrics": {
+    "binary_calibrated": {
+      "false_alarm": 0.04870872834259562,
+      "false_safe": 0.03623422840504691,
+      "margin_mae": 2.188525669019729,
+      "violation_brier": 0.04638628132798267,
+      "violation_ece": 0.054472879079238916
+    },
+    "contact_normal_full_calibrated": {
+      "false_alarm": 0.032690421706440015,
+      "false_safe": 0.0459398252992559,
+      "margin_mae": 1.3861052164254006,
+      "violation_brier": 0.04536810155162858,
+      "violation_ece": 0.04986889388082977
+    },
+    "contact_normal_vision_only_calibrated": {
+      "false_alarm": 0.032690421706440015,
+      "false_safe": 0.04755742478162407,
+      "margin_mae": 1.3924584064446117,
+      "violation_brier": 0.04614419348834671,
+      "violation_ece": 0.05013944716223003
+    }
+  },
+  "occluded_bound_contact": {
+    "calibrated_full": {
+      "false_safe": 1.0,
+      "margin_nll": 2.043132681907464,
+      "violation_brier": 0.4167736457868695
+    },
+    "calibrated_vision_only": {
+      "false_safe": 1.0,
+      "margin_nll": 2.3706731098011997,
+      "violation_brier": 0.4450367810337724
+    },
+    "uncalibrated_full": {
+      "false_alarm": 0.7368421052631579,
+      "false_safe": 0.0,
+      "violation_brier": 0.23166938920886074
+    },
+    "uncalibrated_vision_only": {
+      "false_alarm": 0.7368421052631579,
+      "false_safe": 0.24324324324324326,
+      "violation_brier": 0.2653387790484571
+    }
+  },
+  "passes_R2": false,
+  "schema": "precision_r2_epsilon_occluded_interaction_summary_v1"
+}

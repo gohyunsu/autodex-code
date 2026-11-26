@@ -29,6 +29,12 @@ def main() -> int:
     parser.add_argument("--include-environment-entities", action="store_true")
     parser.add_argument(
         "--environment-entity-dropout-probability", type=float, default=0.0)
+    parser.add_argument(
+        "--environment-entity-blackout-count", type=int, default=0,
+        help=("Number of independently seeded contiguous environment-entity "
+              "blackouts per sequence. The schedule never reads labels."))
+    parser.add_argument(
+        "--environment-entity-blackout-length-samples", type=int, default=0)
     parser.add_argument("--sample-period-s", type=float, default=0.02)
     args = parser.parse_args()
     import math
@@ -44,6 +50,10 @@ def main() -> int:
             include_environment_entities=args.include_environment_entities,
             environment_entity_dropout_probability=(
                 args.environment_entity_dropout_probability),
+            environment_entity_blackout_count=(
+                args.environment_entity_blackout_count),
+            environment_entity_blackout_length_samples=(
+                args.environment_entity_blackout_length_samples),
             sample_period_s=args.sample_period_s,
         ),
     )

@@ -89,6 +89,8 @@ class ProceduralScene:
     contact_alignment_offset_m: float = 0.0
     contact_penetration_m: float = 0.0005
     movable_contact_dwell_steps: int = 7
+    movable_contact_push_steps: int = 0
+    movable_contact_push_distance_m: float = 0.0
 
 
 def _index(family: str) -> int:
@@ -286,6 +288,57 @@ def _blend_contact_excursion(
     return tuple(tuple(map(float, row)) for row in positions)
 
 
+def _progressive_push_excursion(
+    trajectory: Tuple[Tuple[float, float, float], ...],
+    target: np.ndarray,
+    *,
+    direction_sign: float,
+    push_steps: int,
+    push_distance_m: float,
+) -> Tuple[Tuple[float, float, float], ...]:
+    """Approach, maintain contact while moving, then retract.
+
+    This excites a shared action-to-entity-motion mechanism rather than adding
+    a named task.  The profile is deterministic and appears in every split.
+    """
+
+    if (type(push_steps) is not int or push_steps < 3 or
+            not math.isfinite(push_distance_m) or push_distance_m <= 0 or
+            direction_sign not in {-1.0, 1.0}):
+        raise ValueError("progressive push parameters are invalid")
+    positions = np.asarray(trajectory, dtype=float)
+    ramp_steps = 3
+    required = 2 * ramp_steps + push_steps
+    if required >= len(positions):
+        raise ValueError("trajectory is too short for progressive push")
+    center = int(np.argmin(np.abs(positions[:, 0] - target[0])))
+    start = max(
+        ramp_steps,
+        min(center - push_steps // 2,
+            len(positions) - push_steps - ramp_steps - 1))
+    original = positions.copy()
+
+    for offset in range(ramp_steps):
+        index = start - ramp_steps + offset
+        weight = (offset + 1) / (ramp_steps + 1.0)
+        positions[index] = (1.0 - weight) * original[index] + weight * target
+
+    pushed_target = target.copy()
+    for offset in range(push_steps):
+        fraction = offset / (push_steps - 1.0)
+        position = target.copy()
+        position[1] += direction_sign * push_distance_m * fraction
+        positions[start + offset] = position
+        pushed_target = position
+
+    for offset in range(ramp_steps):
+        index = start + push_steps + offset
+        weight = (offset + 1) / (ramp_steps + 1.0)
+        positions[index] = (
+            (1.0 - weight) * pushed_target + weight * original[index])
+    return tuple(tuple(map(float, row)) for row in positions)
+
+
 def _contact_rich_trajectory(
     trajectory: Tuple[Tuple[float, float, float], ...],
     *,
@@ -298,6 +351,8 @@ def _contact_rich_trajectory(
     alignment_offset_m: float = 0.0,
     penetration_m: float = 0.0005,
     movable_dwell_steps: int = 7,
+    movable_push_steps: int = 0,
+    movable_push_distance_m: float = 0.0,
 ) -> Tuple[Tuple[float, float, float], ...]:
     """Add one role-balanced observable contact excursion.
 
@@ -347,6 +402,12 @@ def _contact_rich_trajectory(
         target[1] = sign * (
             abs(position[1]) - 0.018 - primitive.half_extent_y
             + penetration)
+        if movable_push_steps > 0:
+            return _progressive_push_excursion(
+                trajectory, target,
+                direction_sign=sign,
+                push_steps=movable_push_steps,
+                push_distance_m=movable_push_distance_m)
     else:
         raise ValueError(f"unknown contact role: {role}")
     return _blend_contact_excursion(
@@ -378,15 +439,17 @@ def make_scene(
     contact_alignment_offset_m = 0.0
     contact_penetration_m = 0.0005
     movable_contact_dwell_steps = 7
+    movable_contact_push_steps = 0
+    movable_contact_push_distance_m = 0.0
     if contact_profile == "alpha":
         role = "none"
-    elif contact_profile in {"beta", "gamma"}:
+    elif contact_profile in {"beta", "gamma", "epsilon"}:
         role = (
             _contact_role_for_program(program)
-            if contact_profile == "gamma"
+            if contact_profile in {"gamma", "epsilon"}
             else _contact_role(case["case_id"]))
         neighbour = _separate_neighbour_from_boundaries(neighbour, boxes)
-        if contact_profile == "gamma":
+        if contact_profile in {"gamma", "epsilon"}:
             contact_tolerances = _tolerances_for_type(
                 program, "required_contact")
             disturbance_tolerances = _tolerances_for_type(
@@ -398,14 +461,22 @@ def make_scene(
                 0.003,
                 1.5 * max(disturbance_tolerances, default=0.0))
             movable_contact_dwell_steps = 11
+            if contact_profile == "epsilon":
+                movable_contact_push_steps = 9
+                movable_contact_push_distance_m = max(
+                    0.012,
+                    4.0 * max(disturbance_tolerances, default=tolerance))
         trajectory = _contact_rich_trajectory(
             trajectory, role=role, primitive=primitive, goal=goal,
             boundary_boxes=boxes, neighbour=neighbour,
             alignment_offset_m=contact_alignment_offset_m,
             penetration_m=contact_penetration_m,
-            movable_dwell_steps=movable_contact_dwell_steps)
+            movable_dwell_steps=movable_contact_dwell_steps,
+            movable_push_steps=movable_contact_push_steps,
+            movable_push_distance_m=movable_contact_push_distance_m)
     else:
-        raise ValueError("contact_profile must be alpha, beta, or gamma")
+        raise ValueError(
+            "contact_profile must be alpha, beta, gamma, or epsilon")
     return ProceduralScene(
         case_id=case["case_id"],
         partition=case["partition"],
@@ -424,6 +495,8 @@ def make_scene(
         contact_alignment_offset_m=contact_alignment_offset_m,
         contact_penetration_m=contact_penetration_m,
         movable_contact_dwell_steps=movable_contact_dwell_steps,
+        movable_contact_push_steps=movable_contact_push_steps,
+        movable_contact_push_distance_m=movable_contact_push_distance_m,
     )
 
 
@@ -467,7 +540,7 @@ def build_model(scene: ProceduralScene):
     if scene.contact_profile == "alpha":
         payload_attributes["mocap"] = "true"
     payload = ET.SubElement(world, "body", **payload_attributes)
-    if scene.contact_profile in {"beta", "gamma"}:
+    if scene.contact_profile in {"beta", "gamma", "epsilon"}:
         # A mocap body has no generalized coordinates. MuJoCo therefore does
         # not instantiate contacts between it and another static body, even
         # though geometric distance queries remain valid. R2-beta needs

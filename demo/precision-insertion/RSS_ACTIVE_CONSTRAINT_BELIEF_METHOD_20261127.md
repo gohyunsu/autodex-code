@@ -613,3 +613,16 @@ not evidence for contact adaptation. A publishable multimodal method must add
 value specifically during occluded interaction intervals and must be verified
 against evaluation-only real metrology. See
 `R2_DELTA_CONTINUOUS_ENTITY_BELIEF_DIAGNOSTIC_20261127.md`.
+
+R2-epsilon makes the missing interaction support explicit. Contiguous entity
+blackouts are sampled independently of physical labels, while a progressive
+contact profile excites repeated relative motion and a contact-normal
+transition projects action into an instantaneous interaction frame. The raw
+model recovers more occluded-contact violations than vision-only, but a shared
+scalar validation calibrator suppresses the rare-context signal; after
+calibration both models remain false-safe on every violating held-out
+occluded-contact sample. This rejects both “more random dropout” and “one
+global contact gain” as sufficient solutions. The next belief must condition
+its uncertainty/calibration on observation availability and contact context,
+without using task IDs, and beat a matched raw-history estimator. See
+`R2_EPSILON_OCCLUDED_INTERACTION_DIAGNOSTIC_20261127.md`.

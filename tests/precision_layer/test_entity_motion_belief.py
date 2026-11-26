@@ -17,6 +17,7 @@ from precision_layer.procedural_mujoco import (
     simulate_observable_environment_trace,
     simulate_payload_sensor_trace,
 )
+from precision_layer.structured_graph_belief import score_entity_motion_support
 
 
 def test_continuous_entity_motion_tracks_and_propagates_bound_entity():
@@ -76,3 +77,44 @@ def test_continuous_entity_motion_tracks_and_propagates_bound_entity():
     assert all(
         not row[predicate_id]["measurement_used"]
         for row in contact_predictions)
+
+
+def test_entity_motion_support_metrics_separate_occluded_contact_samples():
+    def sample(index, *, visible, contact, probability, violated, margin):
+        return {
+            "sample_id": f"case:waypoint_{index:04d}",
+            "prediction": {"predicate_beliefs": [{
+                "predicate_id": "disturbance",
+                "probability_violation": probability,
+                "normalized_margin_mean": margin + 0.1,
+                "normalized_margin_std": 0.2,
+                "entity_motion_belief": {
+                    "entity_id": "neighbour",
+                    "measurement_used": visible,
+                },
+            }]},
+            "truth": {
+                "predicates": [{
+                    "predicate_id": "disturbance",
+                    "active": True,
+                    "violated": violated,
+                    "normalized_margin": margin,
+                }],
+                "contact_identity": contact,
+            },
+        }
+
+    metrics = score_entity_motion_support([
+        sample(0, visible=True, contact="none", probability=0.1,
+               violated=False, margin=0.5),
+        sample(1, visible=False, contact="neighbour", probability=0.8,
+               violated=True, margin=-0.4),
+        sample(2, visible=False, contact="none", probability=0.2,
+               violated=False, margin=0.2),
+    ])
+
+    assert metrics["visible"]["count"] == 1
+    assert metrics["occluded"]["count"] == 2
+    assert metrics["occluded_bound_contact"]["count"] == 1
+    assert metrics["occluded_bound_contact"]["false_safe"] == 0.0
+    assert metrics["subset_assignment_uses_evaluation_labels_only"] is True

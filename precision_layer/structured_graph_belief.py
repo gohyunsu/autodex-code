@@ -796,6 +796,86 @@ def predict_contact_coupled_sequence(
     return predictions
 
 
+def score_entity_motion_support(samples: Sequence[Mapping]) -> dict:
+    """Score disturbance belief by visibility/contact evaluation subsets.
+
+    The subset assignment uses privileged labels only after predictions have
+    been frozen. It is evaluation metadata and never enters the estimator.
+    """
+
+    records = []
+    for sample in samples:
+        truth = {
+            item["predicate_id"]: item
+            for item in sample["truth"]["predicates"]}
+        contact_identity = sample["truth"]["contact_identity"]
+        for belief in sample["prediction"]["predicate_beliefs"]:
+            entity = belief.get("entity_motion_belief")
+            if entity is None:
+                continue
+            predicate_truth = truth[belief["predicate_id"]]
+            if not predicate_truth["active"]:
+                continue
+            probability = float(belief["probability_violation"])
+            margin_mean = float(belief["normalized_margin_mean"])
+            margin_std = max(
+                float(belief["normalized_margin_std"]), 1e-6)
+            margin_truth = float(predicate_truth["normalized_margin"])
+            records.append({
+                "probability": probability,
+                "violated": int(predicate_truth["violated"]),
+                "margin_mean": margin_mean,
+                "margin_std": margin_std,
+                "margin_truth": margin_truth,
+                "visible": bool(entity["measurement_used"]),
+                "bound_contact": (
+                    contact_identity == entity["entity_id"]),
+            })
+
+    def score(subset: Sequence[Mapping]) -> dict:
+        count = len(subset)
+        if count == 0:
+            return {"count": 0}
+        probabilities = np.asarray(
+            [item["probability"] for item in subset], dtype=np.float64)
+        labels = np.asarray(
+            [item["violated"] for item in subset], dtype=np.float64)
+        means = np.asarray(
+            [item["margin_mean"] for item in subset], dtype=np.float64)
+        stds = np.asarray(
+            [item["margin_std"] for item in subset], dtype=np.float64)
+        truth = np.asarray(
+            [item["margin_truth"] for item in subset], dtype=np.float64)
+        positives = labels == 1.0
+        negatives = ~positives
+        gaussian_nll = (
+            0.5 * np.log(2.0 * math.pi * stds ** 2) +
+            0.5 * ((truth - means) / stds) ** 2)
+        return {
+            "count": count,
+            "positive_count": int(positives.sum()),
+            "violation_brier": float(np.mean((probabilities - labels) ** 2)),
+            "false_safe": (
+                float(np.mean(probabilities[positives] < 0.5))
+                if positives.any() else None),
+            "false_alarm": (
+                float(np.mean(probabilities[negatives] >= 0.5))
+                if negatives.any() else None),
+            "margin_mae": float(np.mean(np.abs(means - truth))),
+            "margin_nll": float(np.mean(gaussian_nll)),
+        }
+
+    return {
+        "all_active_disturbance": score(records),
+        "visible": score([item for item in records if item["visible"]]),
+        "occluded": score([item for item in records if not item["visible"]]),
+        "occluded_bound_contact": score([
+            item for item in records
+            if not item["visible"] and item["bound_contact"]]),
+        "subset_assignment_uses_evaluation_labels_only": True,
+    }
+
+
 def train_and_export_structured_belief(
     corpus_root: Path,
     artifact_path: Path,
@@ -810,6 +890,7 @@ def train_and_export_structured_belief(
     calibrate_disturbance_on_validation: bool = False,
     continuous_entity_motion: bool = False,
     entity_motion_mode: str = "full",
+    entity_motion_transition_model: str = "action_vector",
 ) -> tuple[list[dict], dict]:
     """Fit on train, freeze, then export held-out structured beliefs."""
 
@@ -838,6 +919,15 @@ def train_and_export_structured_belief(
     if not continuous_entity_motion and entity_motion_mode != "full":
         raise ValueError(
             "entity_motion_mode ablations require continuous entity motion")
+    if entity_motion_transition_model not in {
+            "action_vector", "contact_normal"}:
+        raise ValueError(
+            "entity_motion_transition_model must be action_vector or "
+            "contact_normal")
+    if (not continuous_entity_motion and
+            entity_motion_transition_model != "action_vector"):
+        raise ValueError(
+            "entity motion transition ablations require continuous entity motion")
     manifest = _json(root / "estimator_manifest.json")
     train_items = [
         item for item in manifest["cases"] if item["partition"] == "train"]
@@ -876,7 +966,8 @@ def train_and_export_structured_belief(
     entity_motion_parameters = (
         fit_contact_entity_motion(
             entity_motion_training_sequences,
-            contact_identities=CONTACT_IDENTITIES)
+            contact_identities=CONTACT_IDENTITIES,
+            transition_model=entity_motion_transition_model)
         if continuous_entity_motion else None)
     if entity_motion_parameters is not None:
         entity_motion_parameters["mode"] = entity_motion_mode
@@ -935,6 +1026,7 @@ def train_and_export_structured_belief(
         "disturbance_validation_calibration": disturbance_calibration,
         "continuous_entity_motion": bool(continuous_entity_motion),
         "entity_motion_mode": entity_motion_mode,
+        "entity_motion_transition_model": entity_motion_transition_model,
         "entity_motion_parameters": entity_motion_parameters,
     }
     artifact_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1026,6 +1118,7 @@ def train_and_export_structured_belief(
         "disturbance_validation_calibration": disturbance_calibration,
         "continuous_entity_motion": bool(continuous_entity_motion),
         "entity_motion_mode": entity_motion_mode,
+        "entity_motion_transition_model": entity_motion_transition_model,
         "entity_motion_parameters": entity_motion_parameters,
         "task_case_stage_or_predicate_ids_as_features": False,
         "prediction_before_evaluation_label_read": True,
@@ -1037,6 +1130,9 @@ def train_and_export_structured_belief(
         "training_cases": [item["case_id"] for item in train_items],
         "evaluation_cases": [item["case_id"] for item in evaluation_items],
         "metrics": score_samples(samples),
+        "entity_motion_support_metrics": (
+            score_entity_motion_support(samples)
+            if continuous_entity_motion else None),
         "claim_scope": (
             "synthetic_contact_coupled_belief_diagnostic_only_not_R2_or_"
             "real_generalization_evidence"

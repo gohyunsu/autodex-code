@@ -30,6 +30,8 @@ class ObservationGeneratorConfig:
     view_dropout_probability: float = 0.1
     include_environment_entities: bool = False
     environment_entity_dropout_probability: float = 0.0
+    environment_entity_blackout_count: int = 0
+    environment_entity_blackout_length_samples: int = 0
     sample_period_s: float = 0.02
 
     def validate(self) -> None:
@@ -46,6 +48,20 @@ class ObservationGeneratorConfig:
         if not 0.0 <= self.environment_entity_dropout_probability <= 1.0:
             raise ValueError(
                 "environment_entity_dropout_probability must be in [0, 1]")
+        if (type(self.environment_entity_blackout_count) is not int or
+                self.environment_entity_blackout_count < 0):
+            raise ValueError(
+                "environment_entity_blackout_count must be a non-negative integer")
+        if (type(self.environment_entity_blackout_length_samples) is not int or
+                self.environment_entity_blackout_length_samples < 0):
+            raise ValueError(
+                "environment_entity_blackout_length_samples must be a "
+                "non-negative integer")
+        if ((self.environment_entity_blackout_count == 0) !=
+                (self.environment_entity_blackout_length_samples == 0)):
+            raise ValueError(
+                "environment entity blackout count and length must both be "
+                "zero or both be positive")
         if not math.isfinite(self.sample_period_s) or self.sample_period_s <= 0:
             raise ValueError("sample_period_s must be finite and positive")
 
@@ -65,6 +81,35 @@ def _write_json(path: Path, value: Mapping) -> None:
 def _case_seed(seed: int, case_id: str) -> int:
     digest = hashlib.sha256(f"{seed}:{case_id}".encode("utf-8")).digest()
     return int.from_bytes(digest[:8], "little")
+
+
+def _contiguous_blackout_indices(
+    *,
+    sample_count: int,
+    interval_count: int,
+    interval_length: int,
+    seed: int,
+) -> frozenset[int]:
+    """Sample non-overlapping blackouts without reading physical labels."""
+
+    if interval_count == 0 and interval_length == 0:
+        return frozenset()
+    if (sample_count < 1 or interval_count < 1 or interval_length < 1 or
+            interval_count * interval_length >= sample_count):
+        raise ValueError(
+            "contiguous blackouts must leave at least one visible sample")
+    candidates = list(range(sample_count - interval_length + 1))
+    random.Random(seed).shuffle(candidates)
+    selected: list[range] = []
+    for start in candidates:
+        candidate = range(start, start + interval_length)
+        if any(set(candidate) & set(existing) for existing in selected):
+            continue
+        selected.append(candidate)
+        if len(selected) == interval_count:
+            return frozenset(index for span in selected for index in span)
+    raise ValueError(
+        "cannot place the requested non-overlapping contiguous blackouts")
 
 
 def _quaternion_from_rotation_vector(vector: Sequence[float]) -> list[float]:
@@ -161,6 +206,23 @@ def build_observation_sequence(
     rng = random.Random(_case_seed(config.seed, case_id))
     declared_entities = {
         entity["entity_id"] for entity in program["entities"]}
+    blackout_by_entity: dict[str, frozenset[int]] = {}
+    if config.include_environment_entities:
+        observed_environment_entities = sorted({
+            str(entity_id)
+            for row in environment_trace
+            for entity_id in row.get("entity_positions_m", {})
+            if entity_id in declared_entities
+        })
+        for entity_id in observed_environment_entities:
+            blackout_by_entity[entity_id] = _contiguous_blackout_indices(
+                sample_count=len(positions),
+                interval_count=config.environment_entity_blackout_count,
+                interval_length=(
+                    config.environment_entity_blackout_length_samples),
+                seed=_case_seed(
+                    config.seed, f"{case_id}:blackout:{entity_id}"),
+            )
     samples = []
     previous = list(map(float, positions[0]))
     for index, raw_position in enumerate(positions):
@@ -180,6 +242,8 @@ def build_observation_sequence(
                     "environment trace entity_positions_m must be an object")
             for entity_id, entity_position in sorted(state.items()):
                 if entity_id not in declared_entities:
+                    continue
+                if index in blackout_by_entity.get(entity_id, frozenset()):
                     continue
                 if rng.random() < config.environment_entity_dropout_probability:
                     continue
@@ -234,15 +298,19 @@ def generate_observation_corpus(
     if physics.get("schema") not in {
             "precision_physics_corpus_alpha_v1",
             "precision_physics_corpus_beta_v1",
-            "precision_physics_corpus_gamma_v1"}:
+            "precision_physics_corpus_gamma_v1",
+            "precision_physics_corpus_epsilon_v1"}:
         raise ValueError("unsupported physics corpus")
     physical_by_id = {item["case_id"]: item for item in physics["cases"]}
     contact_rich = physics.get("schema") in {
         "precision_physics_corpus_beta_v1",
         "precision_physics_corpus_gamma_v1",
+        "precision_physics_corpus_epsilon_v1",
     }
     joint_support = (
-        physics.get("schema") == "precision_physics_corpus_gamma_v1")
+        physics.get("schema") in {
+            "precision_physics_corpus_gamma_v1",
+            "precision_physics_corpus_epsilon_v1"})
     physics_steps = int(physics.get("physics_steps_per_waypoint", 5))
     manifest_cases = []
     for case in index["cases"]:
@@ -298,6 +366,10 @@ def generate_observation_corpus(
         "generator_seed": config.seed,
         "observation_model": {
             "kind": (
+                "synthetic_multientity_pose_with_progressive_contact_epsilon"
+                if (physics.get("schema") ==
+                    "precision_physics_corpus_epsilon_v1" and
+                    config.include_environment_entities) else
                 "synthetic_multientity_pose_with_joint_support_delta"
                 if joint_support and config.include_environment_entities else
                 "synthetic_pose_hypothesis_with_joint_support_gamma"
@@ -312,6 +384,10 @@ def generate_observation_corpus(
                 config.include_environment_entities),
             "environment_entity_dropout_probability": (
                 config.environment_entity_dropout_probability),
+            "environment_entity_blackout_count": (
+                config.environment_entity_blackout_count),
+            "environment_entity_blackout_length_samples": (
+                config.environment_entity_blackout_length_samples),
             "sample_period_s": config.sample_period_s,
             "native_contact_wrench": contact_rich,
         },

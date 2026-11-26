@@ -226,3 +226,29 @@ def test_gamma_environment_trace_exposes_movable_pose_without_margins():
     assert len(trace) == len(scene.trajectory_positions)
     assert not np.allclose(positions[0], positions[-1])
     assert "margin" not in str(trace)
+
+
+def test_epsilon_progressive_push_excites_repeated_entity_motion():
+    cases = generate_cases(GeneratorConfig(
+        seed=9, train_count=6, validation_count=3, test_count=3))
+    case = next(
+        item for item in cases
+        if item["partition"] == "train" and
+        make_scene(
+            item, seed=9,
+            contact_profile="epsilon").contact_role == "movable_neighbour")
+    scene = make_scene(case, seed=9, contact_profile="epsilon")
+    labels = evaluate_scene(scene, physics_steps_per_waypoint=5)
+    trace = simulate_observable_environment_trace(
+        scene, physics_steps_per_waypoint=5)
+    positions = np.asarray([
+        row["entity_positions_m"]["movable_neighbour"]
+        for row in trace])
+
+    assert scene.movable_contact_push_steps >= 3
+    assert scene.movable_contact_push_distance_m > 0
+    assert sum(
+        row["native_contact"]["identity"] == "movable_neighbour"
+        for row in labels) >= scene.movable_contact_push_steps
+    displacements = np.linalg.norm(positions - positions[0], axis=1)
+    assert np.count_nonzero(np.diff(displacements) > 1e-4) >= 6
