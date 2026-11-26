@@ -1,0 +1,48 @@
+{
+  "claim_status": "failed",
+  "diagnostic": "r2_nu_recurrent_predicate_graph_belief",
+  "evaluation_subset": {
+    "count": 56,
+    "name": "occluded_bound_contact",
+    "positive_count": 37
+  },
+  "graph": {
+    "false_alarm_mean": 0.0,
+    "false_alarm_std": 0.0,
+    "false_safe_mean": 0.9351351351351351,
+    "false_safe_std": 0.082421355037713,
+    "margin_mae_mean": 2.1074040923073234,
+    "margin_mae_std": 0.10860698535200565,
+    "margin_nll_mean": 2.0390788619084494,
+    "margin_nll_std": 0.5306730501840905,
+    "violation_brier_mean": 0.26713502714792464,
+    "violation_brier_std": 0.04041611119299621
+  },
+  "no_graph": {
+    "false_alarm_mean": 0.021052631578947368,
+    "false_alarm_std": 0.028827503026587688,
+    "false_safe_mean": 0.7783783783783784,
+    "false_safe_std": 0.22319808456283868,
+    "margin_mae_mean": 2.0632070268988727,
+    "margin_mae_std": 0.1847302773523976,
+    "margin_nll_mean": 2.4024435112363975,
+    "margin_nll_std": 0.9974585534523855,
+    "violation_brier_mean": 0.2659812577836278,
+    "violation_brier_std": 0.052230827953509605
+  },
+  "raw_history_gru_reference": {
+    "false_alarm_mean": 0.5052631579,
+    "false_alarm_std": 0.2699132927,
+    "false_safe_mean": 0.04864864864864865,
+    "false_safe_std": 0.09440134701,
+    "margin_mae_mean": 2.2259658845,
+    "margin_mae_std": 0.2744279499,
+    "margin_nll_mean": 2.1787676793,
+    "margin_nll_std": 0.3191123265,
+    "violation_brier_mean": 0.1751993981,
+    "violation_brier_std": 0.0323552417
+  },
+  "schema": "precision_r2_nu_predicate_graph_diagnostic_v1",
+  "scientific_conclusion": "A permutation-equivariant recurrent predicate graph with a valid categorical-active/conditional-Gaussian-margin joint belief misses nearly all rare occluded-contact violations. Removing graph edges improves recall but remains far below the matched raw-history GRU. R2 remains failed; the current primitive corpus must be replaced by richer graph, entity, contact-mode, and real-observation evidence before another estimator architecture is justified.",
+  "seeds": [0, 1, 2, 3, 4]
+}

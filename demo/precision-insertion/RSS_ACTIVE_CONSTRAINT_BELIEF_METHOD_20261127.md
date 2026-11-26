@@ -675,3 +675,17 @@ mode mixture as the missing ingredient.  The next explicit estimator must
 learn its temporal geometry-conditioned mode posterior jointly from causal
 history while exposing calibrated mode/entity/margin outputs.  See
 `R2_KAPPA_INTERACTION_MODE_DIAGNOSTIC_20261127.md`.
+
+R2-lambda then learns the causal temporal interaction-mode posterior while
+retaining explicit mode/entity/margin outputs.  It improves kappa's margin
+MAE and NLL but still loses to the raw-history GRU on rare violation Brier and
+false alarms.  R2-nu tests a predicate-order-equivariant recurrent graph and a
+proper joint belief `p(active, margin) = p(active) p(margin | active)`.  The
+graph misses `93.51 ± 8.24%` of rare occluded-contact violations, and turning
+off graph edges still misses `77.84 ± 22.32%`.  This rejects both temporal
+distillation and graph structure as sufficient fixes on the current primitive
+corpus.  The next step is an evidence upgrade—variable graph/entity/contact
+mode diversity and real synchronized histories—not another architecture tuned
+to this synthetic rollout.  See
+`R2_LAMBDA_TEMPORAL_MODE_DIAGNOSTIC_20261127.md` and
+`R2_NU_PREDICATE_GRAPH_DIAGNOSTIC_20261127.md`.
