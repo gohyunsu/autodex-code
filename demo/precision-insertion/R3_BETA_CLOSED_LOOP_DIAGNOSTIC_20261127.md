@@ -100,12 +100,16 @@ active-constraint-belief hypothesis because the benchmark still lacks:
 - multiple seeds and tolerance curves; and
 - real-robot evidence.
 
-The immediate next controller experiment should not add a larger residual
-network. It should first use a calibrated belief and short-horizon dynamics so
-that avoiding a current local violation is evaluated against future terminal
-reachability. Point-state, posterior-mean, posterior-aware and recurrent
-controllers must then be retuned on validation separately and compared over
-identical held-out seeds and budgets.
+R3-gamma has now executed the immediate short-horizon diagnostic proposed
+here. A three-step MuJoCo branch improves some posterior-controller terminal
+and goal metrics but still obtains 0/12 strict successes and 100% episodes
+with a hard failure. The next controller experiment must therefore propagate
+contact identity and constraint activation jointly with full SE(3) state,
+rather than adding a larger residual network or a longer pose-only horizon.
+Point-state, posterior-mean, posterior-aware and recurrent controllers must
+then be retuned on validation separately and compared over identical held-out
+seeds and declared compute budgets. See
+`R3_GAMMA_SHORT_HORIZON_DIAGNOSTIC_20261127.md`.
 
 Machine-readable held-out metrics are in
 `research_results/r3_beta_closed_loop_test_20261127/report.json`.

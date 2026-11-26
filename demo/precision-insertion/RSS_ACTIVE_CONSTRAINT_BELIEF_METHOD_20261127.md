@@ -547,3 +547,17 @@ measurement-only updates, unidentifiable propagation intervals,
 proprioception/wrench coverage and compatibility with the existing baselines.
 This audit deliberately cannot turn a tracker point estimate into calibrated
 uncertainty or physical ground truth.
+
+The R3-beta and R3-gamma controller diagnostics now test whether the current
+analytical pose belief has decision value. R3-beta fuses independent synthetic
+views with the generator-consistent covariance and applies one-step chance
+constraints. R3-gamma rolls the same first-step residual candidates through a
+three-step MuJoCo branch that preserves movable-neighbour contact dynamics.
+Both fail the joint-held-out strict-success criterion. The three-step
+posterior branch improves terminal completion and final goal error relative
+to its one-step ablation, but every held-out episode still contains a hard
+failure and the point horizon has lower normalized violation magnitude. These
+negative controls rule out pose particles plus a longer horizon as the method.
+The proposed belief must jointly transition SE(3), contact identity,
+constraint activation and model-form uncertainty before training a residual
+policy.

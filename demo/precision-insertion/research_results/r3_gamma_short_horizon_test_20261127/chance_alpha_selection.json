@@ -1,0 +1,67 @@
+{
+  "candidates": [
+    {
+      "active_hard_normalized_violation_mean": 1.210908689427209,
+      "chance_alpha": 0.1,
+      "episode_any_active_hard_violation_rate": 0.7,
+      "episode_success_rate": 0.3,
+      "final_goal_error_m_mean": 0.0010766798514307318,
+      "terminal_completion_rate": 0.7
+    },
+    {
+      "active_hard_normalized_violation_mean": 1.2177831476703407,
+      "chance_alpha": 0.25,
+      "episode_any_active_hard_violation_rate": 0.7,
+      "episode_success_rate": 0.3,
+      "final_goal_error_m_mean": 0.0010834228171863547,
+      "terminal_completion_rate": 0.7
+    },
+    {
+      "active_hard_normalized_violation_mean": 1.2074496792599838,
+      "chance_alpha": 0.5,
+      "episode_any_active_hard_violation_rate": 0.7,
+      "episode_success_rate": 0.3,
+      "final_goal_error_m_mean": 0.0010916796620857436,
+      "terminal_completion_rate": 0.7
+    },
+    {
+      "active_hard_normalized_violation_mean": 1.2219482803176636,
+      "chance_alpha": 0.75,
+      "episode_any_active_hard_violation_rate": 0.7,
+      "episode_success_rate": 0.3,
+      "final_goal_error_m_mean": 0.0010448897242060656,
+      "terminal_completion_rate": 0.7
+    }
+  ],
+  "claim_scope": "validation_hyperparameter_selection_only_not_test_or_R3_evidence",
+  "schema": "precision_short_horizon_alpha_selection_v1",
+  "selected_chance_alpha": 0.5,
+  "selection_order": [
+    "maximize_episode_success_rate",
+    "minimize_episode_any_active_hard_violation_rate",
+    "maximize_terminal_completion_rate",
+    "minimize_active_hard_normalized_violation_mean",
+    "minimize_final_goal_error_m_mean",
+    "minimize_chance_alpha"
+  ],
+  "shared_configuration_excluding_chance_alpha": {
+    "adaptive_residual_candidate_count": 26,
+    "decision_horizon_steps": 3,
+    "decision_particle_count": 8,
+    "normalized_std_floor": 0.05,
+    "particle_count": 32,
+    "physics_steps_per_action": 5,
+    "process_noise_std_m": 0.0005,
+    "residual_multipliers": [
+      -2.0,
+      -1.0,
+      1.0,
+      2.0
+    ],
+    "seed": 17,
+    "translation_noise_std_m": 0.0015,
+    "view_count": 4,
+    "view_dropout_probability": 0.1
+  },
+  "validation_only": true
+}

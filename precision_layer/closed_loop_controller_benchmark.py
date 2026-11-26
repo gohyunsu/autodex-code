@@ -14,6 +14,7 @@ from collections import defaultdict
 import hashlib
 import math
 from pathlib import Path
+import time
 from typing import Mapping, Sequence
 
 import numpy as np
@@ -33,7 +34,15 @@ from .procedural_mujoco import (
     payload_contact_measurement,
     set_payload_pose,
 )
+from .short_horizon_controller import select_short_horizon_residual_action
 from .structured_graph_belief import ProbabilisticActivationGraph
+
+
+SHORT_HORIZON_MODES = (
+    "map_horizon",
+    "posterior_mean_horizon",
+    "posterior_chance_horizon",
+)
 
 
 def _case_seed(seed: int, case_id: str, mode: str) -> int:
@@ -128,6 +137,81 @@ def _append_tracking_candidate(
     return result
 
 
+def _budgeted_particles(
+    particles: np.ndarray,
+    decision_particle_count: int | None,
+) -> np.ndarray:
+    count = (
+        len(particles)
+        if decision_particle_count is None else decision_particle_count)
+    if type(count) is not int or not 1 <= count <= len(particles):
+        raise ValueError(
+            "decision_particle_count must be between 1 and particle_count")
+    # The iid particle array has a deterministic order under the paired case
+    # seed. Mid-bin indices provide a reproducible budgeted subset without
+    # drawing mode-specific noise.
+    indices = np.floor(
+        (np.arange(count) + 0.5) * len(particles) / count
+    ).astype(int)
+    return particles[indices]
+
+
+def _physics_branch_rollout(
+    model,
+    data,
+    geometry,
+    *,
+    payload_site_id: int,
+    neighbour_site_id: int | None,
+    physics_steps_per_action: int,
+):
+    """Freeze current MuJoCo state and return a reusable branch rollout.
+
+    Every candidate/hypothesis starts from the identical physical state.  The
+    payload pose is replaced by the hypothesis, while the current movable-body
+    state is preserved.  This is a diagnostic known-physics predictor, not a
+    learned deployment dynamics model.
+    """
+
+    import mujoco
+
+    state_spec = mujoco.mjtState.mjSTATE_INTEGRATION
+    state = np.empty(mujoco.mj_stateSize(model, state_spec), dtype=float)
+    mujoco.mj_getState(model, data, state, state_spec)
+    scratch = mujoco.MjData(model)
+
+    def rollout(initial_position: np.ndarray, actions: np.ndarray) -> dict:
+        mujoco.mj_setState(model, scratch, state, state_spec)
+        set_payload_pose(model, scratch, initial_position)
+        mujoco.mj_forward(model, scratch)
+        evaluations = []
+        positions = []
+        for action in actions:
+            current = np.asarray(
+                scratch.site_xpos[payload_site_id], dtype=float).copy()
+            set_payload_pose(model, scratch, current + action)
+            mujoco.mj_forward(model, scratch)
+            for _ in range(physics_steps_per_action):
+                mujoco.mj_step(model, scratch)
+            current = np.asarray(
+                scratch.site_xpos[payload_site_id], dtype=float).copy()
+            neighbour = (
+                None if neighbour_site_id is None
+                else np.asarray(
+                    scratch.site_xpos[neighbour_site_id],
+                    dtype=float).copy())
+            evaluations.append(geometry.evaluate(
+                current, movable_neighbour_position=neighbour))
+            positions.append(current.tolist())
+        return {
+            "final_position": positions[-1],
+            "positions": positions,
+            "evaluations": evaluations,
+        }
+
+    return rollout
+
+
 def _rollout(
     scene,
     *,
@@ -142,6 +226,8 @@ def _rollout(
     view_dropout_probability: float,
     process_noise_std_m: float,
     normalized_std_floor: float,
+    decision_horizon_steps: int = 1,
+    decision_particle_count: int | None = None,
 ) -> dict:
     import mujoco
 
@@ -219,7 +305,46 @@ def _rollout(
                 max(abs(float(value)) for value in residual_multipliers) *
                 residual_scale),
         )
-        if mode == "base_only":
+        decision_started = time.perf_counter()
+        if mode in SHORT_HORIZON_MODES:
+            horizon = min(
+                decision_horizon_steps,
+                len(nominal_positions) - step - 1)
+            horizon_actions = np.diff(
+                nominal_positions[step:step + horizon + 1], axis=0)
+            if mode == "map_horizon":
+                point = component_means[int(np.argmax(component_weights))]
+                states = point[None, :]
+            elif mode == "posterior_mean_horizon":
+                point = np.sum(
+                    component_means * component_weights[:, None], axis=0)
+                states = point[None, :]
+            else:
+                states = _budgeted_particles(
+                    particles, decision_particle_count)
+            weights = np.full(len(states), 1.0 / len(states))
+            decision = select_short_horizon_residual_action(
+                nominal_actions=horizon_actions,
+                residual_candidates=candidates,
+                state_hypotheses=states,
+                hypothesis_weights=weights,
+                target_position=nominal_positions[step + horizon],
+                rollout=_physics_branch_rollout(
+                    model,
+                    data,
+                    geometry,
+                    payload_site_id=payload_site_id,
+                    neighbour_site_id=neighbour_site_id,
+                    physics_steps_per_action=physics_steps_per_action,
+                ),
+                hard_predicate_ids=hard_ids,
+                predicate_active_probabilities=active,
+                chance_alpha=chance_alpha,
+                mode="posterior_chance",
+                goal_scale_m=residual_scale,
+                intervention_scale_m=residual_scale,
+            )
+        elif mode == "base_only":
             decision_mode = "posterior_chance"
             states = particles
             weights = np.full(particle_count, 1.0 / particle_count)
@@ -228,26 +353,33 @@ def _rollout(
             decision_mode = mode
             states = component_means
             weights = component_weights
-        elif mode == "posterior_chance":
+        elif mode in {"posterior_chance", "posterior_chance_one_step"}:
             decision_mode = mode
-            states = particles
-            weights = np.full(particle_count, 1.0 / particle_count)
+            if mode == "posterior_chance_one_step":
+                decision_mode = "posterior_chance"
+                states = _budgeted_particles(
+                    particles, decision_particle_count)
+            else:
+                states = particles
+            weights = np.full(len(states), 1.0 / len(states))
         else:
             raise ValueError(f"unsupported controller mode: {mode}")
-        decision = select_residual_action(
-            nominal_action=nominal_action,
-            residual_candidates=candidates,
-            state_hypotheses=states,
-            hypothesis_weights=weights,
-            target_position=nominal_positions[step + 1],
-            evaluator=evaluate,
-            hard_predicate_ids=hard_ids,
-            predicate_active_probabilities=active,
-            chance_alpha=chance_alpha,
-            mode=decision_mode,
-            goal_scale_m=residual_scale,
-            intervention_scale_m=residual_scale,
-        )
+        if mode not in SHORT_HORIZON_MODES:
+            decision = select_residual_action(
+                nominal_action=nominal_action,
+                residual_candidates=candidates,
+                state_hypotheses=states,
+                hypothesis_weights=weights,
+                target_position=nominal_positions[step + 1],
+                evaluator=evaluate,
+                hard_predicate_ids=hard_ids,
+                predicate_active_probabilities=active,
+                chance_alpha=chance_alpha,
+                mode=decision_mode,
+                goal_scale_m=residual_scale,
+                intervention_scale_m=residual_scale,
+            )
+        decision_elapsed_s = time.perf_counter() - decision_started
         residual = np.asarray(
             decision["selected_residual_action"], dtype=float)
         executed_action = nominal_action + residual
@@ -298,6 +430,9 @@ def _rollout(
             "chance_feasible_candidate_exists": decision[
                 "chance_feasible_candidate_exists"],
             "selected_candidate": decision["selected_candidate"],
+            "decision_horizon_steps": int(
+                decision["selected_candidate"].get("horizon_steps", 1)),
+            "decision_elapsed_s": decision_elapsed_s,
         })
         previous_action = executed_action
 
@@ -329,17 +464,24 @@ def _rollout(
         "chance_feasible_candidate_exists_rate": float(np.mean([
             record["chance_feasible_candidate_exists"]
             for record in records])),
+        "decision_elapsed_s_mean": float(np.mean([
+            record["decision_elapsed_s"] for record in records])),
+        "decision_elapsed_s_p95": float(np.percentile([
+            record["decision_elapsed_s"] for record in records], 95)),
         "maximum_neighbour_displacement_m": maximum_neighbour_displacement,
         "records": records,
     }
 
 
-def _aggregate(episodes: Sequence[Mapping]) -> dict:
+def _aggregate(
+    episodes: Sequence[Mapping],
+    controller_modes: Sequence[str] = CONTROLLER_MODES,
+) -> dict:
     by_mode = defaultdict(list)
     for episode in episodes:
         by_mode[episode["mode"]].append(episode)
     metrics = {}
-    for mode in CONTROLLER_MODES:
+    for mode in controller_modes:
         values = by_mode[mode]
         if not values:
             continue
@@ -364,6 +506,10 @@ def _aggregate(episodes: Sequence[Mapping]) -> dict:
             "chance_feasible_candidate_exists_rate_mean": float(np.mean([
                 item["chance_feasible_candidate_exists_rate"]
                 for item in values])),
+            "decision_elapsed_s_mean": float(np.mean([
+                item["decision_elapsed_s_mean"] for item in values])),
+            "decision_elapsed_s_p95_mean": float(np.mean([
+                item["decision_elapsed_s_p95"] for item in values])),
             "maximum_neighbour_displacement_m_mean": float(np.mean([
                 item["maximum_neighbour_displacement_m"]
                 for item in values])),

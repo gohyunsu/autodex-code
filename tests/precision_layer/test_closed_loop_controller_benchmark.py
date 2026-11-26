@@ -6,6 +6,7 @@ import pytest
 from precision_layer.closed_loop_controller_benchmark import (
     _aggregate,
     _append_tracking_candidate,
+    _budgeted_particles,
     _observe_and_update,
     _rollout,
     select_validation_chance_alpha,
@@ -15,6 +16,14 @@ from precision_layer.procedural_mujoco import make_scene
 
 
 pytest.importorskip("mujoco")
+
+
+def test_budgeted_particles_use_deterministic_mid_bin_subset():
+    particles = np.arange(24, dtype=float).reshape(8, 3)
+
+    selected = _budgeted_particles(particles, 4)
+
+    np.testing.assert_array_equal(selected, particles[[1, 3, 5, 7]])
 
 
 def test_observation_dropout_propagates_previous_executed_action():
@@ -124,6 +133,8 @@ def test_closed_loop_aggregation_keeps_episode_outcomes_separate():
             "final_goal_error_m": 0.002,
             "intervention_norm_m_mean": 0.001,
             "chance_feasible_candidate_exists_rate": 0.75,
+            "decision_elapsed_s_mean": 0.01,
+            "decision_elapsed_s_p95": 0.02,
             "maximum_neighbour_displacement_m": 0.0,
         })
 
