@@ -37,6 +37,30 @@ def test_observation_dropout_propagates_previous_executed_action():
     np.testing.assert_allclose(particles, np.tile([0.11, 0.18, 0.33], (32, 1)))
 
 
+def test_visible_independent_views_form_one_calibrated_gaussian():
+    sigma = 0.002
+    means, weights, particles, visible = _observe_and_update(
+        np.zeros(3),
+        np.zeros(3),
+        np.zeros((1, 3)),
+        np.ones(1),
+        np.zeros((20000, 3)),
+        rng=np.random.default_rng(13),
+        view_count=4,
+        translation_noise_std_m=sigma,
+        view_dropout_probability=0.0,
+        process_noise_std_m=0.0,
+    )
+
+    assert visible == 4
+    assert means.shape == (1, 3)
+    np.testing.assert_allclose(weights, [1.0])
+    np.testing.assert_allclose(
+        np.std(particles, axis=0, ddof=1),
+        [sigma / 2.0] * 3,
+        rtol=0.03)
+
+
 def test_tracking_candidate_recovers_all_axis_error_with_bounded_norm():
     values = _append_tracking_candidate(
         [[0.0, 0.0, 0.0]],

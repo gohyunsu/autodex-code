@@ -32,7 +32,15 @@ completion instead of being mislabelled as violations before completion.
 
 The comparison used the beta primitive corpus, 32 particles, 1.5 mm synthetic
 view noise, 0.5 mm process noise, four views and five MuJoCo substeps per
-action. Chance level was selected only on ten validation cases with the fixed
+action. Because the synthetic views are independent observations with known,
+equal covariance, they are fused into one Gaussian whose mean is the average
+of the visible view measurements and whose covariance is divided by the
+number of visible views. This avoids treating views as alternative pose modes
+and then adding the same observation noise a second time. This calibration is
+valid only for the synthetic generator; it is not evidence that a real
+tracker posterior is calibrated.
+
+Chance level was selected only on ten validation cases with the fixed
 lexicographic rule:
 
 1. maximize episode success;
@@ -44,12 +52,12 @@ lexicographic rule:
 
 | Alpha | Success | Any hard-failure violation | Terminal completion | Normalized violation | Final goal error |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0.10 | 30% | 70% | 60% | 1.251 | 1.644 mm |
-| 0.25 | 30% | 70% | 60% | 1.255 | 1.644 mm |
-| **0.50** | **30%** | **70%** | **60%** | **1.244** | **1.450 mm** |
-| 0.75 | 30% | 70% | 50% | 1.229 | 1.506 mm |
+| 0.10 | 30% | 70% | 60% | 1.130 | 1.201 mm |
+| 0.25 | 30% | 70% | 60% | 1.128 | 1.156 mm |
+| 0.50 | 30% | 70% | 80% | 1.133 | 1.010 mm |
+| **0.75** | **30%** | **70%** | **80%** | **1.124** | **0.998 mm** |
 
-This selects `alpha=0.50`, which is frozen before reading the test result. The
+This selects `alpha=0.75`, which is frozen before reading the test result. The
 machine-readable selection record is
 `research_results/r3_beta_closed_loop_test_20261127/chance_alpha_selection.json`.
 
@@ -61,22 +69,27 @@ constraint composition and upstream policy class.
 | Mode | Strict success | Terminal completion | Any hard-failure violation | Mean normalized violation | Final goal error | Mean max neighbour displacement |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Base only | 0% | **66.67%** | 100% | 6.256 | 2.468 mm | 32.839 mm |
-| MAP point | 0% | 50.00% | 100% | 4.719 | **1.224 mm** | **6.939 mm** |
-| Posterior mean | 0% | 41.67% | 100% | **4.302** | 1.226 mm | 7.084 mm |
-| Posterior chance | 0% | 16.67% | 100% | 4.567 | 2.388 mm | 6.936 mm |
+| MAP point | 0% | 33.33% | 100% | **4.142** | 1.399 mm | 6.818 mm |
+| Posterior mean | 0% | 33.33% | 100% | **4.142** | 1.399 mm | 6.818 mm |
+| Posterior chance | 0% | 41.67% | 100% | 4.169 | **1.200 mm** | **6.681 mm** |
 
 All strict successes are zero. Therefore neither the posterior controller nor
 any baseline passes R3. The adaptive controllers substantially reduce
 neighbour displacement and normalized violation magnitude, but they do not
 eliminate every hard-failure violation and often sacrifice terminal
-completion. Posterior chance also fails to beat posterior mean.
+completion. Posterior chance improves final goal error, neighbour displacement
+and terminal completion relative to posterior mean, but slightly worsens
+normalized violation magnitude and still produces no strict successes. This
+is not sufficient decision-value evidence.
 
 ## Scientific interpretation
 
 This result rejects a weak version of the hypothesis: propagating synthetic
 pose particles through a chance-constrained one-step selector is not by itself
-enough to produce general precision execution. The result does not reject the
-full active-constraint-belief hypothesis because the benchmark still lacks:
+enough to produce general precision execution. Correctly fusing independent
+views narrows the posterior and changes the selected chance level, but does
+not change that conclusion. The result does not reject the full
+active-constraint-belief hypothesis because the benchmark still lacks:
 
 - full SE(3) geometry and rotations;
 - rendered multi-view tracking and calibrated tracker covariance;

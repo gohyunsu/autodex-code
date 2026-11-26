@@ -97,13 +97,16 @@ def _observe_and_update(
             scale=translation_noise_std_m, size=3)
         for _ in visible
     ], dtype=float)
-    weights = np.full(len(means), 1.0 / len(means))
-    components = rng.choice(
-        len(means), size=len(particles), replace=True, p=weights)
-    sampled = means[components] + rng.normal(
-        scale=translation_noise_std_m,
-        size=particles.shape)
-    return means, weights, sampled, len(visible)
+    # Synthetic views are conditionally independent measurements with known,
+    # equal covariance. Their calibrated posterior is a single Gaussian whose
+    # mean is the average and whose variance is sigma^2 / view_count. Treating
+    # views as alternative mixture modes and adding sigma again would double
+    # count observation uncertainty.
+    fused_mean = np.mean(means, axis=0)
+    fused_std = translation_noise_std_m / math.sqrt(len(visible))
+    sampled = fused_mean + rng.normal(
+        scale=fused_std, size=particles.shape)
+    return fused_mean[None, :], np.ones(1), sampled, len(visible)
 
 
 def _append_tracking_candidate(
@@ -531,7 +534,8 @@ def run_closed_loop_benchmark(
         "limitations": [
             "primitive_translation_only_world_not_full_SE3",
             "synthetic_pose_observation_not_rendered_multiview_tracking",
-            "analytical_pose_ensemble_not_proposed_multimodal_belief",
+            "gaussian_fusion_is_calibrated_only_to_the_synthetic_generator",
+            "analytical_gaussian_pose_belief_not_proposed_multimodal_belief",
             "wrench_is_logged_but_not_used_by_the_controller",
             "no_matched_recurrent_residual_baseline",
             "not_real_robot_evidence",
