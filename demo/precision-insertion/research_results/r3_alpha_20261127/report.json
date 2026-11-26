@@ -1,0 +1,77 @@
+{
+  "case_count": 22,
+  "chance_alpha": 0.1,
+  "claim_scope": "R3_interface_and_counterfactual_diagnostic_only_not_R3_or_real_robot_evidence",
+  "corpus_manifest_sha256": "36bd62efa9b49a85937b34e0b366ebeff77a1a6ceb3b49d1ae59d3d32667c73d",
+  "corpus_root": "/tmp/precision_obs_beta_contacttruth2_20261127.0yKj74",
+  "decisions_frozen_before_privileged_labels_opened": true,
+  "limitations": [
+    "one_step_counterfactual_not_closed_loop_rollout",
+    "predicate_activation_for_scoring_is_fixed_to_the_nominal_trace",
+    "static_pose_geometry_does_not_model_contact_or_neighbour_dynamics",
+    "synthetic_pose_hypotheses_not_calibrated_real_tracker_belief",
+    "constraint_ensemble_is_a_baseline_not_the_proposed_estimator"
+  ],
+  "matched_adaptive_modes_share_nominal_action_candidate_and_time_budget": true,
+  "metrics": {
+    "base_only": {
+      "chance_feasible_candidate_exists_rate": 0.16022727272727272,
+      "decision_count": 880,
+      "intervention_norm_m_mean": 0.0,
+      "realized_active_hard_violation_count_mean": 0.55,
+      "realized_any_active_hard_violation_rate": 0.39431818181818185,
+      "realized_normalized_violation_mean": 3.1135490530589363,
+      "target_error_m_mean": 4.486644278714742e-21
+    },
+    "map_point": {
+      "chance_feasible_candidate_exists_rate": 0.6181818181818182,
+      "decision_count": 880,
+      "intervention_norm_m_mean": 0.001538636363636364,
+      "realized_active_hard_violation_count_mean": 0.6602272727272728,
+      "realized_any_active_hard_violation_rate": 0.5409090909090909,
+      "realized_normalized_violation_mean": 3.11461257027308,
+      "target_error_m_mean": 0.0015386363636363642
+    },
+    "posterior_chance": {
+      "chance_feasible_candidate_exists_rate": 0.19886363636363635,
+      "decision_count": 880,
+      "intervention_norm_m_mean": 0.0015164772727272729,
+      "realized_active_hard_violation_count_mean": 0.5477272727272727,
+      "realized_any_active_hard_violation_rate": 0.4602272727272727,
+      "realized_normalized_violation_mean": 3.0173644077012978,
+      "target_error_m_mean": 0.0015164772727272733
+    },
+    "posterior_mean": {
+      "chance_feasible_candidate_exists_rate": 0.7204545454545455,
+      "decision_count": 880,
+      "intervention_norm_m_mean": 0.0010267045454545457,
+      "realized_active_hard_violation_count_mean": 0.4863636363636364,
+      "realized_any_active_hard_violation_rate": 0.4068181818181818,
+      "realized_normalized_violation_mean": 2.9277453216917473,
+      "target_error_m_mean": 0.0010267045454545457
+    }
+  },
+  "observation_model": {
+    "kind": "synthetic_pose_hypothesis_with_native_contact_wrench_beta",
+    "native_contact_wrench": true,
+    "rotation_noise_std_rad": 0.015009831567151233,
+    "sample_period_s": 0.02,
+    "translation_noise_std_m": 0.0015,
+    "view_count": 4,
+    "view_dropout_probability": 0.1
+  },
+  "particle_count": 64,
+  "partitions": [
+    "test",
+    "validation"
+  ],
+  "process_noise_std_m": 0.0005,
+  "residual_multipliers": [
+    -2.0,
+    -1.0,
+    1.0,
+    2.0
+  ],
+  "schema": "precision_controller_diagnostic_v1",
+  "seed": 17
+}
