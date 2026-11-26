@@ -461,6 +461,16 @@ ruled out as the method. The proposed estimator must perform geometry-
 conditioned contact association and graph activation inference, with calibrated
 uncertainty, to justify an active-constraint belief claim.
 
+The first task-ID-free contact-association floor is also implemented. It maps
+the Gaussian payload belief through exact candidate-geometry distances and
+uses native wrench only as evidence of contact existence; native contact
+identity remains evaluation-only. On beta validation/test it reaches 95.2%
+contact-only top-1 accuracy but only 69.6% recall on movable-neighbour contact.
+This is both a strong required baseline and a localized gap: the proposed
+history model must distinguish movable and static counterparts from response
+dynamics while improving calibrated likelihood, rather than merely detecting
+nonzero force.
+
 `precision_layer.physical_observation` is the real-data bridge. It converts a
 native MV-GoTrack CAD-frame pose journal and, when available, measured Franka
 controller traces into the same deployment-visible observation sequence. It

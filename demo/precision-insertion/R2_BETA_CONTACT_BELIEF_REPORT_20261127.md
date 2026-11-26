@@ -67,18 +67,26 @@ python scripts/precision_layer/score_active_constraint_beliefs.py \
 python scripts/precision_layer/train_geometry_history_baseline.py \
   /tmp/precision_observations_beta /tmp/beta_history \
   --seed 4 --epochs 120 --hidden-size 32
+
+python scripts/precision_layer/export_geometry_contact_beliefs.py \
+  /tmp/precision_observations_beta /tmp/beta_geometry_contact.jsonl \
+  --process-noise-mm 0.5
+
+python scripts/precision_layer/score_active_constraint_beliefs.py \
+  /tmp/beta_geometry_contact.jsonl \
+  --output /tmp/beta_geometry_contact_metrics.json
 ```
 
 ## 4. Contact support
 
 | Split | Cases | Declared role observed | Positive-force cases | Positive-force waypoints / waypoints | Observed counterpart support |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Train | 30 | 30 | 30 | 113 / 1,230 | goal, boundary, movable neighbour |
-| Validation | 10 | 10 | 10 | 49 / 410 | goal, boundary, movable neighbour |
-| Test | 12 | 12 | 12 | 152 / 492 | goal, boundary, movable neighbour |
+| Train | 30 | 30 | 30 | 169 / 1,230 | goal, boundary, movable neighbour |
+| Validation | 10 | 10 | 10 | 67 / 410 | goal, boundary, movable neighbour |
+| Test | 12 | 12 | 12 | 148 / 492 | goal, boundary, movable neighbour |
 
 The observation corpus contains 2,132 synchronized synthetic pose/wrench
-waypoints. Exactly 314 have a nonzero native contact wrench. The wrench is a
+waypoints. Exactly 384 have a nonzero native contact wrench. The wrench is a
 six-axis world-frame force/torque on the payload; contact identity remains
 hidden. This makes contact identity and active-constraint inference a genuine
 estimation problem rather than a privileged input.
@@ -107,6 +115,40 @@ active, associate contact evidence with candidate geometric counterparts, and
 calibrate model-form uncertainty while retaining the analytical baseline's
 metric accuracy.
 
+### 5.1 Geometry-conditioned contact association floor
+
+Native contact identity is stored only in privileged waypoint labels as
+`none`, `goal`, `boundary`, or `movable_neighbour`. It never enters the
+observation sequence. A non-learned baseline combines:
+
+- the action-propagated Gaussian payload pose;
+- exact known-geometry distance to each candidate counterpart;
+- the measured six-axis wrench as evidence that contact exists.
+
+When force is present, positive geometric separation in pose-standard-
+deviation units defines a normalized contact likelihood. When force is absent,
+the Gaussian probability of each surface still retains mass near contact, so
+absence of wrench is not treated as proof of separation. No task ID or contact
+label is used at prediction time.
+
+| Contact metric | Result |
+| --- | ---: |
+| all-waypoint top-1 accuracy | 0.9246 |
+| macro recall across four identities | 0.8898 |
+| contact-only top-1 accuracy | 0.9515 |
+| contact-only NLL | 0.2358 |
+| goal recall | 0.9481 |
+| boundary recall | 1.0000 |
+| movable-neighbour recall | 0.6957 |
+| no-contact recall | 0.9156 |
+
+The overall accuracy is inflated by no-contact waypoints, so contact-only and
+macro metrics are mandatory. The remaining errors concentrate on movable
+neighbours versus static boundaries and on geometrically near but force-free
+states. This defines the precise target for history-conditioned contact
+dynamics and active-graph inference. A learned estimator that does not beat
+this baseline cannot support the proposed belief claim.
+
 ## 6. Evidence boundary and next experiment
 
 R2-beta still does not pass R2:
@@ -115,7 +157,7 @@ R2-beta still does not pass R2:
   or calibrated tracker posteriors;
 - the wrench comes from primitive MuJoCo contacts, not a calibrated robot and
   wrist force/torque sensor;
-- contact identity labels are not yet exported as evaluation-only truth;
+- contact identity truth exists but the proposed estimator has not learned it;
 - no explicit graph/contact belief estimator has been trained;
 - nominal policies remain trajectory corruption classes rather than
   independently implemented upstream policies.

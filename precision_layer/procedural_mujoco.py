@@ -8,6 +8,7 @@ composition; it never consumes a human task name.
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 import hashlib
 import math
@@ -240,14 +241,22 @@ def _separate_neighbour_from_boundaries(
 def _blend_contact_excursion(
     trajectory: Tuple[Tuple[float, float, float], ...],
     target: np.ndarray,
+    *,
+    dwell_steps: int = 1,
 ) -> Tuple[Tuple[float, float, float], ...]:
+    if type(dwell_steps) is not int or dwell_steps < 1 or dwell_steps % 2 == 0:
+        raise ValueError("dwell_steps must be a positive odd integer")
     positions = np.asarray(trajectory, dtype=float)
     center = int(np.argmin(np.abs(positions[:, 0] - target[0])))
-    for offset in range(-3, 4):
+    half_dwell = dwell_steps // 2
+    ramp_steps = 3
+    extent = half_dwell + ramp_steps
+    for offset in range(-extent, extent + 1):
         index = center + offset
         if not 0 <= index < len(positions):
             continue
-        weight = 1.0 - abs(offset) / 4.0
+        outside_dwell = max(0, abs(offset) - half_dwell)
+        weight = 1.0 - outside_dwell / (ramp_steps + 1.0)
         positions[index] = (1.0 - weight) * positions[index] + weight * target
     return tuple(tuple(map(float, row)) for row in positions)
 
@@ -295,7 +304,9 @@ def _contact_rich_trajectory(
             + penetration)
     else:
         raise ValueError(f"unknown contact role: {role}")
-    return _blend_contact_excursion(trajectory, target)
+    return _blend_contact_excursion(
+        trajectory, target,
+        dwell_steps=7 if role == "movable_neighbour" else 1)
 
 
 def make_scene(
@@ -506,12 +517,32 @@ def set_payload_pose(
 def payload_contact_wrench(model, data) -> Tuple[float, ...]:
     """Return native contact wrench on payload in world coordinates."""
 
+    return payload_contact_measurement(model, data)["wrench"]
+
+
+def contact_counterpart_family(name: str) -> str:
+    if name.startswith("goal"):
+        return "goal"
+    if name.startswith("boundary"):
+        return "boundary"
+    if name.startswith("movable_neighbour"):
+        return "movable_neighbour"
+    if name.startswith("payload"):
+        return "payload_self"
+    return "other"
+
+
+def payload_contact_measurement(model, data) -> dict:
+    """Return world-frame wrench and non-privileged native contact totals."""
+
     import mujoco
 
     payload_body_id = model.body("payload").id
     payload_center = np.asarray(data.xpos[payload_body_id], dtype=float)
     total_force = np.zeros(3, dtype=float)
     total_torque = np.zeros(3, dtype=float)
+    force_by_identity: Dict[str, float] = defaultdict(float)
+    events_by_identity: Counter[str] = Counter()
     for contact_index in range(data.ncon):
         contact = data.contact[contact_index]
         first_payload = int(model.geom_bodyid[contact.geom1]) == payload_body_id
@@ -529,7 +560,37 @@ def payload_contact_wrench(model, data) -> Tuple[float, ...]:
         total_force += force
         total_torque += torque + np.cross(
             np.asarray(contact.pos, dtype=float) - payload_center, force)
-    return tuple(map(float, np.concatenate((total_force, total_torque))))
+        other_geom = contact.geom1 if second_payload else contact.geom2
+        other_name = model.geom(other_geom).name or f"geom_{other_geom}"
+        identity = contact_counterpart_family(other_name)
+        force_by_identity[identity] += float(np.linalg.norm(force))
+        events_by_identity[identity] += 1
+    return {
+        "wrench": tuple(map(float, np.concatenate((total_force, total_torque)))),
+        "force_by_identity": dict(sorted(force_by_identity.items())),
+        "events_by_identity": dict(sorted(events_by_identity.items())),
+    }
+
+
+def _aggregate_contact_measurements(measurements: Sequence[Mapping]) -> dict:
+    force_by_identity: Dict[str, float] = defaultdict(float)
+    events_by_identity: Counter[str] = Counter()
+    for measurement in measurements:
+        for identity, value in measurement["force_by_identity"].items():
+            force_by_identity[identity] += float(value)
+        events_by_identity.update(measurement["events_by_identity"])
+    candidates = sorted(
+        events_by_identity,
+        key=lambda identity: (
+            -force_by_identity[identity],
+            -events_by_identity[identity],
+            identity),
+    )
+    return {
+        "identity": candidates[0] if candidates else "none",
+        "force_sum_by_identity": dict(sorted(force_by_identity.items())),
+        "event_count_by_identity": dict(sorted(events_by_identity.items())),
+    }
 
 
 def simulate_payload_sensor_trace(
@@ -558,12 +619,12 @@ def simulate_payload_sensor_trace(
         commanded = np.asarray(position_values, dtype=float)
         set_payload_pose(model, data, commanded)
         mujoco.mj_forward(model, data)
-        wrench_candidates = [payload_contact_wrench(model, data)]
+        measurements = [payload_contact_measurement(model, data)]
         for _ in range(physics_steps_per_waypoint):
             mujoco.mj_step(model, data)
-            wrench_candidates.append(payload_contact_wrench(model, data))
+            measurements.append(payload_contact_measurement(model, data))
         wrench = max(
-            wrench_candidates,
+            (measurement["wrench"] for measurement in measurements),
             key=lambda value: float(np.linalg.norm(value[:3])))
         measured = np.asarray(
             data.site_xpos[model.site("payload_frame").id], dtype=float)
@@ -603,8 +664,11 @@ def evaluate_scene(
     satisfied_once: set[str] = set()
     for index, position in enumerate(scene.trajectory_positions):
         set_payload_pose(model, data, position)
+        mujoco.mj_forward(model, data)
+        contact_measurements = [payload_contact_measurement(model, data)]
         for _ in range(physics_steps_per_waypoint):
             mujoco.mj_step(model, data)
+            contact_measurements.append(payload_contact_measurement(model, data))
         evidence = extract_mujoco_evidence(model, data, specification)
         margins = {
             predicate["predicate_id"]: evaluate_predicate(predicate, evidence)
@@ -656,6 +720,8 @@ def evaluate_scene(
             "payload_position_m": list(map(float, position)),
             "active_stage_ids": sorted(active_stages),
             "completed_stage_ids": sorted(completed_stages),
+            "native_contact": _aggregate_contact_measurements(
+                contact_measurements),
             "margins": {
                 predicate_id: {
                     "stage_id": predicate_stage[predicate_id],
@@ -711,6 +777,49 @@ class PoseStateEvaluator:
             predicate["predicate_id"]: evaluate_predicate(predicate, evidence)
             for predicate in self.predicates
         }
+
+
+class ContactDistanceEvaluator:
+    """Reusable known-geometry distance backend for contact association."""
+
+    IDENTITIES = ("goal", "boundary", "movable_neighbour")
+
+    def __init__(self, scene: ProceduralScene):
+        import mujoco
+
+        self._mujoco = mujoco
+        self.model, _ = build_model(scene)
+        self.data = mujoco.MjData(self.model)
+        payload_body_id = self.model.body("payload").id
+        self.payload_geoms = tuple(
+            index for index in range(self.model.ngeom)
+            if int(self.model.geom_bodyid[index]) == payload_body_id)
+        grouped: Dict[str, List[int]] = {
+            identity: [] for identity in self.IDENTITIES}
+        for index in range(self.model.ngeom):
+            name = self.model.geom(index).name or f"geom_{index}"
+            identity = contact_counterpart_family(name)
+            if identity in grouped:
+                grouped[identity].append(index)
+        if not self.payload_geoms or any(not grouped[key] for key in grouped):
+            raise ValueError("contact evaluator requires payload and all counterpart geoms")
+        self.grouped = {
+            key: tuple(values) for key, values in grouped.items()}
+
+    def evaluate(self, payload_position: Sequence[float]) -> Dict[str, float]:
+        set_payload_pose(self.model, self.data, payload_position)
+        self._mujoco.mj_forward(self.model, self.data)
+        result: Dict[str, float] = {}
+        from_to = np.zeros(6, dtype=float)
+        for identity, candidates in self.grouped.items():
+            result[identity] = min(
+                float(self._mujoco.mj_geomDistance(
+                    self.model, self.data, payload_geom, counterpart_geom,
+                    10.0, from_to))
+                for payload_geom in self.payload_geoms
+                for counterpart_geom in candidates
+            )
+        return result
 
 
 def evaluate_pose_state(

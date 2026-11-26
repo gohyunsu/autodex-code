@@ -135,3 +135,13 @@ def test_beta_sensor_trace_exposes_native_wrench_without_contact_identity():
     assert any(math.sqrt(sum(value * value for value in row["wrench"][:3])) > 0
                for row in trace)
     assert "contact_identity" not in str(trace)
+
+
+def test_beta_privileged_labels_include_native_contact_identity():
+    scene = make_scene(_cases()[0], seed=11, contact_profile="beta")
+    labels = evaluate_scene(scene, physics_steps_per_waypoint=5)
+
+    identities = [row["native_contact"]["identity"] for row in labels]
+    assert set(identities) <= {
+        "none", "goal", "boundary", "movable_neighbour"}
+    assert scene.contact_role in identities

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import json
 import math
 from pathlib import Path
@@ -140,6 +141,8 @@ def score_samples(
     active_recalls: List[float] = []
     contact_nlls: List[float] = []
     contact_correct: List[bool] = []
+    contact_labels: List[str] = []
+    contact_predictions: List[str] = []
 
     for sample in samples:
         validate_sample(sample)
@@ -176,6 +179,8 @@ def score_samples(
             contact_nlls.append(-math.log(max(float(probabilities[contact_truth]), 1e-12)))
             best = sorted(probabilities, key=lambda key: (-probabilities[key], key))[0]
             contact_correct.append(best == contact_truth)
+            contact_labels.append(contact_truth)
+            contact_predictions.append(best)
 
     count = len(active_labels)
     physically_violated = [
@@ -184,6 +189,20 @@ def score_samples(
     physically_satisfied = [
         probability for probability, label in
         zip(violation_probabilities, violation_labels) if label == 0]
+    contact_classes = sorted(set(contact_labels))
+    contact_per_class_recall = {
+        identity: (
+            sum(prediction == identity
+                for truth, prediction in zip(
+                    contact_labels, contact_predictions)
+                if truth == identity)
+            / sum(truth == identity for truth in contact_labels))
+        for identity in contact_classes
+    }
+    contact_only_indices = [
+        index for index, truth in enumerate(contact_labels)
+        if truth != "none"]
+    contact_confusion = Counter(zip(contact_labels, contact_predictions))
     return {
         "schema": "precision_active_constraint_belief_metrics_v1",
         "samples": len(samples),
@@ -216,6 +235,26 @@ def score_samples(
             sum(contact_correct) / len(contact_correct) if contact_correct else None),
         "contact_identity_nll": (
             sum(contact_nlls) / len(contact_nlls) if contact_nlls else None),
+        "contact_identity_per_class_recall": (
+            contact_per_class_recall if contact_labels else None),
+        "contact_identity_macro_recall": (
+            sum(contact_per_class_recall.values()) / len(contact_per_class_recall)
+            if contact_per_class_recall else None),
+        "contact_only_samples": len(contact_only_indices),
+        "contact_only_top1_accuracy": (
+            sum(contact_correct[index] for index in contact_only_indices)
+            / len(contact_only_indices) if contact_only_indices else None),
+        "contact_only_nll": (
+            sum(contact_nlls[index] for index in contact_only_indices)
+            / len(contact_only_indices) if contact_only_indices else None),
+        "contact_identity_confusion": ({
+            truth: {
+                prediction: contact_confusion[(truth, prediction)]
+                for prediction in contact_classes
+                if contact_confusion[(truth, prediction)]
+            }
+            for truth in contact_classes
+        } if contact_labels else None),
         "ece_bins": ece_bins,
     }
 

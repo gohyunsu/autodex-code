@@ -55,6 +55,10 @@ def test_scores_explicit_belief_calibration_and_identity():
     assert metrics["active_set_recall_at_true_count"] == 1.0
     assert metrics["contact_identity_top1_accuracy"] == 1.0
     assert metrics["contact_identity_nll"] == pytest.approx(-math.log(0.8))
+    assert metrics["contact_identity_macro_recall"] == 1.0
+    assert metrics["contact_only_top1_accuracy"] == 1.0
+    assert metrics["contact_identity_confusion"] == {
+        "wall_a": {"wall_a": 1}}
 
 
 def test_rejects_missing_predicate_and_degenerate_uncertainty():

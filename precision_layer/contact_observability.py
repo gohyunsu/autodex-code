@@ -15,7 +15,12 @@ from typing import Mapping
 import numpy as np
 
 from .point_state_baseline import _scene
-from .procedural_mujoco import ProceduralScene, build_model, set_payload_pose
+from .procedural_mujoco import (
+    ProceduralScene,
+    build_model,
+    contact_counterpart_family,
+    set_payload_pose,
+)
 
 
 def _json(path: Path) -> dict:
@@ -23,18 +28,6 @@ def _json(path: Path) -> dict:
     if not isinstance(value, dict):
         raise ValueError(f"expected JSON object: {path}")
     return value
-
-
-def _counterpart_family(name: str) -> str:
-    if name.startswith("goal"):
-        return "goal"
-    if name.startswith("boundary"):
-        return "boundary"
-    if name.startswith("movable_neighbour"):
-        return "movable_neighbour"
-    if name.startswith("payload"):
-        return "payload_self"
-    return "other"
 
 
 def inspect_scene_contacts(
@@ -79,7 +72,7 @@ def inspect_scene_contacts(
                 sample_has_contact = True
                 sample_has_positive_force |= magnitude > 0.0
                 maximum_force = max(maximum_force, magnitude)
-                counterparts[_counterpart_family(other)] += 1
+                counterparts[contact_counterpart_family(other)] += 1
         contact_samples += int(sample_has_contact)
         positive_force_samples += int(sample_has_positive_force)
     return {
