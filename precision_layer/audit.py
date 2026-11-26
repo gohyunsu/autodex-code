@@ -37,8 +37,8 @@ def audit_cases(cases: Sequence[Mapping[str, Any]]) -> List[AuditViolation]:
     train_geometry = {case["geometry_family"]: case["case_id"] for case in train}
     train_layout = {case["layout_family"]: case["case_id"] for case in train}
     train_policy = {case["base_policy_class"]: case["case_id"] for case in train}
-    train_predicate_types = {
-        predicate["type"]
+    train_predicate_primitives = {
+        (predicate["type"], predicate["evaluator"])
         for case in train
         for stage in case["program"]["stages"]
         for predicate in stage["predicates"]
@@ -47,17 +47,20 @@ def audit_cases(cases: Sequence[Mapping[str, Any]]) -> List[AuditViolation]:
     for case in tests:
         validate_zero_shot_contract(case["program"])
         contract = case["program"]["generalization_contract"]
-        test_predicate_types = {
-            predicate["type"]
+        test_predicate_primitives = {
+            (predicate["type"], predicate["evaluator"])
             for stage in case["program"]["stages"]
             for predicate in stage["predicates"]
         }
-        unseen_predicates = test_predicate_types - train_predicate_types
+        unseen_predicates = test_predicate_primitives - train_predicate_primitives
         if unseen_predicates:
             violations.append(AuditViolation(
                 "Z5_predicate_vocabulary", case["case_id"], None,
-                "primary Z1--Z4 test contains predicate types absent from train: "
-                + ", ".join(sorted(unseen_predicates)),
+                "primary Z1--Z4 test contains predicate/evaluator primitives "
+                "absent from train: "
+                + ", ".join(
+                    f"{predicate_type}:{evaluator}"
+                    for predicate_type, evaluator in sorted(unseen_predicates)),
             ))
         if contract["geometry"] == "held_out_family" and case["geometry_family"] in train_geometry:
             violations.append(AuditViolation(

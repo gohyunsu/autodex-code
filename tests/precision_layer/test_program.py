@@ -214,6 +214,30 @@ def test_split_audit_rejects_unseen_predicate_type_from_primary_z1_z4_test():
         "Z5_predicate_vocabulary"}
 
 
+def test_split_audit_rejects_unseen_evaluator_for_known_predicate_type():
+    training = {
+        "case_id": "train_a", "partition": "train",
+        "geometry_family": "geometry_a", "layout_family": "layout_a",
+        "base_policy_class": "model_based",
+        "program": make_program(held_out=False),
+    }
+    program = make_held_out_composition()
+    program["stages"][0]["predicates"][0]["evaluator"] = (
+        "novel_neural_clearance_evaluator")
+    held_out = {
+        "case_id": "test_new_evaluator", "partition": "test",
+        "geometry_family": "geometry_b", "layout_family": "layout_b",
+        "base_policy_class": "vla", "program": program,
+    }
+
+    violations = audit_cases([training, held_out])
+    vocabulary = [item for item in violations
+                  if item.axis == "Z5_predicate_vocabulary"]
+    assert len(vocabulary) == 1
+    assert "signed_clearance:novel_neural_clearance_evaluator" in (
+        vocabulary[0].detail)
+
+
 def test_audit_cli_resolves_programs_relative_to_index(tmp_path, capsys):
     train_path = tmp_path / "train_program.json"
     test_path = tmp_path / "test_program.json"
