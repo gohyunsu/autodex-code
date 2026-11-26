@@ -353,6 +353,45 @@ def apply_logit_calibration(probability: float, parameters: Mapping) -> float:
     return exponential / (1.0 + exponential)
 
 
+def apply_disturbance_calibration(
+    probability: float,
+    parameters: Mapping,
+    *,
+    entity_motion_belief: Mapping | None = None,
+) -> float:
+    """Apply a frozen global or observability-conditioned calibration map.
+
+    The conditional map uses only two deployment-visible quantities from the
+    explicit entity belief: whether a pose measurement was available and the
+    posterior probability of contact with the bound entity.  It never reads a
+    task, case, stage, predicate, or evaluation label.
+    """
+
+    schema = parameters.get("schema")
+    calibrated = apply_logit_calibration(probability, parameters)
+    if schema == "precision_shared_logit_calibration_v1":
+        return calibrated
+    if schema != "precision_observability_logit_calibration_v1":
+        raise ValueError("unsupported disturbance calibration schema")
+    if entity_motion_belief is None:
+        raise ValueError(
+            "observability calibration requires an entity-motion belief")
+    measurement_used = entity_motion_belief.get("measurement_used")
+    contact = float(entity_motion_belief.get(
+        "bound_entity_contact_probability"))
+    if type(measurement_used) is not bool or not math.isfinite(contact) or not (
+            0.0 <= contact <= 1.0):
+        raise ValueError("invalid observability calibration context")
+    gate = (1.0 - float(measurement_used)) * contact
+    base = min(max(calibrated, 1e-9), 1.0 - 1e-9)
+    logit = math.log(base / (1.0 - base))
+    transformed = logit + float(parameters["occluded_contact_logit_bias"]) * gate
+    if transformed >= 0:
+        return 1.0 / (1.0 + math.exp(-transformed))
+    exponential = math.exp(transformed)
+    return exponential / (1.0 + exponential)
+
+
 def _binary_ece(
     probabilities: Sequence[float],
     labels: Sequence[int],
@@ -431,6 +470,86 @@ def fit_logit_calibration(
         "brier": float(np.mean(
             (np.asarray(calibrated) - truth) ** 2)),
         "ece": _binary_ece(calibrated, labels),
+    }
+    return parameters
+
+
+def fit_observability_logit_calibration(
+    probabilities: Sequence[float],
+    labels: Sequence[int],
+    measurement_used: Sequence[bool],
+    bound_entity_contact_probabilities: Sequence[float],
+) -> dict:
+    """Fit a validation-only global map plus one observable interaction bias.
+
+    This is deliberately a three-parameter diagnostic.  It first freezes the
+    existing shared scale/bias map and then selects a single additional bias
+    multiplied by ``(not visible) * P(bound contact)``.  It is therefore much
+    lower capacity than entity-, predicate-, task- or case-specific
+    calibration while testing the concrete failure mode exposed by epsilon.
+    """
+
+    if not (len(probabilities) == len(labels) == len(measurement_used) ==
+            len(bound_entity_contact_probabilities)):
+        raise ValueError("observability calibration inputs must align")
+    global_parameters = fit_logit_calibration(probabilities, labels)
+    truth = np.asarray(labels, dtype=np.float64)
+    contact = np.asarray(
+        bound_entity_contact_probabilities, dtype=np.float64)
+    visible = np.asarray(measurement_used)
+    if (visible.dtype != np.bool_ or not np.isfinite(contact).all() or
+            np.any(contact < 0) or np.any(contact > 1)):
+        raise ValueError("invalid observability calibration context")
+    gate = (~visible).astype(np.float64) * contact
+    if not np.any(gate > 0):
+        raise ValueError(
+            "observability calibration requires occluded contact support")
+    global_values = np.asarray([
+        apply_logit_calibration(value, global_parameters)
+        for value in probabilities], dtype=np.float64)
+    base_logits = np.log(
+        np.clip(global_values, 1e-9, 1.0 - 1e-9) /
+        np.clip(1.0 - global_values, 1e-9, 1.0))
+    best = None
+    for bias in np.linspace(-6.0, 6.0, 241):
+        transformed = base_logits + bias * gate
+        predicted = np.where(
+            transformed >= 0,
+            1.0 / (1.0 + np.exp(-transformed)),
+            np.exp(transformed) / (1.0 + np.exp(transformed)))
+        nll = float(np.mean(
+            -truth * np.log(np.clip(predicted, 1e-12, 1.0))
+            -(1.0 - truth) * np.log(
+                np.clip(1.0 - predicted, 1e-12, 1.0))))
+        candidate = (nll, abs(float(bias)), float(bias))
+        if best is None or candidate < best:
+            best = candidate
+    _, _, selected_bias = best
+    parameters = {
+        **global_parameters,
+        "schema": "precision_observability_logit_calibration_v1",
+        "occluded_contact_logit_bias": selected_bias,
+        "observability_gate": (
+            "(1 - measurement_used) * bound_entity_contact_probability"),
+        "conditional_parameter_count": 1,
+        "task_case_stage_or_predicate_ids_as_features": False,
+    }
+    calibrated = [
+        apply_disturbance_calibration(
+            value, parameters,
+            entity_motion_belief={
+                "measurement_used": bool(visible[index]),
+                "bound_entity_contact_probability": float(contact[index]),
+            })
+        for index, value in enumerate(probabilities)]
+    parameters["validation_after"] = {
+        "brier": float(np.mean(
+            (np.asarray(calibrated) - truth) ** 2)),
+        "ece": _binary_ece(calibrated, labels),
+    }
+    parameters["validation_observable_support"] = {
+        "occluded_contact_weight_sum": float(np.sum(gate)),
+        "occluded_contact_sample_count": int(np.sum(gate > 0)),
     }
     return parameters
 
@@ -728,8 +847,9 @@ def predict_contact_coupled_sequence(
                     disturbance_parameters))
             disturbance_violation[predicate_id] = raw_probability
             probability = (
-                apply_logit_calibration(
-                    raw_probability, disturbance_calibration)
+                apply_disturbance_calibration(
+                    raw_probability, disturbance_calibration,
+                    entity_motion_belief=entity.get(predicate_id))
                 if disturbance_calibration is not None else raw_probability)
             contact_satisfaction[predicate_id] = 1.0 - probability
         active, stage_active = graph.step(
@@ -742,8 +862,9 @@ def predict_contact_coupled_sequence(
             if predicate_id in disturbance_violation:
                 raw_probability_negative = disturbance_violation[predicate_id]
                 probability_negative = (
-                    apply_logit_calibration(
-                        raw_probability_negative, disturbance_calibration)
+                    apply_disturbance_calibration(
+                        raw_probability_negative, disturbance_calibration,
+                        entity_motion_belief=entity.get(predicate_id))
                     if disturbance_calibration is not None else
                     raw_probability_negative)
                 probability_source = (
@@ -808,11 +929,16 @@ def score_entity_motion_support(samples: Sequence[Mapping]) -> dict:
         truth = {
             item["predicate_id"]: item
             for item in sample["truth"]["predicates"]}
-        contact_identity = sample["truth"]["contact_identity"]
+        contact_identity = sample["truth"].get("contact_identity")
+        if contact_identity is None:
+            contact_identity = sample["truth"].get(
+                "evaluation_contact_identity")
         for belief in sample["prediction"]["predicate_beliefs"]:
             entity = belief.get("entity_motion_belief")
-            if entity is None:
+            observability = belief.get("observability_context")
+            if entity is None and observability is None:
                 continue
+            context = entity if entity is not None else observability
             predicate_truth = truth[belief["predicate_id"]]
             if not predicate_truth["active"]:
                 continue
@@ -827,9 +953,9 @@ def score_entity_motion_support(samples: Sequence[Mapping]) -> dict:
                 "margin_mean": margin_mean,
                 "margin_std": margin_std,
                 "margin_truth": margin_truth,
-                "visible": bool(entity["measurement_used"]),
+                "visible": bool(context["measurement_used"]),
                 "bound_contact": (
-                    contact_identity == entity["entity_id"]),
+                    contact_identity == context["entity_id"]),
             })
 
     def score(subset: Sequence[Mapping]) -> dict:
@@ -888,6 +1014,7 @@ def train_and_export_structured_belief(
     normalized_std_floor: float = 0.05,
     couple_contact_semantics: bool = False,
     calibrate_disturbance_on_validation: bool = False,
+    observability_conditioned_calibration: bool = False,
     continuous_entity_motion: bool = False,
     entity_motion_mode: str = "full",
     entity_motion_transition_model: str = "action_vector",
@@ -907,6 +1034,15 @@ def train_and_export_structured_belief(
     if calibrate_disturbance_on_validation and not couple_contact_semantics:
         raise ValueError(
             "disturbance calibration requires contact-semantic coupling")
+    if (observability_conditioned_calibration and
+            not calibrate_disturbance_on_validation):
+        raise ValueError(
+            "observability-conditioned calibration requires validation "
+            "calibration")
+    if observability_conditioned_calibration and not continuous_entity_motion:
+        raise ValueError(
+            "observability-conditioned calibration requires continuous "
+            "entity motion")
     if calibrate_disturbance_on_validation and "validation" in requested:
         raise ValueError(
             "validation cannot be both calibration and evaluation partition")
@@ -985,6 +1121,8 @@ def train_and_export_structured_belief(
             raise ValueError("disturbance calibration requires validation cases")
         probabilities = []
         labels = []
+        measurement_used = []
+        bound_contact_probabilities = []
         for item in validation_items:
             program = _json(root / item["program_path"])
             observation = _json(root / item["observation_path"])
@@ -1012,8 +1150,19 @@ def train_and_export_structured_belief(
                             "raw_disturbance_violation_probability"]))
                         labels.append(int(
                             float(margin["normalized_margin"]) < 0.0))
-        disturbance_calibration = fit_logit_calibration(
-            probabilities, labels)
+                        entity_belief = belief.get("entity_motion_belief")
+                        if entity_belief is not None:
+                            measurement_used.append(bool(
+                                entity_belief["measurement_used"]))
+                            bound_contact_probabilities.append(float(
+                                entity_belief[
+                                    "bound_entity_contact_probability"]))
+        disturbance_calibration = (
+            fit_observability_logit_calibration(
+                probabilities, labels, measurement_used,
+                bound_contact_probabilities)
+            if observability_conditioned_calibration else
+            fit_logit_calibration(probabilities, labels))
 
     artifact = {
         **contact_parameters,
@@ -1024,6 +1173,8 @@ def train_and_export_structured_belief(
         "couple_contact_semantics": bool(couple_contact_semantics),
         "disturbance_contact_dynamics": disturbance_parameters,
         "disturbance_validation_calibration": disturbance_calibration,
+        "observability_conditioned_calibration": bool(
+            observability_conditioned_calibration),
         "continuous_entity_motion": bool(continuous_entity_motion),
         "entity_motion_mode": entity_motion_mode,
         "entity_motion_transition_model": entity_motion_transition_model,
@@ -1116,6 +1267,8 @@ def train_and_export_structured_belief(
         "disturbance_calibrated_on_validation": bool(
             disturbance_calibration is not None),
         "disturbance_validation_calibration": disturbance_calibration,
+        "observability_conditioned_calibration": bool(
+            observability_conditioned_calibration),
         "continuous_entity_motion": bool(continuous_entity_motion),
         "entity_motion_mode": entity_motion_mode,
         "entity_motion_transition_model": entity_motion_transition_model,

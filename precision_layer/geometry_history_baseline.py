@@ -24,10 +24,12 @@ import numpy as np
 
 from .belief_metrics import score_samples, validate_sample
 from .estimator_corpus import audit_estimator_corpus
+from .entity_motion_belief import fuse_entity_se3
 from .point_state_baseline import (
     _scene,
     predict_point_state_sequence,
 )
+from .structured_graph_belief import score_entity_motion_support
 
 
 PREDICATE_TYPES = (
@@ -98,6 +100,10 @@ def feature_names() -> list[str]:
         "vision_synchronized", "proprioception_present", "q_norm", "dq_norm",
         "tracking_error_norm", "tracking_error_present", "torque_norm",
         "torque_present", "wrench_norm", "wrench_present", "delta_time_s",
+        "constraint_entity_dx", "constraint_entity_dy",
+        "constraint_entity_dz", "constraint_entity_std_x",
+        "constraint_entity_std_y", "constraint_entity_std_z",
+        "constraint_entity_visible", "constraint_entity_hypothesis_count",
     ]
     return names
 
@@ -131,7 +137,30 @@ def _predicate_static(program: Mapping, predicate_id: str) -> np.ndarray:
     raise KeyError(f"unknown predicate: {predicate_id}")
 
 
-def _dynamic(sample: Mapping, point_belief: Mapping, previous_time: float | None) -> np.ndarray:
+def _constraint_entity(program: Mapping, predicate_id: str) -> str | None:
+    """Return the entity whose own motion is bounded by this predicate."""
+
+    for stage in program["stages"]:
+        for predicate in stage["predicates"]:
+            if predicate["predicate_id"] != predicate_id:
+                continue
+            if predicate["type"] != "disturbance_budget":
+                return None
+            if len(predicate["entities"]) != 1:
+                raise ValueError(
+                    "disturbance baseline requires one constrained entity")
+            return str(predicate["entities"][0])
+    raise KeyError(f"unknown predicate: {predicate_id}")
+
+
+def _dynamic(
+    sample: Mapping,
+    point_belief: Mapping,
+    previous_time: float | None,
+    *,
+    constraint_entity_id: str | None,
+    constraint_entity_reference: np.ndarray | None,
+) -> tuple[np.ndarray, dict | None]:
     action = sample.get("base_action")
     if action is None:
         action_features = [0.0] * len(ACTION_KINDS) + [0.0] * 5
@@ -170,7 +199,35 @@ def _dynamic(sample: Mapping, point_belief: Mapping, previous_time: float | None
     delta_time = 0.0 if previous_time is None else timestamp - previous_time
     if not math.isfinite(delta_time) or delta_time < 0:
         raise ValueError("observation timestamps must be monotonic")
-    return np.asarray([
+    observability = None
+    if constraint_entity_id is None:
+        entity_features = [0.0] * 8
+    else:
+        measurement = fuse_entity_se3(vision, constraint_entity_id)
+        records = [
+            item for item in vision.get("entity_hypotheses", [])
+            if item.get("entity_id") == constraint_entity_id]
+        hypothesis_count = (
+            len(records[0].get("hypotheses", ())) if records else 0)
+        if measurement is None:
+            entity_features = [0.0] * 6 + [0.0, float(hypothesis_count)]
+            visible = False
+        else:
+            if constraint_entity_reference is None:
+                raise ValueError("constraint entity reference is unavailable")
+            mean, covariance = measurement
+            displacement = mean[:3] - constraint_entity_reference
+            entity_features = [
+                *displacement.tolist(),
+                *np.sqrt(covariance[:3]).tolist(),
+                1.0, float(hypothesis_count),
+            ]
+            visible = True
+        observability = {
+            "entity_id": constraint_entity_id,
+            "measurement_used": visible,
+        }
+    features = np.asarray([
         float(point_belief["normalized_margin_mean"]),
         float(point_belief["normalized_margin_std"]),
         float(point_belief["probability_active"]),
@@ -180,7 +237,9 @@ def _dynamic(sample: Mapping, point_belief: Mapping, previous_time: float | None
         float(bool(vision.get("synchronized", False))),
         *proprio_features,
         delta_time,
+        *entity_features,
     ], dtype=np.float64)
+    return features, observability
 
 
 @dataclass
@@ -192,6 +251,7 @@ class PredicateHistory:
     features: np.ndarray
     point_margins: np.ndarray
     stage_ids: list[str]
+    observability_contexts: list[dict | None]
     targets: np.ndarray | None = None
 
 
@@ -219,14 +279,26 @@ def _case_histories(
     histories = []
     for predicate_id in predicate_ids:
         static = _predicate_static(program, predicate_id)
+        constraint_entity_id = _constraint_entity(program, predicate_id)
+        constraint_entity_reference = None
         rows = []
+        observability_contexts = []
         previous_time = None
         for sample, prediction in zip(observation["samples"], point):
-            dynamic = _dynamic(
+            if (constraint_entity_id is not None and
+                    constraint_entity_reference is None):
+                first_measurement = fuse_entity_se3(
+                    sample.get("vision") or {}, constraint_entity_id)
+                if first_measurement is not None:
+                    constraint_entity_reference = first_measurement[0][:3]
+            dynamic, observability = _dynamic(
                 sample, point_by_sample[sample["sample_index"]][predicate_id],
-                previous_time)
+                previous_time,
+                constraint_entity_id=constraint_entity_id,
+                constraint_entity_reference=constraint_entity_reference)
             previous_time = float(sample["timestamp_s"])
             rows.append(np.concatenate([static, dynamic]))
+            observability_contexts.append(observability)
         histories.append(PredicateHistory(
             case_id=item["case_id"], partition=item["partition"],
             program_id=program["program_id"], predicate_id=predicate_id,
@@ -235,6 +307,7 @@ def _case_histories(
                 beliefs[predicate_id]["normalized_margin_mean"]
                 for beliefs in point_by_sample], dtype=np.float64),
             stage_ids=[prediction["stage_id"] for prediction in point],
+            observability_contexts=observability_contexts,
         ))
     if not read_labels:
         return histories
@@ -398,6 +471,7 @@ def train_and_export_geometry_history(
                     "probability_violation": (
                         1.0 / (1.0 + np.exp(
                             -np.clip(output[:, 3], -60.0, 60.0)))).tolist(),
+                    "observability_contexts": history.observability_contexts,
                 }
             predicted[item["case_id"]] = case
 
@@ -413,14 +487,18 @@ def train_and_export_geometry_history(
                 prediction = case["predicates"][predicate_id]
                 active = bool(label["active"])
                 margin = float(label["normalized_margin"])
-                beliefs.append({
+                belief = {
                     "predicate_id": predicate_id,
                     "probability_active": prediction["probability_active"][index],
                     "probability_violation": prediction[
                         "probability_violation"][index],
                     "normalized_margin_mean": prediction["margin_mean"][index],
                     "normalized_margin_std": prediction["margin_std"][index],
-                })
+                }
+                observability = prediction["observability_contexts"][index]
+                if observability is not None:
+                    belief["observability_context"] = observability
+                beliefs.append(belief)
                 truth.append({
                     "predicate_id": predicate_id,
                     "active": active,
@@ -436,7 +514,12 @@ def train_and_export_geometry_history(
                     "predicate_beliefs": beliefs,
                     "contact_identity_probabilities": None,
                 },
-                "truth": {"predicates": truth, "contact_identity": None},
+                "truth": {
+                    "predicates": truth,
+                    "contact_identity": None,
+                    "evaluation_contact_identity": waypoint[
+                        "native_contact"]["identity"],
+                },
             }
             validate_sample(sample)
             samples.append(sample)
@@ -477,6 +560,7 @@ def train_and_export_geometry_history(
         "loss_first": losses[0],
         "loss_last": losses[-1],
         "metrics": score_samples(samples),
+        "entity_motion_support_metrics": score_entity_motion_support(samples),
         "claim_scope": (
             "synthetic_geometry_history_baseline_only_not_R2_or_real_"
             "generalization_evidence"),

@@ -42,6 +42,11 @@ def main() -> int:
         help=("Fit one shared disturbance logit calibrator on validation, "
               "freeze it, and evaluate only on test."))
     parser.add_argument(
+        "--observability-conditioned-calibration", action="store_true",
+        help=("Add one validation-only logit bias gated by occlusion and "
+              "posterior bound-entity contact. Requires continuous entity "
+              "motion and disturbance calibration."))
+    parser.add_argument(
         "--continuous-entity-motion", action="store_true",
         help=("Track continuous relative pose for entities bound by "
               "disturbance predicates and propagate it through contact."))
@@ -73,6 +78,8 @@ def main() -> int:
         couple_contact_semantics=args.couple_contact_semantics,
         calibrate_disturbance_on_validation=(
             args.calibrate_disturbance_on_validation),
+        observability_conditioned_calibration=(
+            args.observability_conditioned_calibration),
         continuous_entity_motion=args.continuous_entity_motion,
         entity_motion_mode=args.entity_motion_mode,
         entity_motion_transition_model=(

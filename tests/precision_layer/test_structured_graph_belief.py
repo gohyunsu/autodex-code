@@ -6,12 +6,14 @@ import numpy as np
 from precision_layer.generator import GeneratorConfig, generate_cases
 from precision_layer.structured_graph_belief import (
     ProbabilisticActivationGraph,
+    apply_disturbance_calibration,
     apply_logit_calibration,
     contact_semantic_satisfaction,
     filter_contact_sequence,
     fit_contact_dynamics,
     fit_disturbance_contact_dynamics,
     fit_logit_calibration,
+    fit_observability_logit_calibration,
     propagate_disturbance_probability,
 )
 
@@ -255,3 +257,32 @@ def test_shared_logit_calibration_uses_both_validation_labels():
     assert parameters["validation_after"]["brier"] <= (
         parameters["validation_before"]["brier"])
     assert all(0.0 < value < 1.0 for value in calibrated)
+
+
+def test_observability_calibration_uses_visible_gate_without_ids():
+    probabilities = [0.1, 0.1, 0.2, 0.2, 0.7, 0.8, 0.8, 0.9]
+    labels = [0, 1, 0, 1, 1, 1, 0, 1]
+    measurement_used = [True, False, True, False, True, False, True, False]
+    contact = [0.0, 0.9, 0.0, 0.8, 0.2, 0.9, 0.1, 1.0]
+
+    parameters = fit_observability_logit_calibration(
+        probabilities, labels, measurement_used, contact)
+    visible = apply_disturbance_calibration(
+        0.2, parameters,
+        entity_motion_belief={
+            "measurement_used": True,
+            "bound_entity_contact_probability": 1.0,
+        })
+    occluded = apply_disturbance_calibration(
+        0.2, parameters,
+        entity_motion_belief={
+            "measurement_used": False,
+            "bound_entity_contact_probability": 1.0,
+        })
+
+    assert parameters["selected_on_partition"] == "validation"
+    assert parameters["conditional_parameter_count"] == 1
+    assert parameters["task_case_stage_or_predicate_ids_as_features"] is False
+    assert occluded > visible
+    assert parameters["validation_after"]["brier"] <= (
+        parameters["validation_before"]["brier"])

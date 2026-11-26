@@ -1,0 +1,73 @@
+{
+  "claim_status": "failed",
+  "corpus_manifest_sha256": "f62cf78086aaf38bdd47f334eef5d877e9a99a60cb3eece8516ecced13b6b6b0",
+  "diagnostic": "r2_zeta_observability_conditioned_calibration_and_matched_raw_history",
+  "explicit_belief": {
+    "global_calibrated": {
+      "aggregate_violation_brier": 0.04536810155162858,
+      "occluded_bound_contact": {
+        "count": 56,
+        "false_alarm": 0.0,
+        "false_safe": 1.0,
+        "violation_brier": 0.4167736457868695
+      },
+      "report_sha256": "d023751550ecb4d22c6bc46ac8a94ad2f133bd3f5c8bfdeb1936c3012a396708"
+    },
+    "observability_calibrated": {
+      "aggregate_violation_brier": 0.044889113336130174,
+      "calibration": {
+        "conditional_parameter_count": 1,
+        "occluded_contact_logit_bias": 0.7000000000000002,
+        "validation_occluded_contact_sample_count": 96
+      },
+      "occluded_bound_contact": {
+        "count": 56,
+        "false_alarm": 0.3684210526315789,
+        "false_safe": 0.918918918918919,
+        "violation_brier": 0.3804515313279605
+      },
+      "report_sha256": "326259437cce1a0b6e644ab8cfbb304a5ac840e8e52ec565c76905c23e66f9ab"
+    },
+    "uncalibrated": {
+      "aggregate_violation_brier": 0.09002342898966975,
+      "occluded_bound_contact": {
+        "count": 56,
+        "false_alarm": 0.7368421052631579,
+        "false_safe": 0.0,
+        "violation_brier": 0.23166938920886074
+      },
+      "report_sha256": "6ff6d67d05668fe4d9e3678bf7900f9cee756f8a1696bf067427e2ffccbae36c"
+    }
+  },
+  "raw_history_gru": {
+    "epochs": 120,
+    "hidden_size": 32,
+    "occluded_bound_contact_mean_over_five_seeds": {
+      "count": 56,
+      "false_alarm_mean": 0.5052631579,
+      "false_alarm_std": 0.2699132927,
+      "false_safe_mean": 0.04864864864864865,
+      "false_safe_std": 0.09440134701,
+      "margin_mae_mean": 2.2259658845,
+      "margin_mae_std": 0.2744279499,
+      "violation_brier_mean": 0.1751993981,
+      "violation_brier_std": 0.0323552417
+    },
+    "report_sha256_by_seed": {
+      "0": "a41acc9b0a24c5dd33cb15f7289403113157bb8dfd1167bb25590e1ba0837f6b",
+      "1": "1b9c0ee491dd8032c38261c89a5c9a60161d8a9dffdc008d52a6a0834f67a6f8",
+      "2": "0b3012362cdf59c74920f194168ad7c1e7e2976f3b3dbc79f501b6ba5e1ab79d",
+      "3": "12f2cd3fba56dfd9654fa01986ef590b4b9f4d8e43d9ad35d32633c58d68b5d5",
+      "4": "52ca2f33eafe8fda7b0c973447efef1657a9f7400bd990e5f4496cd9a8f8c22f"
+    },
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  "scientific_conclusion": "A single observable occlusion-contact calibration term does not recover the rare interaction state. A matched raw-history GRU detects that state substantially better than the current explicit belief, although with high false alarms and poor global margin calibration. Therefore the explicit-belief advantage required by R2 is not established.",
+  "schema": "precision_r2_zeta_diagnostic_v1"
+}

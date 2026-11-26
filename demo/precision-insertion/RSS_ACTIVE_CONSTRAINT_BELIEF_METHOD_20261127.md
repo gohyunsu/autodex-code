@@ -626,3 +626,16 @@ global contact gain” as sufficient solutions. The next belief must condition
 its uncertainty/calibration on observation availability and contact context,
 without using task IDs, and beat a matched raw-history estimator. See
 `R2_EPSILON_OCCLUDED_INTERACTION_DIAGNOSTIC_20261127.md`.
+
+R2-zeta tests that prescription rather than assuming it. A validation-only
+calibrator adds one bias gated by `(not visible) * P(bound contact)`, and the
+shared predicate GRU receives the same constrained-entity displacement,
+uncertainty and visibility stream as the explicit filter. The conditional
+calibrator still misses 91.9% of rare occluded-contact violations. Across five
+seeds, the raw-history GRU has much better rare-subset Brier and recall, though
+it is seed-sensitive, poorly calibrated globally and raises 50.5% false
+alarms. Thus neither post-hoc calibration nor the present explicit
+factorization is the method. The next estimator must learn an
+action-conditioned temporal likelihood while exporting explicit entity,
+contact and margin posteriors, and it must beat this strengthened recurrent
+baseline. See `R2_ZETA_OBSERVABILITY_RAW_HISTORY_DIAGNOSTIC_20261127.md`.

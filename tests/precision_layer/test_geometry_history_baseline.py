@@ -33,7 +33,7 @@ def test_declared_feature_names_match_static_and_dynamic_vector():
     program = _program()
     predicate = program["stages"][0]["predicates"][0]
     static = _predicate_static(program, predicate["predicate_id"])
-    dynamic = _dynamic({
+    dynamic, context = _dynamic({
         "timestamp_s": 0.1,
         "base_action": {
             "kind": "cartesian_delta", "values": [0.01, 0.0, 0.0]},
@@ -53,14 +53,16 @@ def test_declared_feature_names_match_static_and_dynamic_vector():
         "normalized_margin_std": 0.2,
         "probability_active": 0.8,
         "probability_violation": 0.1,
-    }, previous_time=0.08)
+    }, previous_time=0.08,
+       constraint_entity_id=None, constraint_entity_reference=None)
 
     assert len(feature_names()) == len(static) + len(dynamic)
     assert np.isfinite(np.concatenate([static, dynamic])).all()
+    assert context is None
 
 
 def test_missing_action_and_proprioception_are_explicit_features():
-    dynamic = _dynamic({
+    dynamic, context = _dynamic({
         "timestamp_s": 0.0,
         "base_action": None,
         "vision": {"entity_hypotheses": [], "synchronized": False},
@@ -70,8 +72,44 @@ def test_missing_action_and_proprioception_are_explicit_features():
         "normalized_margin_std": 1.0,
         "probability_active": 0.5,
         "probability_violation": 0.5,
-    }, previous_time=None)
+    }, previous_time=None,
+       constraint_entity_id=None, constraint_entity_reference=None)
 
     assert np.isfinite(dynamic).all()
-    assert dynamic[-10] == 0.0  # proprioception_present
-    assert dynamic[-1] == 0.0  # first-sample delta time
+    dynamic_names = feature_names()[-len(dynamic):]
+    by_name = dict(zip(dynamic_names, dynamic))
+    assert by_name["proprioception_present"] == 0.0
+    assert by_name["delta_time_s"] == 0.0
+    assert context is None
+
+
+def test_constraint_entity_measurement_is_a_raw_history_feature():
+    dynamic, context = _dynamic({
+        "timestamp_s": 0.0,
+        "base_action": None,
+        "vision": {
+            "entity_hypotheses": [{
+                "entity_id": "neighbour",
+                "hypotheses": [{
+                    "translation_m": [0.11, 0.2, 0.3],
+                    "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0],
+                    "covariance_diagonal": [1e-6] * 6,
+                    "weight": 1.0,
+                }],
+            }],
+            "synchronized": True,
+        },
+        "proprioception": None,
+    }, {
+        "normalized_margin_mean": 0.0,
+        "normalized_margin_std": 1.0,
+        "probability_active": 0.5,
+        "probability_violation": 0.5,
+    }, previous_time=None, constraint_entity_id="neighbour",
+       constraint_entity_reference=np.asarray([0.1, 0.2, 0.3]))
+
+    dynamic_names = feature_names()[-len(dynamic):]
+    by_name = dict(zip(dynamic_names, dynamic))
+    assert np.isclose(by_name["constraint_entity_dx"], 0.01)
+    assert by_name["constraint_entity_visible"] == 1.0
+    assert context == {"entity_id": "neighbour", "measurement_used": True}
