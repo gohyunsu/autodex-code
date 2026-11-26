@@ -689,3 +689,16 @@ mode diversity and real synchronized histories—not another architecture tuned
 to this synthetic rollout.  See
 `R2_LAMBDA_TEMPORAL_MODE_DIAGNOSTIC_20261127.md` and
 `R2_NU_PREDICATE_GRAPH_DIAGNOSTIC_20261127.md`.
+
+Structural-v3 implements the evidence upgrade at the program-contract level.
+It varies the number of boundary and movable entities, composes all six frozen
+predicate/evaluator primitives, declares a five-mode interaction hypothesis
+space and holds out complete non-isomorphic stage/activation graphs.  The
+default 48/12/24 split contains 28 train and 12 test graph-isomorphism classes
+and passes the joint Z1--Z4 audit without emitting a task or archetype label.
+This passes R0 only.  Because it contains neither meshes, physics,
+deployment-visible histories nor privileged interaction labels, it cannot be
+used to report a new estimator result.  The next justified implementation is
+to bind this exact graph contract to a new physics/observation generator and
+real synchronized sequences.  See
+`R0_STRUCTURAL_V3_COMPOSITION_CORPUS_20261127.md`.

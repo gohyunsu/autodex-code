@@ -92,6 +92,14 @@ not by writing one environment per task.  Each sample contains:
 The simulator must resolve exact or validated approximate clearances.  The
 actor never receives privileged contact or ground-truth pose labels.
 
+The first executable structural version is
+`precision_layer.compositional_program_generator`.  It samples 4--8 entities,
+variable predicate sets and staged activation graphs, holds out complete graph
+topologies, and freezes the contact-mode vocabulary without emitting a task
+label.  Its structural manifest deliberately has `passes_R1: false`: family
+names and graph diversity are not substitutes for validated geometry,
+physics, observations or independent upstream-policy implementations.
+
 ## 6. Physical manifestations, not task-specific methods
 
 The real benchmark should contain at least six manifestations spanning at

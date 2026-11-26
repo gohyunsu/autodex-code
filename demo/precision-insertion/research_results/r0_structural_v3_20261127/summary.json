@@ -1,0 +1,38 @@
+{
+  "artifact": "structural_v3_composition_corpus",
+  "contact_mode_vocabulary": [
+    "separation",
+    "impact",
+    "sticking",
+    "sliding",
+    "transfer"
+  ],
+  "generator_revision": "structural_v3_variable_constraint_graph",
+  "generator_sha256": "733b0f49f6ac1ba29ae3ce3dabf9d7c06061615713419485e7291e4691cdd14b",
+  "index_sha256": "8671de620647f80cb719fad58fb45963d45cae664b7a36ea3d29996958292ad7",
+  "manifest_sha256": "2a1510b23c97b080d0df1b0006108d95c7c7465c120dde73c4793b902a4bf55d",
+  "partitions": {
+    "test": {
+      "cases": 24,
+      "entity_count": [6, 8],
+      "predicate_count": [5, 9],
+      "unique_graph_isomorphism_classes": 12
+    },
+    "train": {
+      "cases": 48,
+      "entity_count": [4, 8],
+      "predicate_count": [2, 6],
+      "unique_graph_isomorphism_classes": 28
+    },
+    "validation": {
+      "cases": 12,
+      "entity_count": [4, 8],
+      "predicate_count": [2, 7],
+      "unique_graph_isomorphism_classes": 11
+    }
+  },
+  "passes_R0": true,
+  "passes_R1": false,
+  "split_audit_violation_count": 0,
+  "task_or_archetype_label_emitted": false
+}
