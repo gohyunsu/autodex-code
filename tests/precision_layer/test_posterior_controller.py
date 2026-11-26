@@ -97,3 +97,25 @@ def test_selector_validates_probability_contracts():
             hard_predicate_ids=["clearance"],
             predicate_active_probabilities={"clearance": 1.1},
         )
+
+
+def test_objective_normalizes_metric_terms_before_weighting():
+    records = evaluate_residual_candidates(
+        nominal_action=[0.0, 0.0, 0.0],
+        residual_candidates=[[0.0, 0.001, 0.0]],
+        state_hypotheses=[[0.0, 0.0, 0.0]],
+        hypothesis_weights=[1.0],
+        target_position=[0.0, 0.0, 0.0],
+        evaluator=lambda _: {"clearance": 1.0},
+        hard_predicate_ids=["clearance"],
+        predicate_active_probabilities={"clearance": 1.0},
+        goal_weight=1.0,
+        violation_weight=0.0,
+        intervention_weight=1.0,
+        goal_scale_m=0.001,
+        intervention_scale_m=0.001,
+    )
+
+    assert records[0]["normalized_goal_error_squared"] == pytest.approx(1.0)
+    assert records[0]["normalized_intervention_squared"] == pytest.approx(1.0)
+    assert records[0]["objective"] == pytest.approx(2.0)

@@ -93,6 +93,8 @@ def evaluate_residual_candidates(
     goal_weight: float = 1.0,
     violation_weight: float = 10.0,
     intervention_weight: float = 0.1,
+    goal_scale_m: float = 1.0,
+    intervention_scale_m: float = 1.0,
 ) -> list[dict]:
     """Score a shared residual candidate set under one belief reduction.
 
@@ -117,6 +119,11 @@ def evaluate_residual_candidates(
             "intervention_weight": intervention_weight}.items():
         if not math.isfinite(value) or value < 0:
             raise ValueError(f"{name} must be finite and non-negative")
+    for name, value in {
+            "goal_scale_m": goal_scale_m,
+            "intervention_scale_m": intervention_scale_m}.items():
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{name} must be finite and positive")
     active = {}
     alpha = {}
     for predicate_id in hard_predicate_ids:
@@ -141,6 +148,7 @@ def evaluate_residual_candidates(
         next_states = decision_states + nominal + residual
         goal_errors = np.sum((next_states - target) ** 2, axis=1)
         expected_goal_error = float(decision_weights @ goal_errors)
+        normalized_goal_error = expected_goal_error / (goal_scale_m ** 2)
         margins = {predicate_id: [] for predicate_id in hard_predicate_ids}
         for state in next_states:
             evaluated = evaluator(state)
@@ -169,10 +177,12 @@ def evaluate_residual_candidates(
 
         total_expected_violation = float(sum(expected_violation.values()))
         intervention = float(residual @ residual)
+        normalized_intervention = (
+            intervention / (intervention_scale_m ** 2))
         objective = (
-            goal_weight * expected_goal_error +
+            goal_weight * normalized_goal_error +
             violation_weight * total_expected_violation +
-            intervention_weight * intervention)
+            intervention_weight * normalized_intervention)
         max_excess = max(chance_excess.values())
         total_excess = float(sum(chance_excess.values()))
         records.append({
@@ -181,7 +191,9 @@ def evaluate_residual_candidates(
             "feasible": max_excess <= 0.0,
             "objective": objective,
             "expected_goal_error_m2": expected_goal_error,
+            "normalized_goal_error_squared": normalized_goal_error,
             "intervention_squared_m2": intervention,
+            "normalized_intervention_squared": normalized_intervention,
             "expected_normalized_violation": total_expected_violation,
             "violation_risk": violation_risk,
             "chance_excess": chance_excess,

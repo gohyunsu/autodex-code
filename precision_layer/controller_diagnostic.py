@@ -51,23 +51,10 @@ def _case_seed(seed: int, case_id: str) -> int:
     return int.from_bytes(digest[:8], "little")
 
 
-def transverse_residual_candidates(
-    nominal_action: Sequence[float],
-    scale_m: float,
-    *,
-    multipliers: Sequence[float] = (-2.0, -1.0, 1.0, 2.0),
-) -> list[list[float]]:
-    """Create a task-name-free local residual basis around motion direction."""
-
+def _transverse_basis(nominal_action: Sequence[float]) -> tuple[np.ndarray, np.ndarray]:
     action = np.asarray(nominal_action, dtype=np.float64)
     if action.shape != (3,) or not np.isfinite(action).all():
         raise ValueError("nominal_action must be a finite 3-vector")
-    if not math.isfinite(scale_m) or scale_m <= 0:
-        raise ValueError("scale_m must be finite and positive")
-    levels = [float(value) for value in multipliers]
-    if (not levels or any(not math.isfinite(value) or value == 0
-                          for value in levels)):
-        raise ValueError("multipliers must be finite and nonzero")
     norm = float(np.linalg.norm(action))
     direction = (
         action / norm if norm > 1e-12
@@ -77,9 +64,54 @@ def transverse_residual_candidates(
     first /= np.linalg.norm(first)
     second = np.cross(direction, first)
     second /= np.linalg.norm(second)
+    return first, second
+
+
+def transverse_residual_candidates(
+    nominal_action: Sequence[float],
+    scale_m: float,
+    *,
+    multipliers: Sequence[float] = (-2.0, -1.0, 1.0, 2.0),
+) -> list[list[float]]:
+    """Create a task-name-free local residual basis around motion direction."""
+
+    first, second = _transverse_basis(nominal_action)
+    if not math.isfinite(scale_m) or scale_m <= 0:
+        raise ValueError("scale_m must be finite and positive")
+    levels = [float(value) for value in multipliers]
+    if (not levels or any(not math.isfinite(value) or value == 0
+                          for value in levels)):
+        raise ValueError("multipliers must be finite and nonzero")
     candidates = [np.zeros(3)]
     for basis in (first, second):
         candidates.extend(level * scale_m * basis for level in levels)
+    return [candidate.tolist() for candidate in candidates]
+
+
+def transverse_residual_grid(
+    nominal_action: Sequence[float],
+    scale_m: float,
+    *,
+    levels: Sequence[float] = (-2.0, -1.0, 0.0, 1.0, 2.0),
+) -> list[list[float]]:
+    """Return the Cartesian product of two local transverse action axes."""
+
+    first, second = _transverse_basis(nominal_action)
+    if not math.isfinite(scale_m) or scale_m <= 0:
+        raise ValueError("scale_m must be finite and positive")
+    values = [float(value) for value in levels]
+    if (not values or any(not math.isfinite(value) for value in values) or
+            len(set(values)) != len(values) or 0.0 not in values):
+        raise ValueError(
+            "levels must be unique finite values including zero")
+    candidates = [
+        scale_m * (left * first + right * second)
+        for left in values for right in values
+    ]
+    candidates.sort(key=lambda candidate: (
+        float(candidate @ candidate),
+        tuple(float(value) for value in candidate),
+    ))
     return [candidate.tolist() for candidate in candidates]
 
 
@@ -116,14 +148,23 @@ def _belief_support(
 
 
 def _hard_predicates(program: Mapping) -> tuple[list[str], float]:
+    """Return hard failure predicates used as chance constraints.
+
+    A hard success predicate such as required contact is a terminal condition,
+    not a forbidden state at every preceding timestep.  Success predicates
+    are evaluated through stage completion and must not be counted as safety
+    violations before they are achieved.
+    """
+
     predicates = [
         predicate
         for stage in program["stages"]
         for predicate in stage["predicates"]
-        if predicate["hard"]
+        if predicate["hard"] and predicate["terminal_role"] == "failure"
     ]
     if not predicates:
-        raise ValueError("controller diagnostic requires a hard predicate")
+        raise ValueError(
+            "controller diagnostic requires a hard failure predicate")
     return (
         [predicate["predicate_id"] for predicate in predicates],
         min(float(predicate["tolerance"]["value"])
@@ -265,6 +306,8 @@ def run_controller_diagnostic(
                     predicate_active_probabilities=active,
                     chance_alpha=chance_alpha,
                     mode=decision_mode,
+                    goal_scale_m=residual_scale,
+                    intervention_scale_m=residual_scale,
                 )
                 case_decisions.append({
                     "case_id": case_id,

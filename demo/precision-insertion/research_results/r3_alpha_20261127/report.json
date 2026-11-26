@@ -26,29 +26,29 @@
     "map_point": {
       "chance_feasible_candidate_exists_rate": 0.6181818181818182,
       "decision_count": 880,
-      "intervention_norm_m_mean": 0.001538636363636364,
-      "realized_active_hard_violation_count_mean": 0.6602272727272728,
-      "realized_any_active_hard_violation_rate": 0.5409090909090909,
-      "realized_normalized_violation_mean": 3.11461257027308,
-      "target_error_m_mean": 0.0015386363636363642
+      "intervention_norm_m_mean": 0.0015079545454545456,
+      "realized_active_hard_violation_count_mean": 0.6636363636363637,
+      "realized_any_active_hard_violation_rate": 0.5420454545454545,
+      "realized_normalized_violation_mean": 3.1413676350289164,
+      "target_error_m_mean": 0.0015079545454545465
     },
     "posterior_chance": {
       "chance_feasible_candidate_exists_rate": 0.19886363636363635,
       "decision_count": 880,
-      "intervention_norm_m_mean": 0.0015164772727272729,
+      "intervention_norm_m_mean": 0.0014125000000000003,
       "realized_active_hard_violation_count_mean": 0.5477272727272727,
-      "realized_any_active_hard_violation_rate": 0.4602272727272727,
-      "realized_normalized_violation_mean": 3.0173644077012978,
-      "target_error_m_mean": 0.0015164772727272733
+      "realized_any_active_hard_violation_rate": 0.46136363636363636,
+      "realized_normalized_violation_mean": 3.0200174460035534,
+      "target_error_m_mean": 0.0014125000000000003
     },
     "posterior_mean": {
       "chance_feasible_candidate_exists_rate": 0.7204545454545455,
       "decision_count": 880,
-      "intervention_norm_m_mean": 0.0010267045454545457,
-      "realized_active_hard_violation_count_mean": 0.4863636363636364,
-      "realized_any_active_hard_violation_rate": 0.4068181818181818,
-      "realized_normalized_violation_mean": 2.9277453216917473,
-      "target_error_m_mean": 0.0010267045454545457
+      "intervention_norm_m_mean": 0.0010051136363636367,
+      "realized_active_hard_violation_count_mean": 0.48863636363636365,
+      "realized_any_active_hard_violation_rate": 0.4102272727272727,
+      "realized_normalized_violation_mean": 2.9393891559505194,
+      "target_error_m_mean": 0.0010051136363636367
     }
   },
   "observation_model": {

@@ -4,7 +4,9 @@ import pytest
 from precision_layer.controller_diagnostic import (
     _aggregate,
     _belief_support,
+    _hard_predicates,
     transverse_residual_candidates,
+    transverse_residual_grid,
 )
 
 
@@ -24,6 +26,16 @@ def test_transverse_candidates_have_deterministic_basis_for_zero_action():
 
     assert first == second
     assert first[0] == [0.0, 0.0, 0.0]
+
+
+def test_transverse_grid_covers_combined_two_axis_corrections():
+    candidates = np.asarray(transverse_residual_grid(
+        [0.01, 0.0, 0.0], 0.001))
+
+    assert candidates.shape == (25, 3)
+    np.testing.assert_allclose(candidates[0], np.zeros(3))
+    assert sum(np.count_nonzero(np.abs(row) > 1e-12) == 2
+               for row in candidates) == 16
 
 
 def test_counterfactual_metric_aggregation_keeps_modes_separate():
@@ -50,6 +62,32 @@ def test_counterfactual_metric_aggregation_keeps_modes_separate():
 def test_transverse_candidate_contract_rejects_invalid_scale():
     with pytest.raises(ValueError, match="scale_m"):
         transverse_residual_candidates([1.0, 0.0, 0.0], 0.0)
+
+
+def test_hard_success_predicate_is_not_a_preterminal_violation():
+    program = {
+        "stages": [{
+            "predicates": [
+                {
+                    "predicate_id": "clearance",
+                    "hard": True,
+                    "terminal_role": "failure",
+                    "tolerance": {"value": 0.001},
+                },
+                {
+                    "predicate_id": "target_contact",
+                    "hard": True,
+                    "terminal_role": "success",
+                    "tolerance": {"value": 0.0005},
+                },
+            ],
+        }],
+    }
+
+    predicate_ids, scale = _hard_predicates(program)
+
+    assert predicate_ids == ["clearance"]
+    assert scale == 0.001
 
 
 def test_missing_visual_pose_propagates_existing_belief_without_aborting():

@@ -1,5 +1,6 @@
 import math
 
+import numpy as np
 import pytest
 
 from precision_layer.generator import GeneratorConfig, generate_cases
@@ -122,6 +123,26 @@ def test_reusable_pose_evaluator_matches_one_shot_backend():
 
     assert first == one_shot
     assert set(second) == set(first)
+
+
+def test_pose_evaluator_accepts_current_movable_neighbour_state():
+    case = next(
+        item for item in _cases()
+        if any(
+            predicate["type"] == "disturbance_budget"
+            for stage in item["program"]["stages"]
+            for predicate in stage["predicates"]
+        ))
+    scene = make_scene(case, seed=11, contact_profile="beta")
+    evaluator = PoseStateEvaluator(scene)
+    initial = evaluator.evaluate(scene.start_position)
+    displaced = np.asarray(scene.movable_neighbour_position) + [0.02, 0, 0]
+    moved = evaluator.evaluate(
+        scene.start_position,
+        movable_neighbour_position=displaced)
+
+    assert initial["neighbour_motion"].normalized_margin > 0
+    assert moved["neighbour_motion"].normalized_margin < 0
 
 
 def test_beta_sensor_trace_exposes_native_wrench_without_contact_identity():

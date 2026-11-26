@@ -65,15 +65,20 @@ candidate actions.
 | Mode | Any active hard violation | Mean normalized violation | Mean intervention | Chance-feasible set exists |
 | --- | ---: | ---: | ---: | ---: |
 | Base only | 39.43% | 3.114 | 0.000 mm | 16.02% |
-| MAP point | 54.09% | 3.115 | 1.539 mm | 61.82% |
-| Posterior mean | 40.68% | **2.928** | **1.027 mm** | 72.05% |
-| Posterior chance | 46.02% | 3.017 | 1.516 mm | 19.89% |
+| MAP point | 54.20% | 3.141 | 1.508 mm | 61.82% |
+| Posterior mean | 41.02% | **2.939** | **1.005 mm** | 72.05% |
+| Posterior chance | 46.14% | 3.020 | 1.413 mm | 19.89% |
 
 This is a negative result for the current posterior-aware control claim.
 Posterior chance reduces violation magnitude relative to the base and MAP
 point rules, but it increases binary violation rate and is worse than the
 posterior mean.  The result therefore does not establish decision value for
 uncertainty.
+
+Chance constraints and violation metrics include only predicates declared
+`hard=true` and `terminal_role=failure`. A hard success predicate such as
+required contact is evaluated by terminal stage completion; it is not counted
+as a violation merely because contact has not yet been achieved.
 
 ## Why this does not decide R3
 

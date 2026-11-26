@@ -1,0 +1,95 @@
+{
+  "case_count": 12,
+  "claim_scope": "closed_loop_R3_beta_simulation_diagnostic_only_not_R3_or_real_robot_evidence",
+  "configuration": {
+    "adaptive_residual_basis": "full_2d_transverse_grid_plus_bounded_belief_tracking",
+    "adaptive_residual_candidate_count": 26,
+    "chance_alpha": 0.5,
+    "goal_and_intervention_scale": "minimum_hard_failure_predicate_tolerance",
+    "normalized_std_floor": 0.05,
+    "particle_count": 32,
+    "physics_steps_per_action": 5,
+    "process_noise_std_m": 0.0005,
+    "residual_multipliers": [
+      -2.0,
+      -1.0,
+      1.0,
+      2.0
+    ],
+    "seed": 17,
+    "translation_noise_std_m": 0.0015,
+    "view_count": 4,
+    "view_dropout_probability": 0.1
+  },
+  "controller_modes": [
+    "base_only",
+    "map_point",
+    "posterior_mean",
+    "posterior_chance"
+  ],
+  "corpus_root": "/tmp/precision_obs_beta_contacttruth2_20261127.0yKj74",
+  "limitations": [
+    "primitive_translation_only_world_not_full_SE3",
+    "synthetic_pose_observation_not_rendered_multiview_tracking",
+    "analytical_pose_ensemble_not_proposed_multimodal_belief",
+    "wrench_is_logged_but_not_used_by_the_controller",
+    "no_matched_recurrent_residual_baseline",
+    "not_real_robot_evidence"
+  ],
+  "matched_adaptive_modes_share_nominal_action_candidate_and_time_budget": true,
+  "metrics": {
+    "base_only": {
+      "active_hard_normalized_violation_mean": 6.256089034749112,
+      "active_hard_violation_step_rate_mean": 0.5958333333333333,
+      "chance_feasible_candidate_exists_rate_mean": 0.01875,
+      "episode_any_active_hard_violation_rate": 1.0,
+      "episode_count": 12,
+      "episode_success_rate": 0.0,
+      "final_goal_error_m_mean": 0.002467885347644611,
+      "intervention_norm_m_mean": 0.0,
+      "maximum_neighbour_displacement_m_mean": 0.0328387643272201,
+      "terminal_completion_rate": 0.6666666666666666
+    },
+    "map_point": {
+      "active_hard_normalized_violation_mean": 4.718987604042873,
+      "active_hard_violation_step_rate_mean": 0.75625,
+      "chance_feasible_candidate_exists_rate_mean": 0.5479166666666666,
+      "episode_any_active_hard_violation_rate": 1.0,
+      "episode_count": 12,
+      "episode_success_rate": 0.0,
+      "final_goal_error_m_mean": 0.0012237104225460017,
+      "intervention_norm_m_mean": 0.002047248717457477,
+      "maximum_neighbour_displacement_m_mean": 0.006939170839410118,
+      "terminal_completion_rate": 0.5
+    },
+    "posterior_chance": {
+      "active_hard_normalized_violation_mean": 4.566640383349306,
+      "active_hard_violation_step_rate_mean": 0.7020833333333333,
+      "chance_feasible_candidate_exists_rate_mean": 0.07708333333333334,
+      "episode_any_active_hard_violation_rate": 1.0,
+      "episode_count": 12,
+      "episode_success_rate": 0.0,
+      "final_goal_error_m_mean": 0.0023878207197366463,
+      "intervention_norm_m_mean": 0.0019127055246878674,
+      "maximum_neighbour_displacement_m_mean": 0.006936120760304525,
+      "terminal_completion_rate": 0.16666666666666666
+    },
+    "posterior_mean": {
+      "active_hard_normalized_violation_mean": 4.301471407107633,
+      "active_hard_violation_step_rate_mean": 0.5729166666666666,
+      "chance_feasible_candidate_exists_rate_mean": 0.6749999999999999,
+      "episode_any_active_hard_violation_rate": 1.0,
+      "episode_count": 12,
+      "episode_success_rate": 0.0,
+      "final_goal_error_m_mean": 0.0012258417866911886,
+      "intervention_norm_m_mean": 0.0015885420973163749,
+      "maximum_neighbour_displacement_m_mean": 0.007084494604481693,
+      "terminal_completion_rate": 0.4166666666666667
+    }
+  },
+  "paired_observation_noise_across_modes": true,
+  "partitions": [
+    "test"
+  ],
+  "schema": "precision_closed_loop_controller_benchmark_v1"
+}

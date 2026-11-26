@@ -747,6 +747,18 @@ class PoseStateEvaluator:
         self.model, self.specification = build_model(scene)
         self.data = mujoco.MjData(self.model)
         self.goal_body_id = self.model.body("goal").id
+        self.neighbour_qpos_address = None
+        self.neighbour_dof_address = None
+        if scene.movable_neighbour_position is not None:
+            neighbour_body_id = self.model.body("movable_neighbour").id
+            joint_id = int(self.model.body_jntadr[neighbour_body_id])
+            if (joint_id < 0 or int(self.model.jnt_type[joint_id]) !=
+                    int(mujoco.mjtJoint.mjJNT_FREE)):
+                raise ValueError("movable neighbour must have a free joint")
+            self.neighbour_qpos_address = int(
+                self.model.jnt_qposadr[joint_id])
+            self.neighbour_dof_address = int(
+                self.model.jnt_dofadr[joint_id])
         self.predicates = [
             predicate
             for stage in scene.program["stages"]
@@ -758,6 +770,7 @@ class PoseStateEvaluator:
         payload_position: Sequence[float],
         *,
         goal_position: Sequence[float] | None = None,
+        movable_neighbour_position: Sequence[float] | None = None,
     ) -> Dict[str, object]:
         payload = np.asarray(payload_position, dtype=float)
         if payload.shape != (3,) or not np.isfinite(payload).all():
@@ -769,6 +782,22 @@ class PoseStateEvaluator:
             if goal.shape != (3,) or not np.isfinite(goal).all():
                 raise ValueError("goal_position must be a finite 3-vector")
         self.model.body_pos[self.goal_body_id] = goal
+        if movable_neighbour_position is not None:
+            if self.neighbour_qpos_address is None:
+                raise ValueError(
+                    "movable_neighbour_position supplied to a scene without "
+                    "a movable neighbour")
+            neighbour = np.asarray(
+                movable_neighbour_position, dtype=float)
+            if neighbour.shape != (3,) or not np.isfinite(neighbour).all():
+                raise ValueError(
+                    "movable_neighbour_position must be a finite 3-vector")
+            address = self.neighbour_qpos_address
+            dof = self.neighbour_dof_address
+            self.data.qpos[address:address + 3] = neighbour
+            self.data.qpos[address + 3:address + 7] = (
+                1.0, 0.0, 0.0, 0.0)
+            self.data.qvel[dof:dof + 6] = 0.0
         set_payload_pose(self.model, self.data, payload)
         self._mujoco.mj_forward(self.model, self.data)
         evidence = extract_mujoco_evidence(
