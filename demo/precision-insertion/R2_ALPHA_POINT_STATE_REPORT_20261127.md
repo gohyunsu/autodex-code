@@ -43,6 +43,10 @@ python scripts/precision_layer/export_constraint_ensemble_beliefs.py \
 python scripts/precision_layer/score_active_constraint_beliefs.py \
   /tmp/constraint_ensemble.jsonl \
   --output /tmp/constraint_ensemble_metrics.json
+
+python scripts/precision_layer/train_geometry_history_baseline.py \
+  /tmp/precision_obs_smoke /tmp/geometry_history \
+  --seed 31 --epochs 120 --hidden-size 32
 ```
 
 The evaluation contains 82 validation/test waypoints and 328 predicate
@@ -97,16 +101,16 @@ the same code was rerun with seeds 29/31, 30 train cases, 10 validation cases,
 15% source dropout. Validation plus test contains 902 waypoints and 3,567
 predicate predictions. The ensemble uses 256 particles and seed 23.
 
-| Metric | Primitive prior | Current point state | Gaussian pose belief | Constraint ensemble |
-| --- | ---: | ---: | ---: | ---: |
-| normalized-margin MAE | 69.6841 | 2.1620 | **1.7229** | 2.2307 |
-| normalized-margin Gaussian NLL | **6.0228** | 9.0391 | 9.6994 | 1426.7073 |
-| violation Brier | 0.1605 | 0.1016 | **0.0926** | 0.1711 |
-| violation ECE | 0.1132 | 0.0673 | **0.0672** | 0.1820 |
-| false-safe rate at 0.5 | 0.4352 | 0.1855 | 0.1797 | **0.1662** |
-| false-alarm rate at 0.5 | **0.0110** | 0.1274 | 0.0423 | 0.2255 |
-| 95% interval coverage | 0.7639 | **0.9392** | 0.9333 | 0.8623 |
-| active-constraint Brier | 0.00438 | 0.00336 | **0.00308** | 0.00393 |
+| Metric | Prior | Point | Gaussian | Ensemble | Shared history GRU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| normalized-margin MAE | 69.6841 | 2.1620 | **1.7229** | 2.2307 | 2.1230 |
+| normalized-margin Gaussian NLL | **6.0228** | 9.0391 | 9.6994 | 1426.7073 | 77.4948 |
+| violation Brier | 0.1605 | 0.1016 | **0.0926** | 0.1711 | 0.1337 |
+| violation ECE | 0.1132 | 0.0673 | **0.0672** | 0.1820 | 0.0676 |
+| false-safe rate at 0.5 | 0.4352 | 0.1855 | 0.1797 | **0.1662** | 0.3318 |
+| false-alarm rate at 0.5 | **0.0110** | 0.1274 | 0.0423 | 0.2255 | 0.0876 |
+| 95% interval coverage | 0.7639 | **0.9392** | 0.9333 | 0.8623 | 0.8862 |
+| active-constraint Brier | 0.00438 | 0.00336 | **0.00308** | 0.00393 | 0.01278 |
 
 The ordering is stable: the temporal Gaussian pose baseline is strongest on
 margin MAE and violation Brier, while the ensemble trades a small false-safe
@@ -117,6 +121,17 @@ separate targets for the proposed model: preserve the Gaussian baseline's
 accuracy, reduce false-safe errors without the ensemble's false alarms, and
 calibrate interval width rather than winning NLL by becoming uninformative.
 
+The shared history GRU uses no task, case, stage or predicate identifier. One
+shared recurrent encoder consumes the analytical point belief and the
+deployment-visible action, vision and proprioception summaries; frozen
+predicate semantics condition its output head. Its train loss falls from
+1.2850 to -0.3782, but its held-out predictions do not beat the analytical
+Gaussian baseline. In particular, false-safe rate and active-state Brier are
+substantially worse. This rules out a second weak paper idea: recurrence plus
+semantic tokens alone is not an active-constraint belief contribution.
+Contact-bearing histories, explicit graph activation inference and calibrated
+multimodal likelihoods must add measurable information beyond pose filtering.
+
 ## 4. Evidence boundary
 
 This run does **not** pass R2 because:
@@ -126,7 +141,8 @@ This run does **not** pass R2 because:
 - the point backend is translation-only in the alpha worlds;
 - there is no robot dynamics, joint history or contact identity evidence;
 - the development set has only three cases and the test set one case;
-- no raw-history or learned explicit-belief model has been trained;
+- the shared history model receives synthetic pose histories without real
+  contact/proprioceptive evidence and does not pass the analytical baselines;
 - the nominal policy classes are trajectory corruption patterns, not three
   independently implemented policies.
 

@@ -403,6 +403,17 @@ falsifies a weaker paper idea in which pose samples are simply relabelled as
 an active-constraint belief. A defensible proposed method must model temporal,
 contact, activation and model-form uncertainty that this ensemble omits.
 
+`precision_layer.geometry_history_baseline` is the matched shared recurrent
+baseline. A single GRU consumes analytical point-belief history plus available
+action, vision and proprioception summaries; its output head is conditioned on
+the frozen predicate vocabulary and never sees task, case, stage or predicate
+identifiers. On the expanded R2-alpha split it trained successfully but did
+not beat the classical Gaussian pose filter, especially on false-safe and
+active-state calibration. This negative control rules out recurrence plus
+semantic tokens as the contribution. The proposed estimator must explicitly
+represent graph activation/contact hypotheses and learn from informative
+contact-bearing histories.
+
 `precision_layer.physical_observation` is the real-data bridge. It converts a
 native MV-GoTrack CAD-frame pose journal and, when available, measured Franka
 controller traces into the same deployment-visible observation sequence. It
