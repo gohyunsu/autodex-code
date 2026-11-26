@@ -24,6 +24,34 @@ The primary claim is zero-shot transfer across held-out geometry, layout,
 constraint composition and upstream policy, not across an undefined new
 constraint primitive.
 
+### 1.1 Precision-critical manipulation domain
+
+The paper is not scoped to insertion and does not claim all of manipulation.
+Its defensible domain is rigid or approximately rigid manipulation in which a
+small state error can violate an explicit geometric or contact constraint.
+Task names are only physical manifestations of a shared constraint vocabulary:
+
+| Manifestation | Shared constraint structure |
+| --- | --- |
+| move one dense-clutter item without disturbing neighbours | signed clearance + forbidden contact + disturbance budget |
+| place an item into a narrow empty gap | terminal pose region + clearance corridor + disturbance budget |
+| insert, mate or thread parts | relative pose equality + contact-mode transition + path manifold |
+| slide along a rail or guide | path-manifold membership + contact maintenance + terminal pose region |
+| wipe, scrape or trace a surface | required contact + force/contact bound + path manifold |
+| transport through an aperture | swept-volume clearance + orientation/pose bound |
+
+The method receives no manifestation label and contains no insertion, clutter,
+sliding or wiping branch. Generalization is demonstrated only when one frozen
+estimator and residual controller improve held-out geometries, layouts,
+constraint-graph compositions and upstream policies. A new physical behavior
+requiring an evaluator outside the frozen vocabulary is out of scope rather
+than silently called zero-shot.
+
+This scope is broader than a task family but narrower—and more falsifiable—
+than “general manipulation accuracy.” It deliberately excludes deformable
+objects, dynamic throwing, unknown articulation and semantic task discovery
+from the low-level precision claim.
+
 ## 2. Constraint token
 
 For each program predicate `k`, construct one token:
@@ -422,6 +450,16 @@ four test cases. Consequently no contact-aware estimator result from this
 corpus is admissible. The beta generator must deliberately cover multiple
 contact counterpart roles in development while holding out geometry, layout
 and graph composition—not contact itself—at test time.
+
+R2-beta now implements that missing support condition. Its free-body payload
+produces native `goal`, `boundary` and `movable_neighbour` contact in train,
+validation and test, and its synthetic observation stream exposes a six-axis
+payload wrench without revealing contact identity. This is still a primitive
+simulator diagnostic, not R2 evidence. A matched shared GRU with wrench loses
+to the Gaussian pose baseline, so naive multimodal concatenation is explicitly
+ruled out as the method. The proposed estimator must perform geometry-
+conditioned contact association and graph activation inference, with calibrated
+uncertainty, to justify an active-constraint belief claim.
 
 `precision_layer.physical_observation` is the real-data bridge. It converts a
 native MV-GoTrack CAD-frame pose journal and, when available, measured Franka

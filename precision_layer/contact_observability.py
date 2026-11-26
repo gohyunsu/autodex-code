@@ -15,7 +15,7 @@ from typing import Mapping
 import numpy as np
 
 from .point_state_baseline import _scene
-from .procedural_mujoco import ProceduralScene, build_model
+from .procedural_mujoco import ProceduralScene, build_model, set_payload_pose
 
 
 def _json(path: Path) -> dict:
@@ -48,39 +48,44 @@ def inspect_scene_contacts(
 
     model, _ = build_model(scene)
     data = mujoco.MjData(model)
-    mocap_id = model.body_mocapid[model.body("payload").id]
     contact_samples = 0
     positive_force_samples = 0
     contact_events = 0
     maximum_force = 0.0
     counterparts: Counter[str] = Counter()
     for position in scene.trajectory_positions:
-        data.mocap_pos[mocap_id] = position
-        data.mocap_quat[mocap_id] = (1.0, 0.0, 0.0, 0.0)
-        for _ in range(physics_steps_per_waypoint):
-            mujoco.mj_step(model, data)
+        set_payload_pose(model, data, position)
         sample_has_contact = False
         sample_has_positive_force = False
-        for contact_index in range(data.ncon):
-            contact = data.contact[contact_index]
-            first = model.geom(contact.geom1).name or f"geom_{contact.geom1}"
-            second = model.geom(contact.geom2).name or f"geom_{contact.geom2}"
-            if not (first.startswith("payload") or second.startswith("payload")):
-                continue
-            other = second if first.startswith("payload") else first
-            force = np.zeros(6, dtype=float)
-            mujoco.mj_contactForce(model, data, contact_index, force)
-            magnitude = float(np.linalg.norm(force[:3]))
-            contact_events += 1
-            sample_has_contact = True
-            sample_has_positive_force |= magnitude > 0.0
-            maximum_force = max(maximum_force, magnitude)
-            counterparts[_counterpart_family(other)] += 1
+        # Capture the commanded state and every physics substep. A shallow
+        # contact can physically occur and then separate before the last
+        # substep; looking only at that final state incorrectly reports it as
+        # absent. No force threshold is introduced here.
+        mujoco.mj_forward(model, data)
+        for substep in range(physics_steps_per_waypoint + 1):
+            if substep:
+                mujoco.mj_step(model, data)
+            for contact_index in range(data.ncon):
+                contact = data.contact[contact_index]
+                first = model.geom(contact.geom1).name or f"geom_{contact.geom1}"
+                second = model.geom(contact.geom2).name or f"geom_{contact.geom2}"
+                if not (first.startswith("payload") or second.startswith("payload")):
+                    continue
+                other = second if first.startswith("payload") else first
+                force = np.zeros(6, dtype=float)
+                mujoco.mj_contactForce(model, data, contact_index, force)
+                magnitude = float(np.linalg.norm(force[:3]))
+                contact_events += 1
+                sample_has_contact = True
+                sample_has_positive_force |= magnitude > 0.0
+                maximum_force = max(maximum_force, magnitude)
+                counterparts[_counterpart_family(other)] += 1
         contact_samples += int(sample_has_contact)
         positive_force_samples += int(sample_has_positive_force)
     return {
         "case_id": scene.case_id,
         "partition": scene.partition,
+        "declared_contact_role": scene.contact_role,
         "trajectory_samples": len(scene.trajectory_positions),
         "payload_contact_samples": contact_samples,
         "payload_positive_force_samples": positive_force_samples,
@@ -113,6 +118,16 @@ def audit_contact_observability(
             continue
         partition_summary[partition] = {
             "cases": len(rows),
+            "declared_contact_role_support": sorted({
+                row["declared_contact_role"] for row in rows}),
+            "observed_counterpart_identity_support": sorted({
+                counterpart
+                for row in rows
+                for counterpart in row["counterpart_event_counts"]}),
+            "cases_observing_declared_contact_role": sum(
+                row["declared_contact_role"] == "none"
+                or row["declared_contact_role"] in row["counterpart_event_counts"]
+                for row in rows),
             "cases_with_payload_contact": sum(
                 row["payload_contact_samples"] > 0 for row in rows),
             "cases_with_positive_payload_force": sum(

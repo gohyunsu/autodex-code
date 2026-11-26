@@ -8,6 +8,7 @@ from precision_layer.procedural_mujoco import (
     evaluate_pose_state,
     evaluate_scene,
     make_scene,
+    simulate_payload_sensor_trace,
 )
 
 
@@ -33,6 +34,27 @@ def test_scene_generation_is_deterministic_and_holds_out_geometry_families():
     }
     assert development_shapes == {"sphere", "box", "cylinder"}
     assert test_shapes == {"capsule", "ellipsoid", "composite_cross"}
+    assert development_shapes.isdisjoint(test_shapes)
+
+
+def test_beta_contact_roles_cycle_without_changing_geometry_holdout():
+    cases = _cases()
+    scenes = [make_scene(case, seed=11, contact_profile="beta")
+              for case in cases]
+    for partition in ("train", "validation", "test"):
+        partition_scenes = [scene for scene in scenes
+                            if scene.partition == partition]
+        expected = {"goal", "boundary", "movable_neighbour"}
+        if len(partition_scenes) >= 3:
+            assert {scene.contact_role for scene in partition_scenes} == expected
+        assert all(scene.contact_profile == "beta"
+                   for scene in partition_scenes)
+    development_shapes = {
+        scene.primitive.kind for scene in scenes
+        if scene.partition != "test"}
+    test_shapes = {
+        scene.primitive.kind for scene in scenes
+        if scene.partition == "test"}
     assert development_shapes.isdisjoint(test_shapes)
 
 
@@ -100,3 +122,16 @@ def test_reusable_pose_evaluator_matches_one_shot_backend():
 
     assert first == one_shot
     assert set(second) == set(first)
+
+
+def test_beta_sensor_trace_exposes_native_wrench_without_contact_identity():
+    scene = make_scene(_cases()[0], seed=11, contact_profile="beta")
+    trace = simulate_payload_sensor_trace(
+        scene, physics_steps_per_waypoint=5)
+
+    assert len(trace) == len(scene.trajectory_positions)
+    assert all(len(row["q"]) == len(row["dq"]) == 6 for row in trace)
+    assert all(len(row["wrench"]) == 6 for row in trace)
+    assert any(math.sqrt(sum(value * value for value in row["wrench"][:3])) > 0
+               for row in trace)
+    assert "contact_identity" not in str(trace)

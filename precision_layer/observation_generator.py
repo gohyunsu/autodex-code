@@ -126,6 +126,7 @@ def build_observation_sequence(
     trajectory: Mapping,
     program: Mapping,
     config: ObservationGeneratorConfig,
+    proprioception_trace: Sequence[Mapping] | None = None,
 ) -> dict:
     """Build one deterministic observation sequence without label access."""
 
@@ -140,6 +141,9 @@ def build_observation_sequence(
     goal = scene.get("goal_position")
     if not isinstance(goal, list) or len(goal) != 3:
         raise ValueError("scene requires a 3D goal_position")
+    if (proprioception_trace is not None and
+            len(proprioception_trace) != len(positions)):
+        raise ValueError("proprioception trace length differs from trajectory")
     rng = random.Random(_case_seed(config.seed, case_id))
     samples = []
     previous = list(map(float, positions[0]))
@@ -162,7 +166,9 @@ def build_observation_sequence(
                 "entity_hypotheses": entities,
                 "synchronized": True,
             },
-            "proprioception": None,
+            "proprioception": (
+                None if proprioception_trace is None
+                else dict(proprioception_trace[index])),
         })
         previous = position
     return {
@@ -194,9 +200,13 @@ def generate_observation_corpus(
     physics = _json(physics_root / "physics_manifest.json")
     if index.get("schema") != "precision_benchmark_index_v1":
         raise ValueError("unsupported benchmark index")
-    if physics.get("schema") != "precision_physics_corpus_alpha_v1":
+    if physics.get("schema") not in {
+            "precision_physics_corpus_alpha_v1",
+            "precision_physics_corpus_beta_v1"}:
         raise ValueError("unsupported physics corpus")
     physical_by_id = {item["case_id"]: item for item in physics["cases"]}
+    contact_rich = physics.get("schema") == "precision_physics_corpus_beta_v1"
+    physics_steps = int(physics.get("physics_steps_per_waypoint", 5))
     manifest_cases = []
     for case in index["cases"]:
         case_id = case["case_id"]
@@ -204,9 +214,17 @@ def generate_observation_corpus(
         program = _json(physics_root / case["program_path"])
         scene = _json(physics_root / physical["scene_path"])
         trajectory = _json(physics_root / physical["trajectory_path"])
+        proprioception_trace = None
+        if contact_rich:
+            from .point_state_baseline import _scene
+            from .procedural_mujoco import simulate_payload_sensor_trace
+            proprioception_trace = simulate_payload_sensor_trace(
+                _scene(scene, program),
+                physics_steps_per_waypoint=physics_steps)
         observation = build_observation_sequence(
             case=case, scene=scene, trajectory=trajectory,
-            program=program, config=config)
+            program=program, config=config,
+            proprioception_trace=proprioception_trace)
         program_target = output_root / "programs" / f"{case_id}.json"
         scene_target = output_root / "scenes" / f"{case_id}.json"
         observation_target = output_root / "observations" / f"{case_id}.json"
@@ -232,21 +250,31 @@ def generate_observation_corpus(
         "created_at": datetime.now(timezone.utc).isoformat(),
         "generator_seed": config.seed,
         "observation_model": {
-            "kind": "synthetic_pose_hypothesis_alpha",
+            "kind": ("synthetic_pose_hypothesis_with_native_contact_wrench_beta"
+                     if contact_rich else "synthetic_pose_hypothesis_alpha"),
             "view_count": config.view_count,
             "translation_noise_std_m": config.translation_noise_std_m,
             "rotation_noise_std_rad": config.rotation_noise_std_rad,
             "view_dropout_probability": config.view_dropout_probability,
             "sample_period_s": config.sample_period_s,
+            "native_contact_wrench": contact_rich,
         },
-        "claim_scope": "synthetic_pose_hypothesis_smoke_only",
+        "claim_scope": (
+            "synthetic_pose_hypothesis_and_native_contact_wrench_smoke_only"
+            if contact_rich else "synthetic_pose_hypothesis_smoke_only"),
         "passes_R2": False,
-        "R2_missing": [
-            "raw_multiview_image_observation_model",
-            "robot_dynamics_and_proprioceptive_history",
-            "contact_identity_observation_model",
-            "trained_point_history_and_explicit_belief_estimators",
-        ],
+        "R2_missing": (
+            [
+                "raw_multiview_image_observation_model",
+                "calibrated_robot_dynamics_and_force_torque_sensor_model",
+                "contact_identity_observation_model",
+                "trained_point_history_and_explicit_belief_estimators",
+            ] if contact_rich else [
+                "raw_multiview_image_observation_model",
+                "robot_dynamics_and_proprioceptive_history",
+                "contact_identity_observation_model",
+                "trained_point_history_and_explicit_belief_estimators",
+            ]),
         "cases": manifest_cases,
     }
     _write_json(output_root / "estimator_manifest.json", manifest)

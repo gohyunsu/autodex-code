@@ -54,6 +54,8 @@ def _scene(value: Mapping, program: Mapping) -> ProceduralScene:
         trajectory_positions=tuple(
             tuple(position) for position in value["trajectory_positions"]),
         program=program,
+        contact_role=str(value.get("contact_role", "none")),
+        contact_profile=str(value.get("contact_profile", "alpha")),
     )
 
 

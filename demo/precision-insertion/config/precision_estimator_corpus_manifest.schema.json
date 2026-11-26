@@ -14,15 +14,16 @@
       "additionalProperties": false,
       "required": ["kind", "view_count", "translation_noise_std_m", "rotation_noise_std_rad", "view_dropout_probability", "sample_period_s"],
       "properties": {
-        "kind": {"const": "synthetic_pose_hypothesis_alpha"},
+        "kind": {"enum": ["synthetic_pose_hypothesis_alpha", "synthetic_pose_hypothesis_with_native_contact_wrench_beta"]},
         "view_count": {"type": "integer", "minimum": 1},
         "translation_noise_std_m": {"type": "number", "exclusiveMinimum": 0},
         "rotation_noise_std_rad": {"type": "number", "minimum": 0},
         "view_dropout_probability": {"type": "number", "minimum": 0, "maximum": 1},
-        "sample_period_s": {"type": "number", "exclusiveMinimum": 0}
+        "sample_period_s": {"type": "number", "exclusiveMinimum": 0},
+        "native_contact_wrench": {"type": "boolean"}
       }
     },
-    "claim_scope": {"const": "synthetic_pose_hypothesis_smoke_only"},
+    "claim_scope": {"enum": ["synthetic_pose_hypothesis_smoke_only", "synthetic_pose_hypothesis_and_native_contact_wrench_smoke_only"]},
     "passes_R2": {"const": false},
     "R2_missing": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
     "cases": {

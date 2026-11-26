@@ -83,6 +83,8 @@ class ProceduralScene:
     movable_neighbour_position: Tuple[float, float, float] | None
     trajectory_positions: Tuple[Tuple[float, float, float], ...]
     program: Mapping
+    contact_role: str = "none"
+    contact_profile: str = "alpha"
 
 
 def _index(family: str) -> int:
@@ -201,7 +203,107 @@ def _trajectory(
     return tuple(positions)
 
 
-def make_scene(case: Mapping, seed: int = 0) -> ProceduralScene:
+def _contact_role(case_id: str) -> str:
+    """Balance observable interaction roles independently in every split."""
+
+    return ("goal", "boundary", "movable_neighbour")[_index(case_id) % 3]
+
+
+def _separate_neighbour_from_boundaries(
+    neighbour: Tuple[float, float, float] | None,
+    boundary_boxes: Sequence[
+        Tuple[Tuple[float, float, float], Tuple[float, float, float]]],
+) -> Tuple[float, float, float] | None:
+    """Remove beta's unintended initial neighbour-boundary overlap."""
+
+    if neighbour is None:
+        return None
+    radius = 0.018
+    free_gap = 0.003
+    position = np.asarray(neighbour, dtype=float)
+    sign = 1.0 if position[1] >= 0.0 else -1.0
+    required_absolute_y = abs(float(position[1]))
+    for center_values, size_values in boundary_boxes:
+        center = np.asarray(center_values, dtype=float)
+        size = np.asarray(size_values, dtype=float)
+        if abs(position[0] - center[0]) > radius + size[0]:
+            continue
+        if sign * center[1] <= 0.0:
+            continue
+        outward_face = sign * center[1] + size[1]
+        required_absolute_y = max(
+            required_absolute_y, outward_face + radius + free_gap)
+    position[1] = sign * required_absolute_y
+    return tuple(map(float, position))
+
+
+def _blend_contact_excursion(
+    trajectory: Tuple[Tuple[float, float, float], ...],
+    target: np.ndarray,
+) -> Tuple[Tuple[float, float, float], ...]:
+    positions = np.asarray(trajectory, dtype=float)
+    center = int(np.argmin(np.abs(positions[:, 0] - target[0])))
+    for offset in range(-3, 4):
+        index = center + offset
+        if not 0 <= index < len(positions):
+            continue
+        weight = 1.0 - abs(offset) / 4.0
+        positions[index] = (1.0 - weight) * positions[index] + weight * target
+    return tuple(tuple(map(float, row)) for row in positions)
+
+
+def _contact_rich_trajectory(
+    trajectory: Tuple[Tuple[float, float, float], ...],
+    *,
+    role: str,
+    primitive: Primitive,
+    goal: np.ndarray,
+    boundary_boxes: Sequence[
+        Tuple[Tuple[float, float, float], Tuple[float, float, float]]],
+    neighbour: Tuple[float, float, float] | None,
+) -> Tuple[Tuple[float, float, float], ...]:
+    """Add one role-balanced observable contact excursion.
+
+    The 0.5 mm geometric penetration is a trajectory-generation parameter,
+    not a success/failure threshold. Native simulator contacts and forces are
+    recorded later without thresholding.
+    """
+
+    penetration = 0.0005
+    if role == "goal":
+        target = goal.copy()
+        target[2] -= penetration
+    elif role == "boundary":
+        position, size = min(
+            boundary_boxes,
+            key=lambda item: abs(item[0][0] - 0.18))
+        position = np.asarray(position, dtype=float)
+        size = np.asarray(size, dtype=float)
+        sign = 1.0 if position[1] >= 0.0 else -1.0
+        target = position.copy()
+        target[1] = sign * (
+            abs(position[1]) - size[1] - primitive.half_extent_y
+            + penetration)
+    elif role == "movable_neighbour":
+        if neighbour is None:
+            raise ValueError("neighbour contact role requires a neighbour")
+        position = np.asarray(neighbour, dtype=float)
+        sign = 1.0 if position[1] >= 0.0 else -1.0
+        target = position.copy()
+        target[1] = sign * (
+            abs(position[1]) - 0.018 - primitive.half_extent_y
+            + penetration)
+    else:
+        raise ValueError(f"unknown contact role: {role}")
+    return _blend_contact_excursion(trajectory, target)
+
+
+def make_scene(
+    case: Mapping,
+    seed: int = 0,
+    *,
+    contact_profile: str = "alpha",
+) -> ProceduralScene:
     """Create a deterministic physical scene descriptor from one split case."""
 
     program = case["program"]
@@ -216,6 +318,16 @@ def make_scene(case: Mapping, seed: int = 0) -> ProceduralScene:
         case["partition"], case["layout_family"], primitive, tolerance, z)
     trajectory = _trajectory(
         start, goal, case["base_policy_class"], tolerance, rng)
+    if contact_profile == "alpha":
+        role = "none"
+    elif contact_profile == "beta":
+        role = _contact_role(case["case_id"])
+        neighbour = _separate_neighbour_from_boundaries(neighbour, boxes)
+        trajectory = _contact_rich_trajectory(
+            trajectory, role=role, primitive=primitive, goal=goal,
+            boundary_boxes=boxes, neighbour=neighbour)
+    else:
+        raise ValueError("contact_profile must be alpha or beta")
     return ProceduralScene(
         case_id=case["case_id"],
         partition=case["partition"],
@@ -229,6 +341,8 @@ def make_scene(case: Mapping, seed: int = 0) -> ProceduralScene:
         movable_neighbour_position=neighbour,
         trajectory_positions=trajectory,
         program=program,
+        contact_role=role,
+        contact_profile=contact_profile,
     )
 
 
@@ -265,9 +379,21 @@ def build_model(scene: ProceduralScene):
     root = ET.Element("mujoco", model=scene.case_id)
     ET.SubElement(root, "option", timestep="0.002", gravity="0 0 0")
     world = ET.SubElement(root, "worldbody")
-    payload = ET.SubElement(
-        world, "body", name="payload", mocap="true",
-        pos=_values(scene.start_position))
+    payload_attributes = {
+        "name": "payload",
+        "pos": _values(scene.start_position),
+    }
+    if scene.contact_profile == "alpha":
+        payload_attributes["mocap"] = "true"
+    payload = ET.SubElement(world, "body", **payload_attributes)
+    if scene.contact_profile == "beta":
+        # A mocap body has no generalized coordinates. MuJoCo therefore does
+        # not instantiate contacts between it and another static body, even
+        # though geometric distance queries remain valid. R2-beta needs
+        # native force/contact evidence against static goals and boundaries,
+        # so its commanded payload is a free body whose pose is set at every
+        # waypoint. Alpha remains byte-for-byte compatible in its body type.
+        ET.SubElement(payload, "freejoint", name="payload_freejoint")
     payload_geom_names = _add_primitive(payload, scene.primitive)
     ET.SubElement(payload, "site", name="payload_frame", size="0.002")
 
@@ -344,6 +470,115 @@ def build_model(scene: ProceduralScene):
     return model, specification
 
 
+def set_payload_pose(
+    model,
+    data,
+    position: Sequence[float],
+    quaternion_wxyz: Sequence[float] = (1.0, 0.0, 0.0, 0.0),
+) -> None:
+    """Set the commanded payload pose for either corpus profile."""
+
+    import mujoco
+
+    position_array = np.asarray(position, dtype=float)
+    quaternion_array = np.asarray(quaternion_wxyz, dtype=float)
+    if position_array.shape != (3,) or not np.isfinite(position_array).all():
+        raise ValueError("payload position must be a finite 3-vector")
+    if quaternion_array.shape != (4,) or not np.isfinite(quaternion_array).all():
+        raise ValueError("payload quaternion must be a finite 4-vector")
+    payload_body_id = model.body("payload").id
+    mocap_id = int(model.body_mocapid[payload_body_id])
+    if mocap_id >= 0:
+        data.mocap_pos[mocap_id] = position_array
+        data.mocap_quat[mocap_id] = quaternion_array
+        return
+    joint_id = int(model.body_jntadr[payload_body_id])
+    if (joint_id < 0 or int(model.jnt_type[joint_id]) !=
+            int(mujoco.mjtJoint.mjJNT_FREE)):
+        raise ValueError("non-mocap payload must have a free joint")
+    qpos_address = int(model.jnt_qposadr[joint_id])
+    dof_address = int(model.jnt_dofadr[joint_id])
+    data.qpos[qpos_address:qpos_address + 3] = position_array
+    data.qpos[qpos_address + 3:qpos_address + 7] = quaternion_array
+    data.qvel[dof_address:dof_address + 6] = 0.0
+
+
+def payload_contact_wrench(model, data) -> Tuple[float, ...]:
+    """Return native contact wrench on payload in world coordinates."""
+
+    import mujoco
+
+    payload_body_id = model.body("payload").id
+    payload_center = np.asarray(data.xpos[payload_body_id], dtype=float)
+    total_force = np.zeros(3, dtype=float)
+    total_torque = np.zeros(3, dtype=float)
+    for contact_index in range(data.ncon):
+        contact = data.contact[contact_index]
+        first_payload = int(model.geom_bodyid[contact.geom1]) == payload_body_id
+        second_payload = int(model.geom_bodyid[contact.geom2]) == payload_body_id
+        if not (first_payload or second_payload):
+            continue
+        local = np.zeros(6, dtype=float)
+        mujoco.mj_contactForce(model, data, contact_index, local)
+        contact_to_world = np.asarray(contact.frame, dtype=float).reshape(3, 3).T
+        force_on_second = contact_to_world @ local[:3]
+        torque_on_second = contact_to_world @ local[3:]
+        sign = 1.0 if second_payload else -1.0
+        force = sign * force_on_second
+        torque = sign * torque_on_second
+        total_force += force
+        total_torque += torque + np.cross(
+            np.asarray(contact.pos, dtype=float) - payload_center, force)
+    return tuple(map(float, np.concatenate((total_force, total_torque))))
+
+
+def simulate_payload_sensor_trace(
+    scene: ProceduralScene,
+    *,
+    physics_steps_per_waypoint: int = 5,
+) -> List[dict]:
+    """Replay a scene into deployment-visible generalized state and wrench.
+
+    One trace row corresponds to one commanded waypoint. The wrench is the
+    native substep sample with maximum force norm, preserving brief contacts
+    that occur before elastic separation. Contact identity is deliberately
+    omitted because a real wrist sensor would not expose it.
+    """
+
+    if type(physics_steps_per_waypoint) is not int or physics_steps_per_waypoint < 1:
+        raise ValueError("physics_steps_per_waypoint must be positive")
+    import mujoco
+
+    model, _ = build_model(scene)
+    data = mujoco.MjData(model)
+    sample_duration = physics_steps_per_waypoint * float(model.opt.timestep)
+    previous = np.asarray(scene.trajectory_positions[0], dtype=float)
+    trace: List[dict] = []
+    for position_values in scene.trajectory_positions:
+        commanded = np.asarray(position_values, dtype=float)
+        set_payload_pose(model, data, commanded)
+        mujoco.mj_forward(model, data)
+        wrench_candidates = [payload_contact_wrench(model, data)]
+        for _ in range(physics_steps_per_waypoint):
+            mujoco.mj_step(model, data)
+            wrench_candidates.append(payload_contact_wrench(model, data))
+        wrench = max(
+            wrench_candidates,
+            key=lambda value: float(np.linalg.norm(value[:3])))
+        measured = np.asarray(
+            data.site_xpos[model.site("payload_frame").id], dtype=float)
+        linear_velocity = (commanded - previous) / sample_duration
+        trace.append({
+            "q": [*map(float, commanded), 0.0, 0.0, 0.0],
+            "dq": [*map(float, linear_velocity), 0.0, 0.0, 0.0],
+            "tracking_error": list(map(float, measured - commanded)),
+            "joint_torque": None,
+            "wrench": list(wrench),
+        })
+        previous = commanded
+    return trace
+
+
 def evaluate_scene(
     scene: ProceduralScene,
     *,
@@ -358,7 +593,6 @@ def evaluate_scene(
     model, specification = build_model(scene)
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
-    mocap_id = model.body_mocapid[model.body("payload").id]
     labels: List[dict] = []
     predicate_records = [
         (stage["stage_id"], predicate)
@@ -368,8 +602,7 @@ def evaluate_scene(
     completed_stages: set[str] = set()
     satisfied_once: set[str] = set()
     for index, position in enumerate(scene.trajectory_positions):
-        data.mocap_pos[mocap_id] = position
-        data.mocap_quat[mocap_id] = (1.0, 0.0, 0.0, 0.0)
+        set_payload_pose(model, data, position)
         for _ in range(physics_steps_per_waypoint):
             mujoco.mj_step(model, data)
         evidence = extract_mujoco_evidence(model, data, specification)
@@ -447,8 +680,6 @@ class PoseStateEvaluator:
         self.scene = scene
         self.model, self.specification = build_model(scene)
         self.data = mujoco.MjData(self.model)
-        self.mocap_id = self.model.body_mocapid[
-            self.model.body("payload").id]
         self.goal_body_id = self.model.body("goal").id
         self.predicates = [
             predicate
@@ -472,8 +703,7 @@ class PoseStateEvaluator:
             if goal.shape != (3,) or not np.isfinite(goal).all():
                 raise ValueError("goal_position must be a finite 3-vector")
         self.model.body_pos[self.goal_body_id] = goal
-        self.data.mocap_pos[self.mocap_id] = payload
-        self.data.mocap_quat[self.mocap_id] = (1.0, 0.0, 0.0, 0.0)
+        set_payload_pose(self.model, self.data, payload)
         self._mujoco.mj_forward(self.model, self.data)
         evidence = extract_mujoco_evidence(
             self.model, self.data, self.specification)

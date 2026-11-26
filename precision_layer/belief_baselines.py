@@ -41,7 +41,9 @@ def _case_sources(corpus_root: Path) -> List[dict]:
     physics = _json(root / "physics_manifest.json")
     if index.get("schema") != "precision_benchmark_index_v1":
         raise ValueError("unsupported benchmark index")
-    if physics.get("schema") != "precision_physics_corpus_alpha_v1":
+    if physics.get("schema") not in {
+            "precision_physics_corpus_alpha_v1",
+            "precision_physics_corpus_beta_v1"}:
         raise ValueError("unsupported physics corpus manifest")
     physical_by_id = {
         item["case_id"]: item for item in physics.get("cases", [])

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write an auditable R1-alpha MuJoCo precision corpus."""
+"""Write an auditable procedural MuJoCo precision corpus."""
 
 from __future__ import annotations
 
@@ -33,6 +33,10 @@ def main() -> int:
     parser.add_argument("--validation-count", type=int, default=4)
     parser.add_argument("--test-count", type=int, default=6)
     parser.add_argument("--physics-steps-per-waypoint", type=int, default=5)
+    parser.add_argument(
+        "--contact-profile", choices=("alpha", "beta"), default="alpha",
+        help=("alpha preserves the original kinematic corpus; beta adds "
+              "role-balanced native goal/boundary/neighbour contacts"))
     args = parser.parse_args()
 
     output = args.output_dir
@@ -68,7 +72,8 @@ def main() -> int:
         trajectory_path = directories["trajectories"] / f"{case_id}.json"
         labels_path = directories["labels"] / f"{case_id}.json"
 
-        scene = make_scene(case, seed=args.seed)
+        scene = make_scene(
+            case, seed=args.seed, contact_profile=args.contact_profile)
         model, _ = build_model(scene)
         mujoco.mj_saveLastXML(str(world_path), model)
         labels = evaluate_scene(
@@ -108,21 +113,35 @@ def main() -> int:
         "schema": "precision_benchmark_index_v1",
         "cases": index_cases,
     })
-    _write_json(output / "physics_manifest.json", {
-        "schema": "precision_physics_corpus_alpha_v1",
-        "created_at": created_at,
-        "generator_seed": args.seed,
-        "physics_steps_per_waypoint": args.physics_steps_per_waypoint,
-        "case_count": len(cases),
-        "split_leakage_audit_passed": True,
-        "claim_scope": "procedural_primitive_mujoco_margin_corpus",
-        "passes_R1": False,
-        "R1_missing": [
+    if args.contact_profile == "alpha":
+        schema = "precision_physics_corpus_alpha_v1"
+        claim_scope = "procedural_primitive_mujoco_margin_corpus"
+        missing = [
             "validated_mesh_geometry_generators",
             "observation_and_calibration_corruptions",
             "multiple_independent_nominal_policy_implementations",
             "contact_rich_trajectory_diversity",
-        ],
+        ]
+    else:
+        schema = "precision_physics_corpus_beta_v1"
+        claim_scope = "procedural_primitive_mujoco_contact_rich_margin_corpus"
+        missing = [
+            "validated_mesh_geometry_generators",
+            "observation_and_calibration_corruptions",
+            "multiple_independent_nominal_policy_implementations",
+            "calibrated_contact_sensor_and_robot_dynamics_models",
+        ]
+    _write_json(output / "physics_manifest.json", {
+        "schema": schema,
+        "created_at": created_at,
+        "generator_seed": args.seed,
+        "physics_steps_per_waypoint": args.physics_steps_per_waypoint,
+        "contact_profile": args.contact_profile,
+        "case_count": len(cases),
+        "split_leakage_audit_passed": True,
+        "claim_scope": claim_scope,
+        "passes_R1": False,
+        "R1_missing": missing,
         "cases": physics_cases,
     })
     print(output / "physics_manifest.json")

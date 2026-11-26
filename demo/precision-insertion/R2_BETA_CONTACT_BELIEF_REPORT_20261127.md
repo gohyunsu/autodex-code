@@ -1,0 +1,134 @@
+# R2-beta contact-bearing belief diagnostic
+
+Date: 2026-11-27  
+Status: simulator diagnostic; not R2 evidence and not a paper result
+
+## 1. Purpose
+
+R2-alpha showed that a classical action-propagated Gaussian pose filter is a
+stronger baseline than a current-pose point estimator, a pose-particle
+constraint ensemble, and a shared history GRU. It also exposed a dataset
+failure: train and validation contained no native payload contact. R2-beta
+tests the next necessary condition, not a new manipulation task: can the same
+task-ID-free constraint representation be exercised with observable goal,
+boundary, and movable-neighbour contacts in every split?
+
+These roles are geometric interaction motifs shared by insertion, extraction,
+tight placement, clutter-preserving transport, surface following, and other
+precision manipulation. They are not task names and are never estimator
+features.
+
+## 2. Generator change
+
+`--contact-profile beta` preserves the existing held-out geometry families,
+layout generators, graph compositions, and nominal-policy split, while
+cycling one deliberately observable contact role per case:
+
+- `goal`: terminal support contact;
+- `boundary`: fixed forbidden-environment contact;
+- `movable_neighbour`: contact capable of causing environmental disturbance.
+
+The beta payload is a free MuJoCo body commanded at each trajectory waypoint.
+This is necessary because a pure MuJoCo mocap body does not instantiate native
+contacts against another static body, although its geometric distance remains
+defined. Alpha remains unchanged. A 0.5 mm penetration is used only to create
+an observable simulator interaction; it is not an execution gate or success
+threshold.
+
+The contact audit observes the commanded state and every physics substep. This
+avoids falsely reporting a shallow contact as absent when elastic separation
+occurs before the final substep. It reports all native forces without applying
+an acceptance threshold.
+
+## 3. Reproduction
+
+```bash
+python scripts/precision_layer/generate_physics_corpus.py \
+  /tmp/precision_physics_beta \
+  --seed 4 --train-count 30 --validation-count 10 --test-count 12 \
+  --physics-steps-per-waypoint 5 --contact-profile beta
+
+python scripts/precision_layer/audit_contact_observability.py \
+  /tmp/precision_physics_beta \
+  --physics-steps-per-waypoint 5 \
+  --output /tmp/precision_physics_beta/contact_observability.json
+
+python scripts/precision_layer/generate_observation_corpus.py \
+  /tmp/precision_physics_beta /tmp/precision_observations_beta \
+  --seed 4 --view-count 4
+
+python scripts/precision_layer/export_pose_gaussian_beliefs.py \
+  /tmp/precision_observations_beta /tmp/beta_gaussian.jsonl \
+  --process-noise-mm 0.5
+
+python scripts/precision_layer/score_active_constraint_beliefs.py \
+  /tmp/beta_gaussian.jsonl --output /tmp/beta_gaussian_metrics.json
+
+python scripts/precision_layer/train_geometry_history_baseline.py \
+  /tmp/precision_observations_beta /tmp/beta_history \
+  --seed 4 --epochs 120 --hidden-size 32
+```
+
+## 4. Contact support
+
+| Split | Cases | Declared role observed | Positive-force cases | Positive-force waypoints / waypoints | Observed counterpart support |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Train | 30 | 30 | 30 | 113 / 1,230 | goal, boundary, movable neighbour |
+| Validation | 10 | 10 | 10 | 49 / 410 | goal, boundary, movable neighbour |
+| Test | 12 | 12 | 12 | 152 / 492 | goal, boundary, movable neighbour |
+
+The observation corpus contains 2,132 synchronized synthetic pose/wrench
+waypoints. Exactly 314 have a nonzero native contact wrench. The wrench is a
+six-axis world-frame force/torque on the payload; contact identity remains
+hidden. This makes contact identity and active-constraint inference a genuine
+estimation problem rather than a privileged input.
+
+## 5. Diagnostic baselines
+
+Validation and test contain 902 waypoints and 3,567 predicate predictions.
+
+| Metric | Gaussian pose belief | Shared history GRU with wrench |
+| --- | ---: | ---: |
+| normalized-margin MAE | **1.0328** | 1.5675 |
+| normalized-margin Gaussian NLL | **12.4181** | 1133.1783 |
+| violation Brier | **0.0617** | 0.0999 |
+| violation ECE | 0.0984 | **0.0850** |
+| false-safe rate at 0.5 | **0.0555** | 0.3417 |
+| false-alarm rate at 0.5 | 0.0339 | **0.0128** |
+| 95% interval coverage | **0.9804** | 0.8851 |
+| active-constraint Brier | **0.00196** | 0.02028 |
+
+The beta and alpha trajectories differ, so their absolute metrics are not a
+controlled ablation. Within beta, however, concatenating wrench history into a
+shared recurrent encoder still does not beat the geometry-conditioned
+Gaussian pose filter. Contact availability alone is therefore not the
+contribution. The proposed method must explicitly infer which constraints are
+active, associate contact evidence with candidate geometric counterparts, and
+calibrate model-form uncertainty while retaining the analytical baseline's
+metric accuracy.
+
+## 6. Evidence boundary and next experiment
+
+R2-beta still does not pass R2:
+
+- visual observations are synthetic pose perturbations, not rendered images
+  or calibrated tracker posteriors;
+- the wrench comes from primitive MuJoCo contacts, not a calibrated robot and
+  wrist force/torque sensor;
+- contact identity labels are not yet exported as evaluation-only truth;
+- no explicit graph/contact belief estimator has been trained;
+- nominal policies remain trajectory corruption classes rather than
+  independently implemented upstream policies.
+
+The next estimator experiment must compare, under the same beta histories:
+
+1. Gaussian pose belief;
+2. raw-history GRU with and without wrench;
+3. geometry-conditioned contact association without learned history;
+4. proposed graph-structured active-constraint belief;
+5. privileged contact/state oracle.
+
+Only if the proposed estimator reduces false-safe error and improves
+calibration without the ensemble's false alarms should posterior-aware control
+be implemented. This order keeps the RSS claim about transferable precision
+state and decision value, rather than about one named task or a larger policy.

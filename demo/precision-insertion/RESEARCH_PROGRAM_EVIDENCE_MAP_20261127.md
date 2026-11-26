@@ -51,8 +51,8 @@ cross-manifestation real evidence.
 | U4: commissioning pilot | blinded outcome labels and invalid-trial accounting | pilot estimates effect size, runtime and invalid rate without entering the final analysis | missing |
 | U5: undergraduate final study | frozen randomized `O/V/P/VP` matrix | preregistered trial count, paired evidence, Wilson intervals and declared contrasts | missing |
 | R0: task-agnostic program contract | constraint-program schema and split audit | structural tests plus rejection of Z1--Z4 leakage | implemented and unit-tested; no generated benchmark corpus yet |
-| R1: procedural constraint world | generator for geometry, layouts, graph compositions and corrupted nominal trajectories | train/validation/test index whose joint hold-out passes the leakage audit | alpha primitive MuJoCo corpus writes audited programs and margin traces, but a native-contact audit found zero payload-contact support in train/validation and only one counterpart role in test; validated mesh/contact generators, observation corruption and independent policies remain missing |
-| R2: active-constraint identifiability | point-state, raw-history and explicit-belief estimators | calibrated margin/contact predictions on held-out graph compositions | observation/label separation, point/Gaussian/ensemble/shared-GRU baselines and a real MV-GoTrack/Franka pose+wrench exporter are implemented; the shared GRU loses to Gaussian filtering and the alpha corpus lacks train/validation contact support, so calibrated tracker uncertainty, contact-rich histories and the proposed estimator remain missing |
+| R1: procedural constraint world | generator for geometry, layouts, graph compositions and corrupted nominal trajectories | train/validation/test index whose joint hold-out passes the leakage audit | beta primitive MuJoCo corpus now provides native goal/boundary/movable-neighbour contact in every split while preserving the joint holdout; validated mesh generators, calibrated observation corruption and independent policies remain missing |
+| R2: active-constraint identifiability | point-state, raw-history and explicit-belief estimators | calibrated margin/contact predictions on held-out graph compositions | observation/label separation, point/Gaussian/ensemble/shared-GRU baselines, beta pose+wrench histories and a real MV-GoTrack/Franka exporter are implemented; the wrench-history GRU still loses to Gaussian filtering, so contact association, calibrated tracker/model uncertainty and the proposed explicit belief remain missing |
 | R3: decision value of belief | matched controllers and action/time budgets | posterior-aware controller beats point-state MPC and implicit recurrent residual | missing |
 | R4: policy-agnostic zero-shot transfer | at least three upstream interfaces with one policy class held out | the same frozen layer improves planner, imitation/diffusion and held-out VLA/policy class | missing |
 | R5: real modular benchmark | reproducible manifestations spanning at least four constraint motifs | tolerance sweeps, violation metrology and complete episode evidence without test-task updates | missing |
@@ -157,7 +157,7 @@ stream.
 
 ### RSS track
 
-1. replace the alpha primitive worlds with validated mesh-family generators,
+1. replace the beta primitive worlds with validated mesh-family generators,
    observation/calibration corruption and genuinely independent upstream
    policy implementations;
 2. generate each candidate joint Z1--Z4 split and run `python3 -m
