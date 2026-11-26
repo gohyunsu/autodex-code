@@ -21,6 +21,13 @@ The method is general only within a frozen vocabulary of measurable rigid-body
 constraints. It is not universal manipulation, open-world physics or zero-shot
 learning of an undefined new physical relation.
 
+The unit of claimed transfer is a precision-critical **constraint interval**,
+not an insertion/extraction/placement label.  Named demonstrations are only
+human-readable realizations.  A defensible benchmark must mix and recombine
+terminal, path, contact and disturbance predicates, and must withhold their
+geometry/layout/composition and upstream-policy source.  Merely adding more
+named task categories does not strengthen the central claim.
+
 ## 2. Closest work and the exact overlap
 
 | Direction | What is already covered | What must remain distinct here |

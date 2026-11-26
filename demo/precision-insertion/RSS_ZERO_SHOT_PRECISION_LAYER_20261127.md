@@ -62,6 +62,37 @@ a placement that must not disturb neighbours, and a contact-guided motion
 different physical manifestations of the same execution problem.  They are
 evidence for transfer, not the method definition.
 
+### 1.1 Unit of generalization
+
+The benchmark unit is **not a task or a task family**.  It is a local
+precision-critical execution interval together with its entity graph,
+constraint program, nominal action and observation history.  A long-horizon
+manipulation episode is decomposed only where its active constraint set or
+observability changes.  Consequently:
+
+- extraction and placement may share an identical clearance/disturbance
+  interval even though their semantic goals differ;
+- two stages called `insertion` may be different samples when one is visual
+  free-space alignment and the other is contact-mediated motion;
+- task names, skill IDs and manually assigned phase labels are unavailable to
+  the estimator and residual controller;
+- success is aggregated by held-out geometry, constraint composition,
+  observability and upstream-policy class, not by training a head for each
+  demonstration category.
+
+The target is therefore not higher endpoint accuracy alone.  Manipulation
+accuracy has at least three measurable components:
+
+1. **terminal accuracy** -- residual to the declared terminal relation;
+2. **path accuracy** -- minimum signed margin to forbidden geometry or a path
+   manifold during execution;
+3. **interaction accuracy** -- required/forbidden contact identity, force or
+   environmental-disturbance budget.
+
+A method that improves one component by violating another has not improved
+precision.  The common output metric is the distribution of normalized
+constraint margins and violations over the interval.
+
 ## 2. Problem contract
 
 At deployment the layer receives:
