@@ -501,6 +501,17 @@ the proposed method or R2 evidence. It establishes a useful structured floor:
 the learned model must condition transitions and emissions on geometry,
 motion and contact response while calibrating their joint uncertainty.
 
+A stricter test-only ablation ties the three contact-candidate transition rows
+and still reaches 96.75% all-waypoint accuracy, 94.23% macro recall and 93.75%
+movable-neighbour recall. Thus the gain is not due to memorizing role-specific
+dwell statistics. A candidate-shared learned residual factor obtains better
+NLL but only 85.80% macro recall and 88.61% contact-only accuracy over five
+seeds. This is an explicit negative control: added capacity can calibrate the
+dominant distribution while damaging precision decisions. The proposed model
+must preserve the small Bayes filter's candidate equivariance and explicit
+state semantics, and only learn geometry-conditioned likelihood terms that
+survive held-out composition tests.
+
 `precision_layer.physical_observation` is the real-data bridge. It converts a
 native MV-GoTrack CAD-frame pose journal and, when available, measured Franka
 controller traces into the same deployment-visible observation sequence. It

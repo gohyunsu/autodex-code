@@ -221,6 +221,7 @@ def fit_contact_dynamics(
     *,
     dirichlet_alpha: float = 1.0,
     emission_powers: Sequence[float] = (0.5, 1.0, 2.0, 4.0),
+    transition_tying: str = "identity_specific",
 ) -> tuple[dict, list[dict]]:
     """Fit categorical dynamics and select emission temperature on train."""
 
@@ -228,6 +229,9 @@ def fit_contact_dynamics(
         raise ValueError("training_sequences cannot be empty")
     if not math.isfinite(dirichlet_alpha) or dirichlet_alpha <= 0:
         raise ValueError("dirichlet_alpha must be finite and positive")
+    if transition_tying not in {"identity_specific", "shared_contact"}:
+        raise ValueError(
+            "transition_tying must be identity_specific or shared_contact")
     candidates = [float(value) for value in emission_powers]
     if (not candidates or any(
             not math.isfinite(value) or value <= 0 for value in candidates)):
@@ -253,15 +257,57 @@ def fit_contact_dynamics(
             transition_counts[left, right] += 1.0
     if any(label_counts[identity] == 0 for identity in CONTACT_IDENTITIES):
         raise ValueError("training split lacks a contact identity")
+    if transition_tying == "identity_specific":
+        initial_probabilities = initial_counts / initial_counts.sum()
+        transition_probabilities = (
+            transition_counts /
+            transition_counts.sum(axis=1, keepdims=True))
+    else:
+        # Preserve only the physical none/contact distinction. All contact
+        # rows are tied so role-specific dwell statistics cannot be memorized.
+        initial_none = initial_counts[0]
+        initial_contact = initial_counts[1:].sum()
+        initial_probabilities = np.asarray([
+            initial_none,
+            *(initial_contact / 3.0 for _ in range(3)),
+        ], dtype=np.float64)
+        initial_probabilities /= initial_probabilities.sum()
+
+        none_stay = transition_counts[0, 0]
+        none_to_contact = transition_counts[0, 1:].sum()
+        none_total = none_stay + none_to_contact
+        none_row = np.asarray([
+            none_stay / none_total,
+            *(none_to_contact / none_total / 3.0 for _ in range(3)),
+        ], dtype=np.float64)
+
+        contact_stay = sum(
+            transition_counts[index, index] for index in range(1, 4))
+        contact_to_none = transition_counts[1:, 0].sum()
+        contact_to_other = sum(
+            transition_counts[source, target]
+            for source in range(1, 4) for target in range(1, 4)
+            if source != target)
+        contact_total = contact_stay + contact_to_none + contact_to_other
+        probability_stay = contact_stay / contact_total
+        probability_none = contact_to_none / contact_total
+        probability_other = contact_to_other / contact_total / 2.0
+        transition_probabilities = np.empty((4, 4), dtype=np.float64)
+        transition_probabilities[0] = none_row
+        for source in range(1, 4):
+            transition_probabilities[source] = [
+                probability_none,
+                *(probability_stay if target == source
+                  else probability_other for target in range(1, 4)),
+            ]
+
     parameters = {
         "schema": "precision_structured_contact_filter_v1",
         "contact_identities": list(CONTACT_IDENTITIES),
-        "initial_probabilities": (
-            initial_counts / initial_counts.sum()).tolist(),
-        "transition_probabilities": (
-            transition_counts /
-            transition_counts.sum(axis=1, keepdims=True)).tolist(),
+        "initial_probabilities": initial_probabilities.tolist(),
+        "transition_probabilities": transition_probabilities.tolist(),
         "dirichlet_alpha": dirichlet_alpha,
+        "transition_tying": transition_tying,
     }
     selection = []
     for power in candidates:
@@ -349,6 +395,7 @@ def train_and_export_structured_belief(
     partitions: Sequence[str] = ("validation", "test"),
     dirichlet_alpha: float = 1.0,
     emission_powers: Sequence[float] = (0.5, 1.0, 2.0, 4.0),
+    transition_tying: str = "identity_specific",
     process_noise_std_m: float = 0.0005,
     normalized_std_floor: float = 0.05,
 ) -> tuple[list[dict], dict]:
@@ -387,7 +434,8 @@ def train_and_export_structured_belief(
     contact_parameters, selection = fit_contact_dynamics(
         training_sequences,
         dirichlet_alpha=dirichlet_alpha,
-        emission_powers=emission_powers)
+        emission_powers=emission_powers,
+        transition_tying=transition_tying)
 
     artifact = {
         **contact_parameters,
@@ -463,6 +511,7 @@ def train_and_export_structured_belief(
         "prediction_before_evaluation_label_read": True,
         "emission_power_selection": selection,
         "selected_emission_power": contact_parameters["emission_power"],
+        "transition_tying": transition_tying,
         "training_contact_counts": contact_parameters[
             "training_contact_counts"],
         "training_cases": [item["case_id"] for item in train_items],

@@ -25,6 +25,10 @@ def main() -> int:
         "--partition", action="append", choices=("validation", "test"))
     parser.add_argument("--dirichlet-alpha", type=float, default=1.0)
     parser.add_argument(
+        "--transition-tying",
+        choices=("identity_specific", "shared_contact"),
+        default="identity_specific")
+    parser.add_argument(
         "--emission-power", action="append", type=float,
         dest="emission_powers")
     parser.add_argument("--process-noise-mm", type=float, default=0.5)
@@ -39,6 +43,7 @@ def main() -> int:
         output / "structured_contact_filter.json",
         partitions=tuple(args.partition or ("validation", "test")),
         dirichlet_alpha=args.dirichlet_alpha,
+        transition_tying=args.transition_tying,
         emission_powers=tuple(
             args.emission_powers or (0.5, 1.0, 2.0, 4.0)),
         process_noise_std_m=args.process_noise_mm / 1000.0,

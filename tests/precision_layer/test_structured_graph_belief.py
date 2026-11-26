@@ -1,6 +1,8 @@
 import copy
 import math
 
+import numpy as np
+
 from precision_layer.generator import GeneratorConfig, generate_cases
 from precision_layer.structured_graph_belief import (
     ProbabilisticActivationGraph,
@@ -61,6 +63,30 @@ def test_contact_dynamics_selects_training_only_emission_power():
     assert len(selection) == 3
     assert all(math.isclose(sum(row), 1.0)
                for row in parameters["transition_probabilities"])
+
+
+def test_shared_contact_transition_ties_all_candidate_rows():
+    emissions = [{
+        "none": 0.25, "goal": 0.25, "boundary": 0.25,
+        "movable_neighbour": 0.25,
+    }] * 8
+    labels = [
+        "none", "goal", "goal", "boundary",
+        "boundary", "movable_neighbour", "movable_neighbour", "none",
+    ]
+    parameters, _ = fit_contact_dynamics(
+        [(emissions, labels)], emission_powers=(1.0,),
+        transition_tying="shared_contact")
+    transition = np.asarray(parameters["transition_probabilities"])
+
+    assert parameters["transition_tying"] == "shared_contact"
+    assert np.allclose(transition[1:, 0], transition[1, 0])
+    assert np.allclose(np.diag(transition)[1:], transition[1, 1])
+    for source in range(1, 4):
+        off_diagonal = [
+            transition[source, target] for target in range(1, 4)
+            if target != source]
+        assert np.allclose(off_diagonal, off_diagonal[0])
 
 
 def test_activation_graph_is_invariant_to_stage_and_predicate_ids():

@@ -86,6 +86,14 @@ python scripts/precision_layer/train_geometry_contact_history_baseline.py \
 
 python scripts/precision_layer/export_structured_graph_beliefs.py \
   /tmp/precision_observations_beta /tmp/beta_structured_graph
+
+python scripts/precision_layer/export_structured_graph_beliefs.py \
+  /tmp/precision_observations_beta /tmp/beta_structured_graph_shared_test \
+  --partition test --transition-tying shared_contact
+
+python scripts/precision_layer/train_learned_contact_factor.py \
+  /tmp/precision_observations_beta /tmp/beta_learned_factor_test \
+  --partition test --class-weight-power 0.5 --seed 4
 ```
 
 ## 4. Contact support
@@ -219,6 +227,34 @@ has useful structure, not that R2 has passed. The next model must learn
 geometry-conditioned transition/observation uncertainty and calibrate the
 joint margin/contact/activation posterior rather than using one global HMM.
 
+### 5.4 Strict test-only tying and learned-factor diagnostic
+
+The previous table combines validation and test. A stricter diagnostic uses
+validation only to compare contact class-weight exponents and then reports the
+held-out test composition once with exponent `0.5`, selected by validation
+macro recall and overall NLL. The structured filter is also evaluated with all
+three contact-role transition rows tied. Tying preserves only the physical
+`none` versus `contact` distinction and prevents memorizing role-specific dwell
+statistics.
+
+| Test-only contact metric | Independent geometry | Identity-specific HMM | Shared-contact HMM | Learned shared factor, 5 seeds |
+| --- | ---: | ---: | ---: | ---: |
+| all-waypoint top-1 | 0.9472 | 0.9614 | **0.9675** | 0.9557 +/- 0.0009 |
+| macro recall | 0.8670 | 0.9363 | **0.9423** | 0.8580 +/- 0.0003 |
+| all-waypoint NLL | 0.1672 | 0.1035 | 0.1079 | **0.0954 +/- 0.0022** |
+| contact-only top-1 | **0.9430** | 0.9241 | 0.9367 | 0.8861 +/- 0.0000 |
+| contact-only NLL | 0.2561 | 0.2021 | 0.2141 | **0.1965 +/- 0.0065** |
+| movable-neighbour recall | 0.5625 | **0.9375** | **0.9375** | 0.6250 +/- 0.0000 |
+
+The candidate-shared HMM improves both all-waypoint and macro accuracy without
+role-specific transition parameters, so the structured gain is not explained
+by memorizing semantic contact roles. The learned shared residual factor is
+well calibrated in NLL but sacrifices contact-only decisions and minority
+recall. It is therefore a negative control, not the proposed method. These
+results support explicit Bayesian state and parameter sharing, while showing
+that a more expressive residual network does not automatically improve zero-
+shot precision.
+
 ## 6. Evidence boundary and next experiment
 
 R2-beta still does not pass R2:
@@ -229,6 +265,8 @@ R2-beta still does not pass R2:
   wrist force/torque sensor;
 - a first explicit graph/contact filter exists, but its global transition and
   analytic emission models are not the proposed learned, calibrated belief;
+- a candidate-shared learned residual factor improves NLL but not held-out
+  contact decisions, so it cannot support the proposed-method claim;
 - nominal policies remain trajectory corruption classes rather than
   independently implemented upstream policies.
 
