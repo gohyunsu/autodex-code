@@ -435,3 +435,41 @@ def evaluate_scene(
             },
         })
     return labels
+
+
+def evaluate_pose_state(
+    scene: ProceduralScene,
+    payload_position: Sequence[float],
+    *,
+    goal_position: Sequence[float] | None = None,
+) -> Dict[str, object]:
+    """Evaluate program predicates at one externally estimated point state.
+
+    This helper performs no temporal filtering and consumes no privileged
+    labels.  It is the deterministic geometry backend for the point-state
+    estimator baseline.  The current R1-alpha worlds vary translation only;
+    full SE(3) hypotheses are required before using it as a final baseline.
+    """
+
+    import mujoco
+
+    payload_position = np.asarray(payload_position, dtype=float)
+    if payload_position.shape != (3,) or not np.isfinite(payload_position).all():
+        raise ValueError("payload_position must be a finite 3-vector")
+    model, specification = build_model(scene)
+    if goal_position is not None:
+        goal_position = np.asarray(goal_position, dtype=float)
+        if goal_position.shape != (3,) or not np.isfinite(goal_position).all():
+            raise ValueError("goal_position must be a finite 3-vector")
+        model.body_pos[model.body("goal").id] = goal_position
+    data = mujoco.MjData(model)
+    mocap_id = model.body_mocapid[model.body("payload").id]
+    data.mocap_pos[mocap_id] = payload_position
+    data.mocap_quat[mocap_id] = (1.0, 0.0, 0.0, 0.0)
+    mujoco.mj_forward(model, data)
+    evidence = extract_mujoco_evidence(model, data, specification)
+    return {
+        predicate["predicate_id"]: evaluate_predicate(predicate, evidence)
+        for stage in scene.program["stages"]
+        for predicate in stage["predicates"]
+    }

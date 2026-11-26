@@ -376,3 +376,11 @@ Its manifest is permanently marked `passes_R2: false`: it has no rendered raw
 images, robot dynamics, joint history or contact identity evidence. It is
 useful for testing split-safe estimator plumbing, not for reporting a belief
 or perception result.
+
+`precision_layer.point_state_baseline` is the first deployable-side estimator
+baseline. It fuses the current pose hypotheses to one point estimate, evaluates
+the frozen predicates against known geometry and advances the declarative stage
+graph without a task state machine. It has no learned history state. Its
+translation-only R1-alpha implementation is a plumbing baseline; the final
+comparison must consume full symmetry-aware SE(3) estimates and the same
+observation histories as the proposed belief.
