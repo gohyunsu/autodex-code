@@ -35,8 +35,12 @@ def main() -> int:
     parser.add_argument(
         "--entity-motion-transition-model",
         choices=("action_vector", "contact_normal", "response_linear",
-                 "interaction_mixture"),
+                 "interaction_mixture", "temporal_interaction_mixture"),
         default="contact_normal")
+    parser.add_argument("--temporal-mode-hidden-size", type=int, default=32)
+    parser.add_argument("--temporal-mode-epochs", type=int, default=120)
+    parser.add_argument(
+        "--temporal-mode-learning-rate", type=float, default=1e-3)
     parser.add_argument("--process-noise-mm", type=float, default=0.5)
     parser.add_argument("--normalized-std-floor", type=float, default=0.05)
     args = parser.parse_args()
@@ -55,6 +59,9 @@ def main() -> int:
         class_weight_power=args.class_weight_power,
         continuous_entity_motion=args.continuous_entity_motion,
         entity_motion_transition_model=args.entity_motion_transition_model,
+        temporal_mode_hidden_size=args.temporal_mode_hidden_size,
+        temporal_mode_epochs=args.temporal_mode_epochs,
+        temporal_mode_learning_rate=args.temporal_mode_learning_rate,
         process_noise_std_m=args.process_noise_mm / 1000.0,
         normalized_std_floor=args.normalized_std_floor)
     samples_path = output / "belief_samples.jsonl"

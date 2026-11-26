@@ -41,6 +41,13 @@ from .structured_graph_belief import (
     compose_contact_coupled_predictions,
     score_entity_motion_support,
 )
+from .temporal_interaction_mode_belief import (
+    attach_privileged_mode_targets,
+    build_temporal_mode_sequences,
+    predict_temporal_modes,
+    temporal_mode_feature_names,
+    train_temporal_mode_model,
+)
 
 
 def _sha256(path: Path) -> str:
@@ -228,6 +235,9 @@ def predict_learned_factor_sequence(
     feature_std: np.ndarray,
     *,
     entity_motion_parameters: Mapping | None = None,
+    temporal_mode_model=None,
+    temporal_mode_feature_mean: np.ndarray | None = None,
+    temporal_mode_feature_std: np.ndarray | None = None,
     process_noise_std_m: float = 0.0005,
     normalized_std_floor: float = 0.05,
 ) -> list[dict]:
@@ -248,9 +258,22 @@ def predict_learned_factor_sequence(
         torch, model, raw_emissions, token_features,
         feature_mean, feature_std)
     if entity_motion_parameters is not None:
+        interaction_modes = None
+        if temporal_mode_model is not None:
+            if (temporal_mode_feature_mean is None or
+                    temporal_mode_feature_std is None):
+                raise ValueError(
+                    "temporal mode model requires normalization statistics")
+            mode_sequences = build_temporal_mode_sequences(
+                observation, program, scene, contacts)
+            interaction_modes = predict_temporal_modes(
+                torch, temporal_mode_model, mode_sequences,
+                temporal_mode_feature_mean, temporal_mode_feature_std,
+                len(observation["samples"]))
         return compose_contact_coupled_predictions(
             observation, program, scene, pose_predictions, contacts,
-            entity_motion_parameters=entity_motion_parameters)
+            entity_motion_parameters=entity_motion_parameters,
+            interaction_mode_beliefs=interaction_modes)
     graph = ProbabilisticActivationGraph(program)
     predictions = []
     for pose, contact in zip(pose_predictions, contacts):
@@ -295,6 +318,9 @@ def train_and_export_learned_factor(
     class_weight_power: float = 0.5,
     continuous_entity_motion: bool = False,
     entity_motion_transition_model: str = "contact_normal",
+    temporal_mode_hidden_size: int = 32,
+    temporal_mode_epochs: int = 120,
+    temporal_mode_learning_rate: float = 1e-3,
     process_noise_std_m: float = 0.0005,
     normalized_std_floor: float = 0.05,
 ) -> tuple[list[dict], dict]:
@@ -321,7 +347,13 @@ def train_and_export_learned_factor(
             or not 0.0 <= class_weight_power <= 1.0
             or entity_motion_transition_model not in {
                 "action_vector", "contact_normal", "response_linear",
-                "interaction_mixture"}):
+                "interaction_mixture", "temporal_interaction_mixture"}
+            or type(temporal_mode_hidden_size) is not int
+            or temporal_mode_hidden_size < 4
+            or type(temporal_mode_epochs) is not int
+            or temporal_mode_epochs < 1
+            or not math.isfinite(temporal_mode_learning_rate)
+            or temporal_mode_learning_rate <= 0):
         raise ValueError("invalid learned-factor hyperparameters")
     manifest = _json(root / "estimator_manifest.json")
     train_items = [
@@ -333,6 +365,7 @@ def train_and_export_learned_factor(
 
     training = []
     entity_motion_training_sequences = []
+    temporal_training_records = []
     label_counts: Counter[str] = Counter()
     for item in train_items:
         program = _json(root / item["program_path"])
@@ -356,6 +389,8 @@ def train_and_export_learned_factor(
                 CONTACT_IDENTITIES.index(identity) for identity in identities],
                 dtype=np.int64)))
         entity_motion_training_sequences.append((program, observation, labels))
+        temporal_training_records.append(
+            (program, observation, labels, scene, raw_emissions, features))
     if any(label_counts[identity] == 0 for identity in CONTACT_IDENTITIES):
         raise ValueError("training split lacks one or more contact identities")
     feature_values = np.concatenate([
@@ -398,12 +433,48 @@ def train_and_export_learned_factor(
         losses.append(float(loss.detach()))
 
     model.eval()
+    fitted_transition_model = (
+        "interaction_mixture"
+        if entity_motion_transition_model == "temporal_interaction_mixture"
+        else entity_motion_transition_model)
     entity_motion_parameters = (
         fit_contact_entity_motion(
             entity_motion_training_sequences,
             contact_identities=CONTACT_IDENTITIES,
-            transition_model=entity_motion_transition_model)
+            transition_model=fitted_transition_model)
         if continuous_entity_motion else None)
+    temporal_model = None
+    temporal_feature_mean = None
+    temporal_feature_std = None
+    temporal_class_weights = None
+    temporal_losses = None
+    temporal_target_count = 0
+    if entity_motion_transition_model == "temporal_interaction_mixture":
+        if not continuous_entity_motion:
+            raise ValueError(
+                "temporal interaction modes require continuous entity motion")
+        temporal_sequences = []
+        for (program, observation, labels, scene,
+             raw_emissions, features) in temporal_training_records:
+            contacts = _predict_contact_probabilities(
+                torch, model, raw_emissions, features,
+                feature_mean, feature_std)
+            visible_sequences = build_temporal_mode_sequences(
+                observation, program, scene, contacts)
+            teacher_sequences = attach_privileged_mode_targets(
+                visible_sequences, observation, labels,
+                entity_motion_parameters)
+            temporal_sequences.extend(teacher_sequences)
+            temporal_target_count += int(sum(
+                np.sum(sequence.target_mask)
+                for sequence in teacher_sequences))
+        (temporal_model, temporal_feature_mean, temporal_feature_std,
+         temporal_class_weights, temporal_losses) = train_temporal_mode_model(
+            torch, temporal_sequences,
+            seed=seed,
+            hidden_size=temporal_mode_hidden_size,
+            epochs=temporal_mode_epochs,
+            learning_rate=temporal_mode_learning_rate)
     predicted = {}
     for item in evaluation_items:
         program = _json(root / item["program_path"])
@@ -415,6 +486,9 @@ def train_and_export_learned_factor(
                 torch, model, observation, program, scene,
                 feature_mean, feature_std,
                 entity_motion_parameters=entity_motion_parameters,
+                temporal_mode_model=temporal_model,
+                temporal_mode_feature_mean=temporal_feature_mean,
+                temporal_mode_feature_std=temporal_feature_std,
                 process_noise_std_m=process_noise_std_m,
                 normalized_std_floor=normalized_std_floor),
         }
@@ -466,6 +540,15 @@ def train_and_export_learned_factor(
         "continuous_entity_motion": bool(continuous_entity_motion),
         "entity_motion_transition_model": entity_motion_transition_model,
         "entity_motion_parameters": entity_motion_parameters,
+        "temporal_mode_state_dict": (
+            temporal_model.state_dict() if temporal_model is not None else None),
+        "temporal_mode_feature_mean": temporal_feature_mean,
+        "temporal_mode_feature_std": temporal_feature_std,
+        "temporal_mode_feature_names": (
+            temporal_mode_feature_names()
+            if temporal_model is not None else None),
+        "temporal_mode_hidden_size": (
+            temporal_mode_hidden_size if temporal_model is not None else None),
     }
     torch.save(artifact, model_path)
     report = {
@@ -493,6 +576,28 @@ def train_and_export_learned_factor(
         "continuous_entity_motion": bool(continuous_entity_motion),
         "entity_motion_transition_model": entity_motion_transition_model,
         "entity_motion_parameters": entity_motion_parameters,
+        "temporal_mode_teacher_uses_privileged_train_labels_only": (
+            temporal_model is not None),
+        "temporal_mode_prediction_before_evaluation_label_read": (
+            temporal_model is not None),
+        "temporal_mode_task_case_stage_or_predicate_ids_as_features": False,
+        "temporal_mode_feature_names": (
+            temporal_mode_feature_names()
+            if temporal_model is not None else None),
+        "temporal_mode_hidden_size": (
+            temporal_mode_hidden_size if temporal_model is not None else None),
+        "temporal_mode_epochs": (
+            temporal_mode_epochs if temporal_model is not None else None),
+        "temporal_mode_learning_rate": (
+            temporal_mode_learning_rate if temporal_model is not None else None),
+        "temporal_mode_target_count": temporal_target_count,
+        "temporal_mode_class_weights": (
+            temporal_class_weights.tolist()
+            if temporal_class_weights is not None else None),
+        "temporal_mode_loss_first": (
+            temporal_losses[0] if temporal_losses else None),
+        "temporal_mode_loss_last": (
+            temporal_losses[-1] if temporal_losses else None),
         "loss_first": losses[0],
         "loss_last": losses[-1],
         "learned_none_stay_probability": float(torch.sigmoid(

@@ -228,3 +228,56 @@ def test_entity_motion_support_metrics_separate_occluded_contact_samples():
     assert metrics["occluded_bound_contact"]["count"] == 1
     assert metrics["occluded_bound_contact"]["false_safe"] == 0.0
     assert metrics["subset_assignment_uses_evaluation_labels_only"] is True
+
+
+def test_supplied_temporal_mode_posterior_is_used_without_truth_access():
+    case = next(
+        item for item in generate_cases(GeneratorConfig(
+            seed=29, train_count=18, validation_count=3, test_count=3))
+        if item["partition"] == "train" and any(
+            predicate["type"] == "disturbance_budget"
+            for stage in item["program"]["stages"]
+            for predicate in stage["predicates"]))
+    generated = make_scene(case, seed=29, contact_profile="epsilon")
+    scene = json.loads(json.dumps(asdict(generated)))
+    scene.pop("program")
+    trajectory = {
+        "case_id": case["case_id"],
+        "positions_m": [list(item) for item in generated.trajectory_positions],
+    }
+    observation = build_observation_sequence(
+        case=case, scene=scene, trajectory=trajectory,
+        program=case["program"],
+        config=ObservationGeneratorConfig(
+            seed=29, view_count=4, include_environment_entities=True),
+        proprioception_trace=simulate_payload_sensor_trace(
+            generated, physics_steps_per_waypoint=5),
+        environment_trace=simulate_observable_environment_trace(
+            generated, physics_steps_per_waypoint=5))
+    labels = evaluate_scene(generated, physics_steps_per_waypoint=5)
+    identities = ("none", "goal", "boundary", "movable_neighbour")
+    parameters = fit_contact_entity_motion(
+        [(case["program"], observation, labels)],
+        contact_identities=identities,
+        transition_model="interaction_mixture")
+    contacts = [{
+        identity: float(identity == row["native_contact"]["identity"])
+        for identity in identities
+    } for row in labels]
+    entity_id = next(
+        predicate["entities"][0]
+        for stage in case["program"]["stages"]
+        for predicate in stage["predicates"]
+        if predicate["type"] == "disturbance_budget")
+    supplied = [{entity_id: [0.2, 0.8]} for _ in labels]
+
+    predictions = predict_entity_motion_sequence(
+        observation, case["program"], _scene(scene, case["program"]),
+        contacts, parameters, interaction_mode_beliefs=supplied)
+    predicate_id = next(iter(predictions[-1]))
+
+    assert all(row[predicate_id]["interaction_mode_posterior_source"] ==
+               "causal_temporal_model" for row in predictions)
+    assert all(np.isclose(row[predicate_id][
+        "interaction_mode_probabilities"]["contact_with_transfer"], 0.8)
+        for row in predictions)

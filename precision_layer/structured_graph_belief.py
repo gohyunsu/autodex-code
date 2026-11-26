@@ -792,6 +792,8 @@ def compose_contact_coupled_predictions(
     disturbance_parameters: Mapping | None = None,
     disturbance_calibration: Mapping | None = None,
     entity_motion_parameters: Mapping | None = None,
+    interaction_mode_beliefs: Sequence[
+        Mapping[str, Sequence[float]]] | None = None,
 ) -> list[dict]:
     """Compose explicit predicate posteriors from frozen contact beliefs.
 
@@ -831,7 +833,8 @@ def compose_contact_coupled_predictions(
     entity_motion = (
         predict_entity_motion_sequence(
             observation, program, scene, contact_beliefs,
-            entity_motion_parameters)
+            entity_motion_parameters,
+            interaction_mode_beliefs=interaction_mode_beliefs)
         if entity_motion_parameters is not None else
         [{} for _ in observation["samples"]])
     graph = ProbabilisticActivationGraph(program)

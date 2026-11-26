@@ -82,6 +82,14 @@ change in normalized active-constraint violation, calibrated violation risk
 and nominal-to-refined intervention cost under matched rollouts.  Task success
 is reported as a secondary, physically interpretable consequence.
 
+This also fixes what "manipulation-wide" means.  The method does not enumerate
+an insertion branch, a clutter branch and a placement branch, nor does it
+receive those words as inputs.  It transfers only when the same entity- and
+constraint-token functions explain a precision-critical interval drawn from a
+previously unseen physical manifestation.  Expanding a table of named skills
+without holding out graph structure is breadth of demonstration, not evidence
+for a general precision method.
+
 The unit of generalization is therefore not an object category or a named
 task. It is a held-out composition of precision mechanisms: relative-pose
 alignment, swept-volume clearance, required or forbidden contact, path-

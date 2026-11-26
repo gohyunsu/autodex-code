@@ -650,12 +650,17 @@ def predict_entity_motion_sequence(
     scene,
     contact_beliefs: Sequence[Mapping[str, float]],
     parameters: Mapping,
+    *,
+    interaction_mode_beliefs: Sequence[Mapping[str, Sequence[float]]] | None = None,
 ) -> list[dict]:
     """Filter continuous relative entity motion under uncertain contact."""
 
     samples = observation["samples"]
     if len(samples) != len(contact_beliefs):
         raise ValueError("observation/contact sequence length mismatch")
+    if (interaction_mode_beliefs is not None and
+            len(samples) != len(interaction_mode_beliefs)):
+        raise ValueError("observation/interaction-mode sequence length mismatch")
     identities = tuple(contact_beliefs[0]) if contact_beliefs else ()
     bindings = disturbance_entity_bindings(program, identities)
     predicates = {
@@ -687,7 +692,12 @@ def predict_entity_motion_sequence(
         for entity_id in sorted(set(bindings.values()))}
     output = []
     previous_payload_position = None
-    for sample, contact in zip(samples, contact_beliefs):
+    mode_stream = (
+        interaction_mode_beliefs
+        if interaction_mode_beliefs is not None else
+        [{} for _ in samples])
+    for sample, contact, supplied_modes in zip(
+            samples, contact_beliefs, mode_stream):
         action = _optional_translation_action(sample)
         action = np.zeros(3) if action is None else action
         payload_measurement = fuse_entity_se3(
@@ -731,12 +741,24 @@ def predict_entity_motion_sequence(
                         np.any(response_variance <= 0) or
                         np.any(motion_variance <= 0)):
                     raise ValueError("invalid interaction mixture parameters")
-                propagated_mode = (
-                    state["interaction_mode_probability"] @ mode_transition)
-                mode_prior = (
-                    probability_contact * propagated_mode
-                    + (1.0 - probability_contact) * mode_prior_global)
-                mode_prior /= mode_prior.sum()
+                supplied_mode = supplied_modes.get(entity_id)
+                if supplied_mode is not None:
+                    supplied_mode = np.asarray(
+                        supplied_mode, dtype=np.float64)
+                    if (supplied_mode.shape != (2,) or
+                            not np.isfinite(supplied_mode).all() or
+                            np.any(supplied_mode < 0) or
+                            supplied_mode.sum() <= 0):
+                        raise ValueError(
+                            "supplied interaction mode must be a probability pair")
+                    mode_prior = supplied_mode / supplied_mode.sum()
+                else:
+                    propagated_mode = (
+                        state["interaction_mode_probability"] @ mode_transition)
+                    mode_prior = (
+                        probability_contact * propagated_mode
+                        + (1.0 - probability_contact) * mode_prior_global)
+                    mode_prior /= mode_prior.sum()
                 interaction_mode_motion = np.zeros((2, 3), dtype=np.float64)
                 if previous_payload_position is not None:
                     response, design = _interaction_response_feature(
@@ -748,29 +770,33 @@ def predict_entity_motion_sequence(
                             "interaction response feature shape mismatch")
                     interaction_mode_motion = np.asarray([
                         design @ motion_gains[mode] for mode in range(2)])
-                    log_probability = np.log(np.maximum(mode_prior, 1e-12))
-                    for mode in range(2):
-                        log_probability[mode] += float(
-                            _log_diagonal_gaussian(
-                                response[None, :],
-                                response_mean[mode][None, :],
-                                response_variance[mode][None, :])[0])
-                    if (measurement is not None and
-                            state["previous_measurement_used"] and
-                            state["previous_visible_position"] is not None):
-                        measured_delta = (
-                            measurement[0][:3]
-                            - state["previous_visible_position"])
+                    if supplied_mode is None:
+                        log_probability = np.log(np.maximum(mode_prior, 1e-12))
                         for mode in range(2):
                             log_probability[mode] += float(
                                 _log_diagonal_gaussian(
-                                    measured_delta[None, :],
-                                    interaction_mode_motion[mode][None, :],
-                                    np.full((1, 3), motion_variance[mode]))[0])
-                    log_probability -= float(np.max(log_probability))
-                    interaction_mode_probability = np.exp(log_probability)
-                    interaction_mode_probability /= (
-                        interaction_mode_probability.sum())
+                                    response[None, :],
+                                    response_mean[mode][None, :],
+                                    response_variance[mode][None, :])[0])
+                        if (measurement is not None and
+                                state["previous_measurement_used"] and
+                                state["previous_visible_position"] is not None):
+                            measured_delta = (
+                                measurement[0][:3]
+                                - state["previous_visible_position"])
+                            for mode in range(2):
+                                log_probability[mode] += float(
+                                    _log_diagonal_gaussian(
+                                        measured_delta[None, :],
+                                        interaction_mode_motion[mode][None, :],
+                                        np.full((1, 3),
+                                                motion_variance[mode]))[0])
+                        log_probability -= float(np.max(log_probability))
+                        interaction_mode_probability = np.exp(log_probability)
+                        interaction_mode_probability /= (
+                            interaction_mode_probability.sum())
+                    else:
+                        interaction_mode_probability = mode_prior
                 else:
                     interaction_mode_probability = mode_prior
                 state["interaction_mode_probability"] = (
@@ -860,6 +886,10 @@ def predict_entity_motion_sequence(
                     },
                     "conditional_contact_motion_mean_m":
                         contact_motion.tolist(),
+                    "interaction_mode_posterior_source": (
+                        "causal_temporal_model"
+                        if supplied_mode is not None else
+                        "analytical_response_mixture"),
                 } if transition_model == "interaction_mixture" else {}),
             }
         output.append(beliefs)

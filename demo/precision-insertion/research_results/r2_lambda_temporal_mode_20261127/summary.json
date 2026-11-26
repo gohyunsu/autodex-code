@@ -1,0 +1,51 @@
+{
+  "claim_status": "failed",
+  "diagnostic": "r2_lambda_temporal_interaction_mode_posterior",
+  "evaluation_subset": {
+    "count": 56,
+    "name": "occluded_bound_contact",
+    "positive_count": 37
+  },
+  "lambda_temporal_mode": {
+    "false_alarm_mean": 0.7894736842105263,
+    "false_alarm_std": 0.0,
+    "false_safe_mean": 0.0,
+    "false_safe_std": 0.0,
+    "margin_mae_mean": 1.7128228867132724,
+    "margin_mae_std": 0.011150858774675013,
+    "margin_nll_mean": 2.1236675148816824,
+    "margin_nll_std": 0.03071708981461964,
+    "mode_names": [
+      "contact_without_transfer",
+      "contact_with_transfer"
+    ],
+    "report_sha256_by_seed": {
+      "0": "c112e3cbf0e937de55664d4817457ef043c1d1e842c0c60bcdb896af823759e5",
+      "1": "fca936eccc3efd46650ba238add841ac5a4de78314ffb92c8c78826526920faa",
+      "2": "b76bdde272800ac1130e2fa6a50d66c65ffc76db38e35bf63dbe5ff964e034dd",
+      "3": "40ad02b388c33fbbdc73ace5776290e25fcd564afa76c3caa86836958785bdc0",
+      "4": "0c32e0059b047b3595042c36669dc7ebd988e63d43d5b69cbf9d2d2d7139e3f8"
+    },
+    "teacher_target_count": 131,
+    "temporal_hidden_size": 32,
+    "temporal_training_epochs": 120,
+    "violation_brier_mean": 0.22955699901289506,
+    "violation_brier_std": 0.0008577576584677919
+  },
+  "corpus_manifest_sha256": "d69a18b73f1cbb06121e56d986d97b6f4808d5f28eeec8116bf5a71dfee8b31f",
+  "raw_history_gru_reference": {
+    "false_alarm_mean": 0.5052631579,
+    "false_alarm_std": 0.2699132927,
+    "false_safe_mean": 0.04864864864864865,
+    "false_safe_std": 0.09440134701,
+    "margin_mae_mean": 2.2259658845,
+    "margin_mae_std": 0.2744279499,
+    "margin_nll_mean": 2.1787676793,
+    "margin_nll_std": 0.3191123265,
+    "violation_brier_mean": 0.1751993981,
+    "violation_brier_std": 0.0323552417
+  },
+  "schema": "precision_r2_lambda_temporal_mode_diagnostic_v1",
+  "scientific_conclusion": "Causal temporal distillation improves the explicit interaction mixture's margin MAE, NLL, Brier, and false alarms, but it still loses to the matched raw-history GRU on the decisive violation Brier and false-alarm criteria. R2 remains failed; the next model must jointly learn explicit contact, mode, and signed-margin outputs without task IDs rather than add manifestation-specific rules.",
+  "seeds": [0, 1, 2, 3, 4]
+}
