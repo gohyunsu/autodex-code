@@ -52,6 +52,16 @@ than “general manipulation accuracy.” It deliberately excludes deformable
 objects, dynamic throwing, unknown articulation and semantic task discovery
 from the low-level precision claim.
 
+The unit of generalization is therefore not an object category or a named
+task. It is a held-out composition of precision mechanisms: relative-pose
+alignment, swept-volume clearance, required or forbidden contact, path-
+manifold membership and environment-disturbance bounds. Insertion is one
+manifestation used to commission the system; dense-clutter extraction,
+narrow-gap placement and guided motion are independent manifestations used to
+test whether the same frozen accuracy layer transfers. Aggregate task success
+is insufficient evidence unless normalized margins, contact association and
+constraint violations improve under the same frozen estimator and controller.
+
 ## 2. Constraint token
 
 For each program predicate `k`, construct one token:
@@ -470,6 +480,16 @@ This is both a strong required baseline and a localized gap: the proposed
 history model must distinguish movable and static counterparts from response
 dynamics while improving calibrated likelihood, rather than merely detecting
 nonzero force.
+
+The matched geometry-conditioned contact-history GRU and wrench ablation are
+now implemented as well. Across five seeds, wrench raises contact-only top-1
+accuracy from 64.8% to 71.7%, but macro recall remains approximately 71.6% and
+the result is seed-sensitive. Both variants are substantially below the
+non-learned geometry association floor at 95.2% contact-only accuracy and
+88.98% macro recall. This rules out generic sensor concatenation or recurrence
+as the paper contribution. The proposed model must expose contact counterpart,
+constraint activation and model-form uncertainty as structured latent
+variables and improve likelihood/calibration on held-out compositions.
 
 `precision_layer.physical_observation` is the real-data bridge. It converts a
 native MV-GoTrack CAD-frame pose journal and, when available, measured Franka

@@ -75,6 +75,14 @@ python scripts/precision_layer/export_geometry_contact_beliefs.py \
 python scripts/precision_layer/score_active_constraint_beliefs.py \
   /tmp/beta_geometry_contact.jsonl \
   --output /tmp/beta_geometry_contact_metrics.json
+
+python scripts/precision_layer/train_geometry_contact_history_baseline.py \
+  /tmp/precision_observations_beta /tmp/beta_contact_history_with_wrench \
+  --seed 4 --epochs 120 --hidden-size 32
+
+python scripts/precision_layer/train_geometry_contact_history_baseline.py \
+  /tmp/precision_observations_beta /tmp/beta_contact_history_without_wrench \
+  --exclude-wrench --seed 4 --epochs 120 --hidden-size 32
 ```
 
 ## 4. Contact support
@@ -149,6 +157,35 @@ states. This defines the precise target for history-conditioned contact
 dynamics and active-graph inference. A learned estimator that does not beat
 this baseline cannot support the proposed belief claim.
 
+### 5.2 Matched contact-history and wrench ablation
+
+A second baseline uses the same Gaussian pose estimate, exact distances to
+the three candidate counterpart geometries, action/proprioception history and
+a shared GRU contact head. It receives no task, case, stage, predicate or
+contact label at prediction time. The only difference in the ablation is that
+the six wrench values, their norms and the wrench-present flag are zeroed.
+
+The table reports mean and sample standard deviation over seeds 0--4. The
+geometry-only association floor is deterministic and therefore has no
+standard deviation.
+
+| Contact metric | Geometry association floor | History GRU + wrench | History GRU - wrench |
+| --- | ---: | ---: | ---: |
+| all-waypoint top-1 | **0.9246** | 0.8765 +/- 0.0031 | 0.8570 +/- 0.0126 |
+| macro recall | **0.8898** | 0.7192 +/- 0.0518 | 0.7159 +/- 0.0602 |
+| all-waypoint NLL | **0.1642** | 0.3489 +/- 0.0264 | 0.3636 +/- 0.0238 |
+| contact-only top-1 | **0.9515** | 0.7172 +/- 0.0278 | 0.6476 +/- 0.0525 |
+| contact-only NLL | **0.2358** | 0.8411 +/- 0.1407 | 0.9029 +/- 0.1259 |
+
+Wrench improves contact-only top-1 by 6.96 percentage points on average and
+slightly improves likelihood, so physical response contains useful evidence.
+It does not reliably solve counterpart association: macro recall changes by
+only 0.33 percentage points, and movable-neighbour recall ranges from 0.261 to
+0.696 with wrench across seeds. A generic recurrent fusion head is therefore
+both weaker and less stable than explicit known-geometry association on this
+diagnostic. This falsifies the simpler novelty claim that adding force history
+to a shared sequence encoder is sufficient for transferable precision.
+
 ## 6. Evidence boundary and next experiment
 
 R2-beta still does not pass R2:
@@ -157,7 +194,8 @@ R2-beta still does not pass R2:
   or calibrated tracker posteriors;
 - the wrench comes from primitive MuJoCo contacts, not a calibrated robot and
   wrist force/torque sensor;
-- contact identity truth exists but the proposed estimator has not learned it;
+- contact identity truth exists and implicit history baselines have learned it,
+  but the proposed explicit graph belief has not;
 - no explicit graph/contact belief estimator has been trained;
 - nominal policies remain trajectory corruption classes rather than
   independently implemented upstream policies.
@@ -165,7 +203,7 @@ R2-beta still does not pass R2:
 The next estimator experiment must compare, under the same beta histories:
 
 1. Gaussian pose belief;
-2. raw-history GRU with and without wrench;
+2. the completed geometry/history GRU with and without wrench;
 3. geometry-conditioned contact association without learned history;
 4. proposed graph-structured active-constraint belief;
 5. privileged contact/state oracle.
