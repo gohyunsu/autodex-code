@@ -158,6 +158,20 @@ initial/final geometric state, action count, and exact stable-seated success
 criterion.  Its first four phases are explicitly `not_applicable`; a 97/100
 simulation result is therefore not an end-to-end robot manipulation claim.
 
+To summarize records, pass individual episode JSON files or export manifests:
+
+```bash
+python3 scripts/precision_layer/summarize_research_episodes.py \
+  /tmp/proprioception_seed_32001/manifest.json \
+  --json-output /tmp/proprioception_summary.json \
+  --markdown-output /tmp/proprioception_summary.md
+```
+
+The report carries an exact applicable-phase signature.  With
+`--require-matched-scope`, the tool refuses to put end-to-end visual episodes
+and contact-start RL episodes into one headline success comparison.  This is
+an offline analysis invariant, not a robot execution gate.
+
 ## 4. Recommended execution order
 
 1. Run Task A with fixed/repeatable attachment and the vanilla MV-GoTrack
