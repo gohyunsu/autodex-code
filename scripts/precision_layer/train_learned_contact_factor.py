@@ -28,6 +28,14 @@ def main() -> int:
     parser.add_argument("--epochs", type=int, default=160)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
     parser.add_argument("--class-weight-power", type=float, default=0.5)
+    parser.add_argument(
+        "--continuous-entity-motion", action="store_true",
+        help=("Drive the explicit constrained-entity displacement posterior "
+              "with the learned contact likelihood."))
+    parser.add_argument(
+        "--entity-motion-transition-model",
+        choices=("action_vector", "contact_normal", "response_linear"),
+        default="contact_normal")
     parser.add_argument("--process-noise-mm", type=float, default=0.5)
     parser.add_argument("--normalized-std-floor", type=float, default=0.05)
     args = parser.parse_args()
@@ -44,6 +52,8 @@ def main() -> int:
         epochs=args.epochs,
         learning_rate=args.learning_rate,
         class_weight_power=args.class_weight_power,
+        continuous_entity_motion=args.continuous_entity_motion,
+        entity_motion_transition_model=args.entity_motion_transition_model,
         process_noise_std_m=args.process_noise_mm / 1000.0,
         normalized_std_floor=args.normalized_std_floor)
     samples_path = output / "belief_samples.jsonl"

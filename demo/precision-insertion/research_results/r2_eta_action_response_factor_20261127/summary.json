@@ -1,0 +1,89 @@
+{
+  "claim_status": "failed",
+  "corpus_manifest_sha256": "f62cf78086aaf38bdd47f334eef5d877e9a99a60cb3eece8516ecced13b6b6b0",
+  "diagnostic": "r2_eta_theta_iota_action_response_explicit_factor",
+  "evaluation_subset": {
+    "count": 56,
+    "name": "occluded_bound_contact",
+    "positive_count": 37
+  },
+  "eta_learned_contact_scalar_motion_old_radial": {
+    "false_alarm_mean": 0.7368421052631579,
+    "false_alarm_std": 0.0,
+    "false_safe_mean": 0.0,
+    "false_safe_std": 0.0,
+    "margin_mae_mean": 2.2121551257254697,
+    "margin_mae_std": 0.016440465354639028,
+    "margin_nll_mean": 2.0470654205354766,
+    "margin_nll_std": 0.0030643831797290307,
+    "report_sha256_by_seed": {
+      "0": "01606a36dc1bf4be95efe68bb6d3d0d6a92e76cfdbbdab9b3fa2f38ae1536dbe",
+      "1": "9bc1b6cc091304ed29e9aa295fcde1f0ab25d2b0b9b0cebdca72d766dcacbc7d",
+      "2": "848a99c722c16799e4b029fb77e6eff55d4f3f292fe756d67eaf5e08161f1992",
+      "3": "f184c33af6477c4f2caaa7e385bdc384c8f03cebb35fca9e1606cd777a881105",
+      "4": "208da327f9ca25ca8ba7be7b1d5319e9162ebabfd041445811efb71e4a46e4c5"
+    },
+    "violation_brier_mean": 0.23166152740854118,
+    "violation_brier_std": 0.000051596997664694265
+  },
+  "iota_response_linear_transition": {
+    "false_alarm_mean": 0.8421052631578947,
+    "false_alarm_std": 0.0,
+    "false_safe_mean": 0.0,
+    "false_safe_std": 0.0,
+    "margin_mae_mean": 4.029148673696532,
+    "margin_mae_std": 0.813914825439678,
+    "margin_nll_mean": 2.896507944647749,
+    "margin_nll_std": 0.036674147427343394,
+    "report_sha256_by_seed": {
+      "0": "f2dc742513cb6b762b7767cab835a5f10d94993731b7f08cff90b2d198c58326",
+      "1": "1d9f0aa8720c7b15904d896ff267dd5025fa81c3c68c3e323d0e19e9e121aca2",
+      "2": "52715589f3f157394a91f88a2070d774f2417c6f2e6a9609559b9df0675073f1",
+      "3": "ea763796851eabfaa46d135ca6a6e61611b8c7d4ba82c139e1d7d307ec9a497a",
+      "4": "6cf04d617e3781e44f945336257777d23a15001ad5e4478ea15f6d80930183cf"
+    },
+    "training_contact_motion_transitions": 74,
+    "violation_brier_mean": 0.26838667165708757,
+    "violation_brier_std": 0.00042880004097342524
+  },
+  "raw_history_gru_reference": {
+    "false_alarm_mean": 0.5052631579,
+    "false_alarm_std": 0.2699132927,
+    "false_safe_mean": 0.04864864864864865,
+    "false_safe_std": 0.09440134701,
+    "margin_mae_mean": 2.2259658845,
+    "margin_mae_std": 0.2744279499,
+    "margin_nll_mean": 2.1787676793,
+    "margin_nll_std": 0.3191123265,
+    "violation_brier_mean": 0.1751993981,
+    "violation_brier_std": 0.0323552417
+  },
+  "scientific_conclusion": "A learned action/wrench contact factor, exact Gaussian radial risk, and a shared linear action-response transition do not close the rare-state gap to the causal raw-history GRU. The next explicit estimator needs geometry-conditioned interaction modes and a temporal robot-response likelihood rather than a global gain or regression.",
+  "schema": "precision_r2_eta_action_response_diagnostic_v1",
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "theta_exact_radial_probability": {
+    "false_alarm_mean": 0.7368421052631579,
+    "false_alarm_std": 0.0,
+    "false_safe_mean": 0.0,
+    "false_safe_std": 0.0,
+    "margin_mae_mean": 2.0975724950961485,
+    "margin_mae_std": 0.019130266404334507,
+    "margin_nll_mean": 2.307645440575601,
+    "margin_nll_std": 0.019317158035632873,
+    "report_sha256_by_seed": {
+      "0": "1b9d25afb7d915bf7ee8e49a297239f926726326f84214b2b5a13f58446d5166",
+      "1": "75463e3a452857efa8300d667544ac8aa05f04ec5e90fb1b07a0978d0d1af812",
+      "2": "678ade7713fb20c84d232f79e766dc5d28bb9375b65cf98eed17af222bc96fcb",
+      "3": "d659919638cde0f920f8a20d9915d34eceda1c47053c3847348693f68e8b4bf7",
+      "4": "3ce09a84afe145c32e599645f5d356bed85b32f359ff36fcf66699ee890914b5"
+    },
+    "violation_brier_mean": 0.25207087782422655,
+    "violation_brier_std": 0.0001978524287075475
+  }
+}

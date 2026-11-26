@@ -639,3 +639,18 @@ factorization is the method. The next estimator must learn an
 action-conditioned temporal likelihood while exporting explicit entity,
 contact and margin posteriors, and it must beat this strengthened recurrent
 baseline. See `R2_ZETA_OBSERVABILITY_RAW_HISTORY_DIAGNOSTIC_20261127.md`.
+
+R2-eta/theta/iota test the first explicit action-conditioned replacements.
+A shared learned factor uses analytical geometry-emission history, nominal
+action and robot wrench to update contact identity; its posterior drives the
+same continuous entity and margin state. Deterministic Gaussian radial
+integration removes the previous conflation of covariance with physical
+motion, but does not reduce the rare-state decision error. A shared linear
+transition over action, tracking error and force transfers even worse from 74
+visible contact-motion transitions. The strongest of these explicit variants
+still has rare-subset Brier `0.2521 ± 0.0002` and `73.68%` false alarms, versus
+`0.1752 ± 0.0324` and `50.53 ± 26.99%` for the causal raw-history GRU. The next
+model must therefore maintain a distribution over geometry-conditioned
+interaction modes—such as contact without transfer, sticking and sliding—and
+learn the robot-response likelihood under each mode rather than regress one
+global motion. See `R2_ETA_ACTION_RESPONSE_FACTOR_DIAGNOSTIC_20261127.md`.

@@ -21,6 +21,33 @@ from .point_state_baseline import _optional_translation_action
 from .program import validate_program
 
 
+# Deterministic Gaussian quadrature is used instead of treating
+# ``sqrt(E[||x||^2])`` as a measured displacement.  The latter confounds
+# posterior uncertainty with physical motion and becomes systematically
+# false-alarming during visual occlusion.  Ten nodes per dimension are enough
+# for smooth radial moments.  The discontinuous threshold event uses 24 nodes
+# in two dimensions and evaluates the remaining one-dimensional Gaussian tail
+# analytically.
+_GH_NODES, _GH_WEIGHTS = np.polynomial.hermite.hermgauss(10)
+_GH_WEIGHTS = _GH_WEIGHTS / math.sqrt(math.pi)
+_GH_X, _GH_Y, _GH_Z = np.meshgrid(
+    _GH_NODES, _GH_NODES, _GH_NODES, indexing="ij")
+_GH_3D_STANDARD = math.sqrt(2.0) * np.stack(
+    (_GH_X.ravel(), _GH_Y.ravel(), _GH_Z.ravel()), axis=1)
+_GH_WX, _GH_WY, _GH_WZ = np.meshgrid(
+    _GH_WEIGHTS, _GH_WEIGHTS, _GH_WEIGHTS, indexing="ij")
+_GH_3D_WEIGHTS = (_GH_WX * _GH_WY * _GH_WZ).ravel()
+_GH_TAIL_NODES, _GH_TAIL_WEIGHTS = np.polynomial.hermite.hermgauss(24)
+_GH_TAIL_WEIGHTS = _GH_TAIL_WEIGHTS / math.sqrt(math.pi)
+_GH_2D_X, _GH_2D_Y = np.meshgrid(
+    _GH_TAIL_NODES, _GH_TAIL_NODES, indexing="ij")
+_GH_2D_STANDARD = math.sqrt(2.0) * np.stack(
+    (_GH_2D_X.ravel(), _GH_2D_Y.ravel()), axis=1)
+_GH_2D_WX, _GH_2D_WY = np.meshgrid(
+    _GH_TAIL_WEIGHTS, _GH_TAIL_WEIGHTS, indexing="ij")
+_GH_2D_WEIGHTS = (_GH_2D_WX * _GH_2D_WY).ravel()
+
+
 def _rotation_vector(quaternion_wxyz: Sequence[float]) -> np.ndarray:
     quaternion = np.asarray(quaternion_wxyz, dtype=np.float64)
     if quaternion.shape != (4,) or not np.isfinite(quaternion).all():
@@ -119,6 +146,42 @@ def _contact_motion_feature(
     return closing * normal
 
 
+def response_motion_feature_names() -> tuple[str, ...]:
+    return (
+        "action_x", "action_y", "action_z",
+        "tracking_error_x", "tracking_error_y", "tracking_error_z",
+        "wrench_force_x", "wrench_force_y", "wrench_force_z",
+    )
+
+
+def _response_motion_feature(sample: Mapping) -> np.ndarray:
+    """Return deployment-visible action and robot-response evidence.
+
+    The procedural sensor trace declares tracking error and wrench in the same
+    world frame as the Cartesian action.  A real adapter must make that frame
+    contract explicit before reusing this diagnostic.
+    """
+
+    action = _optional_translation_action(sample)
+    action = np.zeros(3) if action is None else action
+    proprioception = sample.get("proprioception") or {}
+    tracking_raw = proprioception.get("tracking_error")
+    tracking = np.zeros(3, dtype=np.float64)
+    if tracking_raw is not None:
+        values = np.asarray(tracking_raw, dtype=np.float64)
+        if values.ndim != 1 or not np.isfinite(values).all():
+            raise ValueError("tracking error must be a finite vector")
+        tracking[:min(3, len(values))] = values[:3]
+    wrench_raw = proprioception.get("wrench")
+    force = np.zeros(3, dtype=np.float64)
+    if wrench_raw is not None:
+        values = np.asarray(wrench_raw, dtype=np.float64)
+        if values.shape != (6,) or not np.isfinite(values).all():
+            raise ValueError("wrench must be a finite six-vector")
+        force = values[:3]
+    return np.concatenate((action, tracking, force))
+
+
 def fit_contact_entity_motion(
     training_sequences: Sequence[
         tuple[Mapping, Mapping, Sequence[Mapping]]],
@@ -133,12 +196,15 @@ def fit_contact_entity_motion(
         raise ValueError("training sequences cannot be empty")
     if not math.isfinite(variance_floor_m2) or variance_floor_m2 <= 0:
         raise ValueError("variance_floor_m2 must be finite and positive")
-    if transition_model not in {"action_vector", "contact_normal"}:
+    if transition_model not in {
+            "action_vector", "contact_normal", "response_linear"}:
         raise ValueError(
-            "transition_model must be action_vector or contact_normal")
+            "transition_model must be action_vector, contact_normal or "
+            "response_linear")
     numerator = 0.0
     denominator = 0.0
-    contact_residuals = []
+    contact_features = []
+    contact_targets = []
     free_residuals = []
     contact_transitions = 0
     free_transitions = 0
@@ -164,15 +230,24 @@ def fit_contact_entity_motion(
                 current = measurement[0][:3]
                 if previous is not None and action is not None:
                     delta = current - previous
-                    feature = _contact_motion_feature(
-                        action, previous_payload, previous, transition_model)
                     in_contact = (
                         label["native_contact"]["identity"] == entity_id)
-                    if (in_contact and feature is not None and
-                            float(feature @ feature) > 1e-12):
-                        numerator += float(delta @ feature)
-                        denominator += float(feature @ feature)
-                        contact_transitions += 1
+                    if in_contact:
+                        feature = (
+                            _response_motion_feature(sample)
+                            if transition_model == "response_linear" else
+                            _contact_motion_feature(
+                                action, previous_payload, previous,
+                                transition_model))
+                        if (feature is not None and
+                                (transition_model == "response_linear" or
+                                 float(feature @ feature) > 1e-12)):
+                            contact_features.append(feature)
+                            contact_targets.append(delta)
+                            if transition_model != "response_linear":
+                                numerator += float(delta @ feature)
+                                denominator += float(feature @ feature)
+                            contact_transitions += 1
                     elif not in_contact:
                         free_residuals.append(delta)
                         free_transitions += 1
@@ -180,41 +255,36 @@ def fit_contact_entity_motion(
                 previous_payload = (
                     None if payload_measurement is None
                     else payload_measurement[0][:3])
-    if contact_transitions == 0 or denominator <= 0:
+    if contact_transitions == 0 or (
+            transition_model != "response_linear" and denominator <= 0):
         raise ValueError(
             "training observations lack visible bound-entity contact motion")
-    gain = numerator / denominator
-
-    # Revisit sequences with the frozen gain to estimate process residuals.
-    for program, observation, labels in training_sequences:
-        bindings = disturbance_entity_bindings(program, contact_identities)
-        for entity_id in sorted(set(bindings.values())):
-            previous = None
-            previous_payload = None
-            for sample, label in zip(observation["samples"], labels):
-                measurement = fuse_entity_se3(
-                    sample.get("vision") or {}, entity_id)
-                payload_measurement = fuse_entity_se3(
-                    sample.get("vision") or {}, "payload")
-                action = _optional_translation_action(sample)
-                if measurement is None:
-                    previous = None
-                    previous_payload = (
-                        None if payload_measurement is None
-                        else payload_measurement[0][:3])
-                    continue
-                current = measurement[0][:3]
-                if previous is not None and action is not None and (
-                        label["native_contact"]["identity"] == entity_id):
-                    feature = _contact_motion_feature(
-                        action, previous_payload, previous, transition_model)
-                    if feature is not None:
-                        contact_residuals.append(
-                            current - previous - gain * feature)
-                previous = current
-                previous_payload = (
-                    None if payload_measurement is None
-                    else payload_measurement[0][:3])
+    if transition_model == "response_linear":
+        feature_values = np.asarray(contact_features, dtype=np.float64)
+        target_values = np.asarray(contact_targets, dtype=np.float64)
+        feature_mean = feature_values.mean(axis=0)
+        feature_std = feature_values.std(axis=0)
+        feature_std[feature_std < 1e-8] = 1.0
+        normalized = (feature_values - feature_mean) / feature_std
+        design = np.concatenate(
+            (normalized, np.ones((len(normalized), 1))), axis=1)
+        regularizer = np.eye(design.shape[1], dtype=np.float64) * 1e-3
+        regularizer[-1, -1] = 0.0
+        weights = np.linalg.solve(
+            design.T @ design + regularizer,
+            design.T @ target_values)
+        predictions = design @ weights
+        contact_residuals = target_values - predictions
+        gain = 0.0
+    else:
+        gain = numerator / denominator
+        feature_mean = None
+        feature_std = None
+        weights = None
+        contact_residuals = np.asarray([
+            target - gain * feature
+            for feature, target in zip(contact_features, contact_targets)],
+            dtype=np.float64)
     contact_variance = max(
         float(np.mean(np.asarray(contact_residuals) ** 2)),
         variance_floor_m2)
@@ -225,6 +295,15 @@ def fit_contact_entity_motion(
         "schema": "precision_shared_contact_entity_motion_v1",
         "contact_action_translation_gain": float(gain),
         "transition_model": transition_model,
+        "response_feature_names": (
+            list(response_motion_feature_names())
+            if transition_model == "response_linear" else None),
+        "response_feature_mean": (
+            feature_mean.tolist() if feature_mean is not None else None),
+        "response_feature_std": (
+            feature_std.tolist() if feature_std is not None else None),
+        "response_motion_weights": (
+            weights.tolist() if weights is not None else None),
         "contact_process_variance_m2": contact_variance,
         "free_process_variance_m2": free_variance,
         "rotation_process_variance_rad2": 1e-6,
@@ -249,17 +328,53 @@ def _probability_norm_exceeds(
     covariance_diagonal: np.ndarray,
     threshold: float,
 ) -> tuple[float, float, float]:
-    radial_mean = math.sqrt(max(
-        float(mean @ mean + np.sum(covariance_diagonal)), 0.0))
-    norm = float(np.linalg.norm(mean))
-    if norm > 1e-9:
-        direction = mean / norm
-        radial_variance = float(direction @ (covariance_diagonal * direction))
-    else:
-        radial_variance = float(np.max(covariance_diagonal))
-    radial_std = math.sqrt(max(radial_variance, 1e-12))
-    z = (threshold - radial_mean) / radial_std
-    probability = 0.5 * math.erfc(z / math.sqrt(2.0))
+    mean = np.asarray(mean, dtype=np.float64)
+    covariance_diagonal = np.asarray(
+        covariance_diagonal, dtype=np.float64)
+    if (mean.shape != (3,) or covariance_diagonal.shape != (3,) or
+            not np.isfinite(mean).all() or
+            not np.isfinite(covariance_diagonal).all() or
+            np.any(covariance_diagonal < 0) or
+            not math.isfinite(threshold) or threshold <= 0):
+        raise ValueError("radial Gaussian inputs must be finite and valid")
+    standard_deviation = np.sqrt(np.maximum(covariance_diagonal, 0.0))
+
+    radial_samples = np.linalg.norm(
+        mean[None, :] + _GH_3D_STANDARD * standard_deviation[None, :],
+        axis=1)
+    radial_mean = float(_GH_3D_WEIGHTS @ radial_samples)
+    radial_second_moment = float(
+        mean @ mean + np.sum(covariance_diagonal))
+    radial_std = math.sqrt(max(
+        radial_second_moment - radial_mean ** 2, 1e-12))
+
+    # Condition on the two lowest-variance coordinates and evaluate the tail
+    # of the highest-variance coordinate analytically.  This avoids sampling
+    # noise and remains accurate when the posterior is strongly anisotropic.
+    order = np.argsort(covariance_diagonal)
+    integrated_axes = order[:2]
+    conditional_axis = int(order[2])
+    integrated = (
+        mean[integrated_axes][None, :]
+        + _GH_2D_STANDARD * standard_deviation[integrated_axes][None, :])
+    remaining_squared = threshold ** 2 - np.sum(integrated ** 2, axis=1)
+    conditional_mean = float(mean[conditional_axis])
+    conditional_std = float(standard_deviation[conditional_axis])
+    conditional_tail = np.empty(len(remaining_squared), dtype=np.float64)
+    for index, value in enumerate(remaining_squared):
+        if value <= 0:
+            conditional_tail[index] = 1.0
+            continue
+        radius = math.sqrt(float(value))
+        if conditional_std <= 1e-15:
+            conditional_tail[index] = float(abs(conditional_mean) > radius)
+            continue
+        denominator = math.sqrt(2.0) * conditional_std
+        conditional_tail[index] = 0.5 * (
+            math.erfc((radius - conditional_mean) / denominator)
+            + math.erfc((radius + conditional_mean) / denominator))
+    probability = float(np.clip(
+        _GH_2D_WEIGHTS @ conditional_tail, 0.0, 1.0))
     return probability, threshold - radial_mean, radial_std
 
 
@@ -309,14 +424,32 @@ def predict_entity_motion_sequence(
         for predicate_id, entity_id in bindings.items():
             state = entity_states[entity_id]
             probability_contact = float(contact[entity_id])
-            feature = _contact_motion_feature(
-                action,
-                previous_payload_position,
-                state["reference"] + state["mean"][:3],
-                transition_model)
-            feature = np.zeros(3) if feature is None else feature
+            if transition_model == "response_linear":
+                response = _response_motion_feature(sample)
+                response_mean = np.asarray(
+                    parameters["response_feature_mean"], dtype=np.float64)
+                response_std = np.asarray(
+                    parameters["response_feature_std"], dtype=np.float64)
+                response_weights = np.asarray(
+                    parameters["response_motion_weights"], dtype=np.float64)
+                if (response_mean.shape != response.shape or
+                        response_std.shape != response.shape or
+                        response_weights.shape != (len(response) + 1, 3) or
+                        np.any(response_std <= 0)):
+                    raise ValueError("invalid response transition parameters")
+                normalized = (response - response_mean) / response_std
+                contact_motion = np.concatenate((normalized, [1.0])) @ (
+                    response_weights)
+            else:
+                feature = _contact_motion_feature(
+                    action,
+                    previous_payload_position,
+                    state["reference"] + state["mean"][:3],
+                    transition_model)
+                feature = np.zeros(3) if feature is None else feature
+                contact_motion = gain * feature
             predicted_motion = (
-                probability_contact * gain * feature
+                probability_contact * contact_motion
                 if use_contact_transition else np.zeros(3))
             state["mean"][:3] += predicted_motion
             state["covariance"][:3] += free_variance
@@ -324,7 +457,7 @@ def predict_entity_motion_sequence(
                 state["covariance"][:3] += (
                     probability_contact * contact_variance +
                     probability_contact * (1.0 - probability_contact) *
-                    (gain * feature) ** 2)
+                    contact_motion ** 2)
             state["covariance"][3:] += rotation_variance
 
             measurement = fuse_entity_se3(

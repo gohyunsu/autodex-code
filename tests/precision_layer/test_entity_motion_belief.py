@@ -1,7 +1,14 @@
 from dataclasses import asdict
 import json
+import math
+
+import numpy as np
+import math
+
+import numpy as np
 
 from precision_layer.entity_motion_belief import (
+    _probability_norm_exceeds,
     fit_contact_entity_motion,
     predict_entity_motion_sequence,
 )
@@ -18,6 +25,33 @@ from precision_layer.procedural_mujoco import (
     simulate_payload_sensor_trace,
 )
 from precision_layer.structured_graph_belief import score_entity_motion_support
+
+
+def test_radial_gaussian_probability_separates_motion_from_uncertainty():
+    threshold = 0.01
+    inside = _probability_norm_exceeds(
+        np.zeros(3), np.full(3, 1e-8), threshold)
+    outside = _probability_norm_exceeds(
+        np.asarray([0.02, 0.0, 0.0]), np.full(3, 1e-8), threshold)
+
+    assert inside[0] < 1e-6
+    assert inside[1] > 0.009
+    assert outside[0] > 1.0 - 1e-6
+    assert outside[1] < -0.009
+
+
+def test_radial_gaussian_probability_matches_central_chi_tail():
+    sigma = 0.004
+    threshold = 0.006
+    predicted, _, _ = _probability_norm_exceeds(
+        np.zeros(3), np.full(3, sigma ** 2), threshold)
+    ratio = threshold / sigma
+    expected = (
+        math.erfc(ratio / math.sqrt(2.0))
+        + math.sqrt(2.0 / math.pi) * ratio
+        * math.exp(-0.5 * ratio ** 2))
+
+    assert abs(predicted - expected) < 0.015
 
 
 def test_continuous_entity_motion_tracks_and_propagates_bound_entity():
@@ -77,6 +111,22 @@ def test_continuous_entity_motion_tracks_and_propagates_bound_entity():
     assert all(
         not row[predicate_id]["measurement_used"]
         for row in contact_predictions)
+
+    response_parameters = fit_contact_entity_motion(
+        [(case["program"], observation, labels)],
+        contact_identities=(
+            "none", "goal", "boundary", "movable_neighbour"),
+        transition_model="response_linear")
+    response_predictions = predict_entity_motion_sequence(
+        observation, case["program"],
+        _scene(scene, case["program"]), contact, response_parameters)
+    assert response_parameters["transition_model"] == "response_linear"
+    assert len(response_parameters["response_feature_names"]) == 9
+    assert np.asarray(
+        response_parameters["response_motion_weights"]).shape == (10, 3)
+    assert all(
+        np.isfinite(row[predicate_id]["probability_violation"])
+        for row in response_predictions)
 
 
 def test_entity_motion_support_metrics_separate_occluded_contact_samples():

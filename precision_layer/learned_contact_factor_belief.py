@@ -28,6 +28,7 @@ from .contact_association_baseline import (
     predict_geometry_contact_sequence,
 )
 from .estimator_corpus import audit_estimator_corpus, validate_observation_sequence
+from .entity_motion_belief import fit_contact_entity_motion
 from .point_state_baseline import (
     _json,
     _normal_probability_negative,
@@ -35,7 +36,11 @@ from .point_state_baseline import (
     predict_pose_gaussian_sequence,
 )
 from .program import validate_program
-from .structured_graph_belief import ProbabilisticActivationGraph
+from .structured_graph_belief import (
+    ProbabilisticActivationGraph,
+    compose_contact_coupled_predictions,
+    score_entity_motion_support,
+)
 
 
 def _sha256(path: Path) -> str:
@@ -222,6 +227,7 @@ def predict_learned_factor_sequence(
     feature_mean: np.ndarray,
     feature_std: np.ndarray,
     *,
+    entity_motion_parameters: Mapping | None = None,
     process_noise_std_m: float = 0.0005,
     normalized_std_floor: float = 0.05,
 ) -> list[dict]:
@@ -241,6 +247,10 @@ def predict_learned_factor_sequence(
     contacts = _predict_contact_probabilities(
         torch, model, raw_emissions, token_features,
         feature_mean, feature_std)
+    if entity_motion_parameters is not None:
+        return compose_contact_coupled_predictions(
+            observation, program, scene, pose_predictions, contacts,
+            entity_motion_parameters=entity_motion_parameters)
     graph = ProbabilisticActivationGraph(program)
     predictions = []
     for pose, contact in zip(pose_predictions, contacts):
@@ -283,6 +293,8 @@ def train_and_export_learned_factor(
     epochs: int = 160,
     learning_rate: float = 1e-3,
     class_weight_power: float = 0.5,
+    continuous_entity_motion: bool = False,
+    entity_motion_transition_model: str = "contact_normal",
     process_noise_std_m: float = 0.0005,
     normalized_std_floor: float = 0.05,
 ) -> tuple[list[dict], dict]:
@@ -306,7 +318,9 @@ def train_and_export_learned_factor(
             or type(epochs) is not int or epochs < 1
             or not math.isfinite(learning_rate) or learning_rate <= 0
             or not math.isfinite(class_weight_power)
-            or not 0.0 <= class_weight_power <= 1.0):
+            or not 0.0 <= class_weight_power <= 1.0
+            or entity_motion_transition_model not in {
+                "action_vector", "contact_normal", "response_linear"}):
         raise ValueError("invalid learned-factor hyperparameters")
     manifest = _json(root / "estimator_manifest.json")
     train_items = [
@@ -317,6 +331,7 @@ def train_and_export_learned_factor(
         raise ValueError("learned factor requires train and evaluation cases")
 
     training = []
+    entity_motion_training_sequences = []
     label_counts: Counter[str] = Counter()
     for item in train_items:
         program = _json(root / item["program_path"])
@@ -339,6 +354,7 @@ def train_and_export_learned_factor(
             np.asarray([
                 CONTACT_IDENTITIES.index(identity) for identity in identities],
                 dtype=np.int64)))
+        entity_motion_training_sequences.append((program, observation, labels))
     if any(label_counts[identity] == 0 for identity in CONTACT_IDENTITIES):
         raise ValueError("training split lacks one or more contact identities")
     feature_values = np.concatenate([
@@ -381,6 +397,12 @@ def train_and_export_learned_factor(
         losses.append(float(loss.detach()))
 
     model.eval()
+    entity_motion_parameters = (
+        fit_contact_entity_motion(
+            entity_motion_training_sequences,
+            contact_identities=CONTACT_IDENTITIES,
+            transition_model=entity_motion_transition_model)
+        if continuous_entity_motion else None)
     predicted = {}
     for item in evaluation_items:
         program = _json(root / item["program_path"])
@@ -391,6 +413,7 @@ def train_and_export_learned_factor(
             "predictions": predict_learned_factor_sequence(
                 torch, model, observation, program, scene,
                 feature_mean, feature_std,
+                entity_motion_parameters=entity_motion_parameters,
                 process_noise_std_m=process_noise_std_m,
                 normalized_std_floor=normalized_std_floor),
         }
@@ -439,6 +462,9 @@ def train_and_export_learned_factor(
         "contact_identities": CONTACT_IDENTITIES,
         "hidden_size": hidden_size,
         "seed": seed,
+        "continuous_entity_motion": bool(continuous_entity_motion),
+        "entity_motion_transition_model": entity_motion_transition_model,
+        "entity_motion_parameters": entity_motion_parameters,
     }
     torch.save(artifact, model_path)
     report = {
@@ -463,6 +489,9 @@ def train_and_export_learned_factor(
         "epochs": epochs,
         "learning_rate": learning_rate,
         "class_weight_power": class_weight_power,
+        "continuous_entity_motion": bool(continuous_entity_motion),
+        "entity_motion_transition_model": entity_motion_transition_model,
+        "entity_motion_parameters": entity_motion_parameters,
         "loss_first": losses[0],
         "loss_last": losses[-1],
         "learned_none_stay_probability": float(torch.sigmoid(
@@ -470,6 +499,10 @@ def train_and_export_learned_factor(
         "learned_contact_stay_probability": float(torch.sigmoid(
             model.contact_stay_logit).detach()),
         "metrics": score_samples(samples),
+        **({
+            "entity_motion_support_metrics":
+                score_entity_motion_support(samples),
+        } if continuous_entity_motion else {}),
         "claim_scope": (
             "synthetic_shared_contact_factor_diagnostic_only_not_R2_or_"
             "real_generalization_evidence"),

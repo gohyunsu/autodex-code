@@ -782,32 +782,34 @@ def predict_structured_sequence(
     return predictions
 
 
-def predict_contact_coupled_sequence(
+def compose_contact_coupled_predictions(
     observation: Mapping,
     program: Mapping,
     scene,
-    contact_parameters: Mapping,
+    pose_predictions: Sequence[Mapping],
+    contact_beliefs: Sequence[Mapping[str, float]],
     *,
     disturbance_parameters: Mapping | None = None,
     disturbance_calibration: Mapping | None = None,
     entity_motion_parameters: Mapping | None = None,
-    process_noise_std_m: float = 0.0005,
-    normalized_std_floor: float = 0.05,
 ) -> list[dict]:
-    """Predict a graph belief whose contact state drives graph semantics."""
+    """Compose explicit predicate posteriors from frozen contact beliefs.
 
-    pose_predictions = predict_pose_gaussian_sequence(
-        observation, program, scene,
-        process_noise_std_m=process_noise_std_m,
-        normalized_std_floor=normalized_std_floor)
-    contact_emissions = predict_geometry_contact_sequence(
-        observation, program, scene,
-        process_noise_std_m=process_noise_std_m)
-    contact_beliefs = filter_contact_sequence(
-        contact_emissions, contact_parameters)
+    This is the common boundary between the contact observation model and the
+    interpretable graph/entity state.  Analytical, learned-factor and future
+    sensor likelihoods can therefore be compared without changing the margin,
+    activation or entity-motion semantics downstream.
+    """
+
     if not (len(pose_predictions) == len(contact_beliefs) ==
             len(observation["samples"])):
         raise AssertionError("joint prediction stream length mismatch")
+    if contact_beliefs:
+        contact_identities = tuple(contact_beliefs[0])
+        if any(tuple(item) != contact_identities for item in contact_beliefs):
+            raise ValueError("contact posterior support must remain fixed")
+    else:
+        contact_identities = ()
     predicate_types = {
         predicate["predicate_id"]: predicate["type"]
         for stage in program["stages"]
@@ -818,7 +820,7 @@ def predict_contact_coupled_sequence(
         for predicate in stage["predicates"]}
     disturbance_counterparts = {
         predicate_id: _contact_counterpart(
-            program, predicate, tuple(contact_parameters["contact_identities"]))
+            program, predicate, contact_identities)
         for predicate_id, predicate in predicates.items()
         if predicate["type"] == "disturbance_budget"}
     if (disturbance_counterparts and disturbance_parameters is None and
@@ -915,6 +917,36 @@ def predict_contact_coupled_sequence(
             "contact_identity_probabilities": contact,
         })
     return predictions
+
+
+def predict_contact_coupled_sequence(
+    observation: Mapping,
+    program: Mapping,
+    scene,
+    contact_parameters: Mapping,
+    *,
+    disturbance_parameters: Mapping | None = None,
+    disturbance_calibration: Mapping | None = None,
+    entity_motion_parameters: Mapping | None = None,
+    process_noise_std_m: float = 0.0005,
+    normalized_std_floor: float = 0.05,
+) -> list[dict]:
+    """Predict a graph belief whose contact state drives graph semantics."""
+
+    pose_predictions = predict_pose_gaussian_sequence(
+        observation, program, scene,
+        process_noise_std_m=process_noise_std_m,
+        normalized_std_floor=normalized_std_floor)
+    contact_emissions = predict_geometry_contact_sequence(
+        observation, program, scene,
+        process_noise_std_m=process_noise_std_m)
+    contact_beliefs = filter_contact_sequence(
+        contact_emissions, contact_parameters)
+    return compose_contact_coupled_predictions(
+        observation, program, scene, pose_predictions, contact_beliefs,
+        disturbance_parameters=disturbance_parameters,
+        disturbance_calibration=disturbance_calibration,
+        entity_motion_parameters=entity_motion_parameters)
 
 
 def score_entity_motion_support(samples: Sequence[Mapping]) -> dict:
@@ -1056,10 +1088,10 @@ def train_and_export_structured_belief(
         raise ValueError(
             "entity_motion_mode ablations require continuous entity motion")
     if entity_motion_transition_model not in {
-            "action_vector", "contact_normal"}:
+            "action_vector", "contact_normal", "response_linear"}:
         raise ValueError(
-            "entity_motion_transition_model must be action_vector or "
-            "contact_normal")
+            "entity_motion_transition_model must be action_vector, "
+            "contact_normal or response_linear")
     if (not continuous_entity_motion and
             entity_motion_transition_model != "action_vector"):
         raise ValueError(
