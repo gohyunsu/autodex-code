@@ -393,6 +393,16 @@ the proposed variable-size belief over margins, activation and contact
 identity. Process noise is frozen on development/validation data and cannot be
 tuned on held-out test manifestations.
 
+The `constraint_ensemble` baseline samples the complete current pose mixture,
+propagates it through known geometry, and maintains an independent declarative
+stage state for every particle. It is the minimum strong baseline for any
+claim that a distribution over constraints is useful. Its R2-alpha smoke run
+reduced false-safe errors slightly but was substantially overconfident and
+worse than the Gaussian pose filter on Brier score and margin error. This
+falsifies a weaker paper idea in which pose samples are simply relabelled as
+an active-constraint belief. A defensible proposed method must model temporal,
+contact, activation and model-form uncertainty that this ensemble omits.
+
 `precision_layer.physical_observation` is the real-data bridge. It converts a
 native MV-GoTrack CAD-frame pose journal and, when available, measured Franka
 controller traces into the same deployment-visible observation sequence. It

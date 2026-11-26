@@ -3,7 +3,12 @@ import math
 import pytest
 
 from precision_layer.generator import GeneratorConfig, generate_cases
-from precision_layer.procedural_mujoco import evaluate_scene, make_scene
+from precision_layer.procedural_mujoco import (
+    PoseStateEvaluator,
+    evaluate_pose_state,
+    evaluate_scene,
+    make_scene,
+)
 
 
 def _cases():
@@ -82,3 +87,16 @@ def test_stage_activation_is_derived_from_program_dependencies():
     assert labels[0]["margins"]["target_contact"]["active"] is False
     assert labels[-1]["margins"]["target_contact"]["active"] is True
     assert len(labels[-1]["completed_stage_ids"]) == 2
+
+
+def test_reusable_pose_evaluator_matches_one_shot_backend():
+    scene = make_scene(_cases()[0], seed=11)
+    position = scene.trajectory_positions[7]
+    one_shot = evaluate_pose_state(scene, position)
+    reusable = PoseStateEvaluator(scene)
+    first = reusable.evaluate(position)
+    second = reusable.evaluate(
+        scene.trajectory_positions[8], goal_position=scene.goal_position)
+
+    assert first == one_shot
+    assert set(second) == set(first)

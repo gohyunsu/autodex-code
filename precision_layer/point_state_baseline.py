@@ -9,6 +9,7 @@ label access while forming predictions.
 from __future__ import annotations
 
 import json
+import hashlib
 import math
 from pathlib import Path
 from typing import Dict, Mapping, Sequence
@@ -18,6 +19,7 @@ import numpy as np
 from .belief_metrics import validate_sample
 from .estimator_corpus import audit_estimator_corpus, validate_observation_sequence
 from .procedural_mujoco import (
+    PoseStateEvaluator,
     Primitive,
     ProceduralScene,
     evaluate_pose_state,
@@ -283,6 +285,137 @@ def predict_pose_gaussian_sequence(
     return predictions
 
 
+def _pose_mixture(vision: Mapping, entity_id: str) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    records = [
+        item for item in vision.get("entity_hypotheses", [])
+        if item.get("entity_id") == entity_id
+    ]
+    if not records:
+        return None
+    hypotheses = records[0]["hypotheses"]
+    if any(item.get("covariance_diagonal") is None for item in hypotheses):
+        raise ValueError(
+            "constraint-ensemble baseline requires calibrated numeric pose "
+            "covariance; unavailable physical covariance must remain null")
+    means = np.asarray(
+        [item["translation_m"] for item in hypotheses], dtype=float)
+    variances = np.asarray(
+        [item["covariance_diagonal"][:3] for item in hypotheses], dtype=float)
+    weights = np.asarray([float(item["weight"]) for item in hypotheses])
+    weights /= weights.sum()
+    return means, variances, weights
+
+
+def _draw_mixture(
+    distribution: tuple[np.ndarray, np.ndarray, np.ndarray],
+    rng: np.random.Generator,
+    count: int,
+) -> np.ndarray:
+    means, variances, weights = distribution
+    components = rng.choice(len(weights), size=count, p=weights)
+    noise = rng.normal(size=(count, 3))
+    return means[components] + noise * np.sqrt(variances[components])
+
+
+def predict_constraint_ensemble_sequence(
+    observation: Mapping,
+    program: Mapping,
+    scene: ProceduralScene,
+    *,
+    particle_count: int = 256,
+    seed: int = 0,
+    process_noise_std_m: float = 0.0005,
+    normalized_std_floor: float = 0.05,
+) -> list[dict]:
+    """Propagate pose uncertainty through the frozen constraint geometry.
+
+    This is a non-learned baseline, not the proposed estimator.  Each particle
+    owns its declarative stage state; current multi-source pose uncertainty is
+    mapped through the exact same margin evaluator used by all methods.
+    """
+
+    if type(particle_count) is not int or particle_count < 32:
+        raise ValueError("particle_count must be an integer of at least 32")
+    if type(seed) is not int:
+        raise ValueError("seed must be an integer")
+    if not math.isfinite(process_noise_std_m) or process_noise_std_m < 0:
+        raise ValueError("process_noise_std_m must be finite and non-negative")
+    if not math.isfinite(normalized_std_floor) or normalized_std_floor <= 0:
+        raise ValueError("normalized_std_floor must be finite and positive")
+    validate_program(program)
+    validate_observation_sequence(observation, program)
+    rng = np.random.default_rng(seed)
+    evaluator = PoseStateEvaluator(scene)
+    particles = np.tile(
+        np.asarray(scene.start_position, dtype=float), (particle_count, 1))
+    trackers = [_StageTracker(program) for _ in range(particle_count)]
+    predicates = [
+        predicate
+        for stage in program["stages"]
+        for predicate in stage["predicates"]
+    ]
+    predictions = []
+    for sample in observation["samples"]:
+        action = _translation_action(sample)
+        particles = particles + action
+        if process_noise_std_m > 0:
+            particles = particles + rng.normal(
+                scale=process_noise_std_m, size=particles.shape)
+        vision = sample.get("vision") or {}
+        payload_distribution = _pose_mixture(vision, "payload")
+        if payload_distribution is not None:
+            particles = _draw_mixture(
+                payload_distribution, rng, particle_count)
+        goal_distribution = _pose_mixture(vision, "goal")
+        goals = (
+            np.tile(np.asarray(scene.goal_position, dtype=float),
+                    (particle_count, 1))
+            if goal_distribution is None else
+            _draw_mixture(goal_distribution, rng, particle_count)
+        )
+        margins = {predicate["predicate_id"]: [] for predicate in predicates}
+        active = {predicate["predicate_id"]: [] for predicate in predicates}
+        active_stage_counts: Dict[str, int] = {}
+        for index, (position, goal) in enumerate(zip(particles, goals)):
+            results = evaluator.evaluate(position, goal_position=goal)
+            normalized = {
+                predicate_id: float(result.normalized_margin)
+                for predicate_id, result in results.items()
+            }
+            particle_active, active_stages = trackers[index].step(normalized)
+            for stage_id in active_stages:
+                active_stage_counts[stage_id] = (
+                    active_stage_counts.get(stage_id, 0) + 1)
+            for predicate_id in margins:
+                margins[predicate_id].append(normalized[predicate_id])
+                active[predicate_id].append(bool(particle_active[predicate_id]))
+        beliefs = []
+        for predicate in predicates:
+            predicate_id = predicate["predicate_id"]
+            values = np.asarray(margins[predicate_id], dtype=float)
+            flags = np.asarray(active[predicate_id], dtype=bool)
+            standard_deviation = max(
+                float(np.std(values, ddof=1)), normalized_std_floor)
+            beliefs.append({
+                "predicate_id": predicate_id,
+                "probability_active": float(np.mean(flags)),
+                "probability_violation": float(np.mean(flags & (values < 0))),
+                "normalized_margin_mean": float(np.mean(values)),
+                "normalized_margin_std": standard_deviation,
+            })
+        majority_stages = sorted(
+            stage_id for stage_id, count in active_stage_counts.items()
+            if count * 2 >= particle_count)
+        predictions.append({
+            "sample_index": sample["sample_index"],
+            "stage_id": (
+                "+".join(majority_stages)
+                if majority_stages else "none_active"),
+            "predicate_beliefs": beliefs,
+        })
+    return predictions
+
+
 def _export_beliefs(
     corpus_root: Path,
     *,
@@ -290,6 +423,8 @@ def _export_beliefs(
     partitions: Sequence[str] = ("validation", "test"),
     normalized_std_floor: float = 0.05,
     process_noise_std_m: float = 0.0005,
+    particle_count: int = 256,
+    seed: int = 0,
 ) -> list[dict]:
     """Pair frozen estimator predictions with labels only after inference."""
 
@@ -316,6 +451,16 @@ def _export_beliefs(
         elif estimator == "pose_gaussian":
             predictions = predict_pose_gaussian_sequence(
                 observation, program, scene,
+                process_noise_std_m=process_noise_std_m,
+                normalized_std_floor=normalized_std_floor)
+        elif estimator == "constraint_ensemble":
+            digest = hashlib.sha256(
+                f"{seed}:{item['case_id']}".encode("utf-8")).digest()
+            case_seed = int.from_bytes(digest[:8], "little")
+            predictions = predict_constraint_ensemble_sequence(
+                observation, program, scene,
+                particle_count=particle_count,
+                seed=case_seed,
                 process_noise_std_m=process_noise_std_m,
                 normalized_std_floor=normalized_std_floor)
         else:
@@ -380,6 +525,26 @@ def export_pose_gaussian_beliefs(
         corpus_root,
         estimator="pose_gaussian",
         partitions=partitions,
+        process_noise_std_m=process_noise_std_m,
+        normalized_std_floor=normalized_std_floor,
+    )
+
+
+def export_constraint_ensemble_beliefs(
+    corpus_root: Path,
+    *,
+    partitions: Sequence[str] = ("validation", "test"),
+    particle_count: int = 256,
+    seed: int = 0,
+    process_noise_std_m: float = 0.0005,
+    normalized_std_floor: float = 0.05,
+) -> list[dict]:
+    return _export_beliefs(
+        corpus_root,
+        estimator="constraint_ensemble",
+        partitions=partitions,
+        particle_count=particle_count,
+        seed=seed,
         process_noise_std_m=process_noise_std_m,
         normalized_std_floor=normalized_std_floor,
     )

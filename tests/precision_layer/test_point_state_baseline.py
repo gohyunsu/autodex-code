@@ -8,6 +8,7 @@ from precision_layer.observation_generator import (
 )
 from precision_layer.point_state_baseline import (
     _scene,
+    predict_constraint_ensemble_sequence,
     predict_pose_gaussian_sequence,
     predict_point_state_sequence,
 )
@@ -109,3 +110,39 @@ def test_pose_gaussian_baseline_rejects_nonpositive_process_noise():
         assert "process_noise_std_m" in str(error)
     else:
         raise AssertionError("non-positive process noise was accepted")
+
+
+def test_constraint_ensemble_is_deterministic_and_distributional():
+    case, scene_value, observation = _fixture()
+    scene = _scene(scene_value, case["program"])
+    first = predict_constraint_ensemble_sequence(
+        observation, case["program"], scene,
+        particle_count=32, seed=19)
+    second = predict_constraint_ensemble_sequence(
+        copy.deepcopy(observation), case["program"], scene,
+        particle_count=32, seed=19)
+
+    assert first == second
+    assert len(first) == len(observation["samples"])
+    assert all(
+        0.0 <= belief["probability_active"] <= 1.0 and
+        0.0 <= belief["probability_violation"] <= 1.0 and
+        belief["normalized_margin_std"] > 0.0
+        for prediction in first
+        for belief in prediction["predicate_beliefs"])
+
+
+def test_constraint_ensemble_rejects_unknown_pose_covariance():
+    case, scene_value, observation = _fixture()
+    observation["samples"][0]["vision"]["entity_hypotheses"][0][
+        "hypotheses"][0]["covariance_diagonal"] = None
+
+    try:
+        predict_constraint_ensemble_sequence(
+            observation, case["program"],
+            _scene(scene_value, case["program"]),
+            particle_count=32)
+    except ValueError as error:
+        assert "calibrated numeric pose covariance" in str(error)
+    else:
+        raise AssertionError("unknown covariance was silently invented")
