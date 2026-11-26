@@ -416,22 +416,16 @@ def predict_compositional_point_state_sequence(
         predicate["predicate_id"]: float(predicate["tolerance"]["value"])
         for stage in program["stages"] for predicate in stage["predicates"]}
     minimum_tolerance = min(tolerances.values())
-    states = evaluator.initial_states(
+    state_sequence = estimate_compositional_pose_state_sequence(
+        observation, scene,
         translation_prior_std_m=2.0 * minimum_tolerance,
-        rotation_prior_std_rad=0.05)
+        rotation_prior_std_rad=0.05,
+        translation_process_std_m=translation_process_std_m,
+        rotation_process_std_rad=rotation_process_std_rad)
     tracker = _StageTracker(program)
     predictions = []
     predicates = evaluator.predicates
-    for sample in observation["samples"]:
-        states["payload"] = _propagate_payload(
-            states["payload"], sample,
-            translation_process_std_m=translation_process_std_m,
-            rotation_process_std_rad=rotation_process_std_rad)
-        vision = sample.get("vision") or {}
-        for entity_id in states:
-            measurement = fuse_entity_pose(vision, entity_id)
-            if measurement is not None:
-                states[entity_id] = measurement
+    for sample, states in zip(observation["samples"], state_sequence):
         margins = evaluator.margins(states)
         active, active_stages = tracker.step(margins)
         beliefs = []
@@ -463,6 +457,49 @@ def predict_compositional_point_state_sequence(
                     standard_deviation_floor_m=translation_process_std_m)),
         })
     return predictions
+
+
+def estimate_compositional_pose_state_sequence(
+    observation: Mapping,
+    scene: CompositionalPhysicsScene,
+    *,
+    translation_prior_std_m: float,
+    rotation_prior_std_rad: float,
+    translation_process_std_m: float = 0.0005,
+    rotation_process_std_rad: float = 0.005,
+) -> list[Dict[str, PoseEstimate]]:
+    """Return the exact deployment-visible pose state used by the baseline.
+
+    This helper deliberately has no program-label or privileged-label input.
+    It lets matched learned baselines consume the same pose estimate rather
+    than reimplementing a subtly different filter.
+    """
+
+    for value, name in (
+        (translation_prior_std_m, "translation_prior_std_m"),
+        (rotation_prior_std_rad, "rotation_prior_std_rad"),
+        (translation_process_std_m, "translation_process_std_m"),
+        (rotation_process_std_rad, "rotation_process_std_rad"),
+    ):
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{name} must be finite and positive")
+    evaluator = CompositionalPoseEvaluator(scene)
+    states = evaluator.initial_states(
+        translation_prior_std_m=translation_prior_std_m,
+        rotation_prior_std_rad=rotation_prior_std_rad)
+    sequence = []
+    for sample in observation["samples"]:
+        states["payload"] = _propagate_payload(
+            states["payload"], sample,
+            translation_process_std_m=translation_process_std_m,
+            rotation_process_std_rad=rotation_process_std_rad)
+        vision = sample.get("vision") or {}
+        for entity_id in states:
+            measurement = fuse_entity_pose(vision, entity_id)
+            if measurement is not None:
+                states[entity_id] = measurement
+        sequence.append(dict(states))
+    return sequence
 
 
 def export_compositional_point_state_beliefs(

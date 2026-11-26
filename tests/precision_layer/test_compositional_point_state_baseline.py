@@ -9,6 +9,7 @@ from precision_layer.compositional_mujoco import (
 )
 from precision_layer.compositional_point_state_baseline import (
     CompositionalPoseEvaluator,
+    estimate_compositional_pose_state_sequence,
     fuse_entity_pose,
     predict_compositional_point_state_sequence,
 )
@@ -149,3 +150,21 @@ def test_missing_payload_is_propagated_by_full_six_dimensional_action():
         if item["predicate_id"] == "goal_relation")
     assert math.isfinite(goal["normalized_margin_mean"])
     assert goal["normalized_margin_std"] > 0.0
+
+
+def test_exported_pose_state_matches_prediction_filter_and_has_no_labels():
+    case = _case()
+    scene = make_compositional_scene(case, seed=23)
+    observation = _observation(scene)
+
+    sequence = estimate_compositional_pose_state_sequence(
+        observation, scene,
+        translation_prior_std_m=0.004,
+        rotation_prior_std_rad=0.05)
+
+    assert len(sequence) == 1
+    assert set(sequence[0]) == {
+        "payload", "goal",
+        *[entity.entity_id for entity in scene.environment_entities]}
+    assert np.allclose(
+        sequence[0]["payload"].translation_m, scene.start_position)

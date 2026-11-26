@@ -77,6 +77,29 @@ If the explicit belief does not outperform point-state and raw-history
 baselines under those holdouts, the central claim fails even if average task
 success increases.
 
+### 3.1 Precision-criticality is relative, not a task label
+
+The layer must not be enabled because a rollout has been named insertion,
+extraction, placement or assembly.  Given a short nominal rollout, define
+
+```text
+r_k,t = P(rho_k(x_t+H, G, C) < 0 | b_t, u_nom,t:t+H)
+chi_t = max_k r_k,t.
+```
+
+An interval becomes precision-critical when `chi_t` exceeds a declared risk
+level, or equivalently when state uncertainty is not small relative to a
+relevant tolerance.  This definition includes pre-contact narrow passages,
+disturbance-sensitive motion and contact transitions; it is not restricted to
+contact-rich skills.  Easy free-space motion should pass through the upstream
+policy unchanged.
+
+This is not a claim about all manipulation physics.  The zero-shot claim is
+restricted to unseen geometry, layout, graph composition, upstream policy and
+physical manifestation **within a frozen physical-predicate vocabulary**.
+Unseen deformable dynamics, articulations or new predicate semantics require a
+separate extension and cannot be counted as zero-shot evidence here.
+
 ## 4. Why this is manipulation-wide without being vague
 
 The method never receives `insertion`, `extraction`, `placement`, `sliding` or
