@@ -702,3 +702,15 @@ used to report a new estimator result.  The next justified implementation is
 to bind this exact graph contract to a new physics/observation generator and
 real synchronized sequences.  See
 `R0_STRUCTURAL_V3_COMPOSITION_CORPUS_20261127.md`.
+
+The corresponding MuJoCo compiler now instantiates every scoped entity rather
+than mapping the graph back to one fixed boundary and one movable neighbour.
+Across the default 84 worlds it evaluates all predicates over SE(3)
+trajectories and records native contact with `goal`, `boundary_0..2` and
+`movable_0..2`.  Every predicate type has both active satisfied and violated
+samples in train, validation and test, and physical primitive kinds are
+disjoint between development and test.  This resolves the variable-graph
+physics-binding blocker but still does not pass R1: the worlds use diagnostic
+primitives, trajectory-style policy labels and uncalibrated simulation, and
+they do not yet supervise interaction modes.  See
+`R1_VARIABLE_ENTITY_PHYSICS_BINDING_20261127.md`.

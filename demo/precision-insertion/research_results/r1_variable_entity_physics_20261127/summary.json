@@ -1,0 +1,56 @@
+{
+  "artifact": "variable_entity_compositional_physics_corpus",
+  "case_count": 84,
+  "index_sha256": "8671de620647f80cb719fad58fb45963d45cae664b7a36ea3d29996958292ad7",
+  "manifest_sha256": "97d67dde5f62c8b89170a1ee57182c63e2709a67425d0528e2b4690383b2adeb",
+  "native_contact_waypoint_counts": {
+    "boundary_0": 48,
+    "boundary_1": 39,
+    "boundary_2": 19,
+    "goal": 26,
+    "movable_0": 199,
+    "movable_1": 165,
+    "movable_2": 85,
+    "none": 4543
+  },
+  "passes_R1": false,
+  "physics_generator_revision": "compositional_mujoco_v1",
+  "physics_generator_sha256": "3642a28a314bb97bd23da9b660a4e8eafdeb1dc2549fcd7c16bef65fcea70456",
+  "physics_steps_per_waypoint": 2,
+  "split_audit_violation_count": 0,
+  "task_or_archetype_label_emitted": false,
+  "train_predicate_support": {
+    "disturbance_budget": {
+      "active_satisfied_waypoints": 1170,
+      "active_violated_waypoints": 599,
+      "cases_with_violation": 16
+    },
+    "forbidden_contact": {
+      "active_satisfied_waypoints": 1108,
+      "active_violated_waypoints": 51,
+      "cases_with_violation": 8
+    },
+    "path_manifold": {
+      "active_satisfied_waypoints": 480,
+      "active_violated_waypoints": 8,
+      "cases_with_violation": 8
+    },
+    "pose_equality": {
+      "active_satisfied_waypoints": 48,
+      "active_violated_waypoints": 2864,
+      "cases_with_violation": 48
+    },
+    "required_contact": {
+      "active_satisfied_waypoints": 8,
+      "active_violated_waypoints": 13,
+      "cases_with_violation": 7
+    },
+    "signed_clearance": {
+      "active_satisfied_waypoints": 1719,
+      "active_violated_waypoints": 50,
+      "cases_with_violation": 16
+    }
+  },
+  "variable_entity_physics_binding_complete": true,
+  "waypoint_count": 5124
+}

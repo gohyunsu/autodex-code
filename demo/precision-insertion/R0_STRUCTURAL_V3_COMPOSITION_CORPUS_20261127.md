@@ -109,6 +109,9 @@ control, or transferable in the physical world.  R1 still requires:
 6. synchronized real sequences spanning more than one physical
    manifestation.
 
-The next data generator must bind this structural contract to those sources.
-Another estimator architecture trained on the previous primitive corpus is
-not the next justified experiment.
+`precision_layer.compositional_mujoco` now provides the first variable-entity
+physics binding, documented in
+`R1_VARIABLE_ENTITY_PHYSICS_BINDING_20261127.md`.  It still uses diagnostic
+primitives and uncalibrated trajectories, so the remaining sources above are
+unchanged.  Another estimator architecture trained on the previous fixed-
+entity corpus is not the next justified experiment.

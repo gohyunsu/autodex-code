@@ -100,6 +100,15 @@ label.  Its structural manifest deliberately has `passes_R1: false`: family
 names and graph diversity are not substitutes for validated geometry,
 physics, observations or independent upstream-policy implementations.
 
+`precision_layer.compositional_mujoco` is the next executable layer.  It
+compiles all scoped entity IDs into separate MuJoCo bodies/geometries and
+metric evidence bindings, generates translation-and-rotation trajectories,
+and audits positive/negative support for every predicate in every partition.
+Its development and test primitive kinds are physically disjoint.  This is a
+diagnostic physics corpus, not the final benchmark: policy-class strings are
+not independent policy implementations, primitives are not validated mesh
+families, and simulation interaction modes are not yet labeled or calibrated.
+
 ## 6. Physical manifestations, not task-specific methods
 
 The real benchmark should contain at least six manifestations spanning at
