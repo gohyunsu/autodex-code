@@ -11,6 +11,8 @@ constraint margin and its calibrated posterior, not a named task.
 Authoritative specifications:
 
 - undergraduate protocol: `UNDERGRADUATE_THESIS_PROTOCOL_20261127.md`;
+- manipulation-wide research decision and go/no-go gates:
+  `RSS_MANIPULATION_WIDE_PRECISION_RESEARCH_DECISION_20261127.md`;
 - RSS method hypothesis: `RSS_ZERO_SHOT_PRECISION_LAYER_20261127.md`;
 - RSS method implementation contract:
   `RSS_ACTIVE_CONSTRAINT_BELIEF_METHOD_20261127.md`;
