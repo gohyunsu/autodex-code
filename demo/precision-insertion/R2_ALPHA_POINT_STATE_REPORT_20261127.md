@@ -132,6 +132,25 @@ semantic tokens alone is not an active-constraint belief contribution.
 Contact-bearing histories, explicit graph activation inference and calibrated
 multimodal likelihoods must add measurable information beyond pose filtering.
 
+### 3.2 Contact-observability audit
+
+`audit_contact_observability.py` replays the same native MuJoCo trajectories
+and counts payload-involving contacts and force magnitudes without an
+acceptance threshold. The expanded corpus has:
+
+| Partition | Cases | Cases with positive payload force | Positive-force samples / trajectory samples |
+| --- | ---: | ---: | ---: |
+| Train | 30 | 0 | 0 / 1,230 |
+| Validation | 10 | 0 | 0 / 410 |
+| Test | 12 | 4 | 26 / 492 |
+
+The only observed payload counterpart class is `movable_neighbour`. Therefore
+the alpha corpus cannot train or validate contact-identity inference: contact
+is absent from development and appears only in a held-out subset. Adding a
+wrench channel to the model would not fix this missing support. R2-beta must
+generate contact-bearing train/validation histories for multiple counterpart
+roles while keeping geometry/layout/composition holdouts independent.
+
 ## 4. Evidence boundary
 
 This run does **not** pass R2 because:
@@ -140,6 +159,8 @@ This run does **not** pass R2 because:
   or a tracker output distribution;
 - the point backend is translation-only in the alpha worlds;
 - there is no robot dynamics, joint history or contact identity evidence;
+- native payload contact has zero train/validation support and only one
+  counterpart role in test;
 - the development set has only three cases and the test set one case;
 - the shared history model receives synthetic pose histories without real
   contact/proprioceptive evidence and does not pass the analytical baselines;

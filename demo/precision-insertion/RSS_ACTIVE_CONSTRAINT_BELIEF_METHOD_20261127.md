@@ -414,6 +414,15 @@ semantic tokens as the contribution. The proposed estimator must explicitly
 represent graph activation/contact hypotheses and learn from informative
 contact-bearing histories.
 
+`precision_layer.contact_observability` prevents the simulator from being
+mistaken for such evidence. It audits native payload contacts and force
+magnitudes without a pass threshold. The expanded alpha corpus contains no
+payload contact in train or validation and only `movable_neighbour` contact in
+four test cases. Consequently no contact-aware estimator result from this
+corpus is admissible. The beta generator must deliberately cover multiple
+contact counterpart roles in development while holding out geometry, layout
+and graph composition—not contact itself—at test time.
+
 `precision_layer.physical_observation` is the real-data bridge. It converts a
 native MV-GoTrack CAD-frame pose journal and, when available, measured Franka
 controller traces into the same deployment-visible observation sequence. It
