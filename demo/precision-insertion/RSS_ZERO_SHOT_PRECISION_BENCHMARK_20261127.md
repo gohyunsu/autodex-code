@@ -199,6 +199,8 @@ For every final result, automatically verify:
 - no shared mesh or geometry-generator family across forbidden splits;
 - no shared layout generator in the Z2 split;
 - no isomorphic predicate graph under renamed entity IDs in the Z4 split;
+- no predicate/evaluator primitive appearing for the first time in a primary
+  Z1--Z4 test case (that would be a separate Z5 open-world claim);
 - no base-policy checkpoint or policy-class leakage in the Z3 split;
 - no test-scene rollout in training, calibration or hyperparameter tuning;
 - no task/archetype string passed to the model or controller;

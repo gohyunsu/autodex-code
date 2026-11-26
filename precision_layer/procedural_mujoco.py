@@ -187,7 +187,9 @@ def _trajectory(
         if policy_class == "model_based":
             lateral = 0.75 * tolerance_m * math.sin(math.pi * fraction)
         elif policy_class == "imitation":
-            lateral = tolerance_m * (
+            # Corrupt the interior of a nominal trajectory while preserving
+            # its declared start and goal endpoints.
+            lateral = tolerance_m * math.sin(math.pi * fraction) * (
                 0.8 * math.sin(2.0 * math.pi * fraction + phase)
                 + 0.35 * math.sin(5.0 * math.pi * fraction))
         else:

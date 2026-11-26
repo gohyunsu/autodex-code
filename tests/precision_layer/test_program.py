@@ -94,6 +94,19 @@ def make_program(*, held_out=True, renamed=False, contact_type="required_contact
     }
 
 
+def make_held_out_composition():
+    """Use the same predicate vocabulary in a graph topology unseen in train."""
+
+    program = make_program(held_out=True)
+    interaction = program["stages"].pop()
+    approach = program["stages"][0]
+    approach["predicates"].extend(interaction["predicates"])
+    approach["terminal_success"] = [interaction["terminal_success"][0]]
+    approach["available_action_primitives"].append("guarded_delta")
+    program["program_id"] = "held_out_composition"
+    return program
+
+
 def test_valid_program_and_zero_shot_contract():
     program = make_program()
     validate_program(program)
@@ -173,16 +186,39 @@ def test_split_audit_accepts_joint_held_out_case():
         "geometry_family": "geometry_family_b",
         "layout_family": "layout_generator_b",
         "base_policy_class": "vla",
-        "program": make_program(held_out=True, contact_type="forbidden_contact"),
+        "program": make_held_out_composition(),
     }
     assert audit_cases([training, held_out]) == []
+
+
+def test_split_audit_rejects_unseen_predicate_type_from_primary_z1_z4_test():
+    training = {
+        "case_id": "train_a",
+        "partition": "train",
+        "geometry_family": "geometry_family_a",
+        "layout_family": "layout_generator_a",
+        "base_policy_class": "model_based",
+        "program": make_program(held_out=False),
+    }
+    unseen = {
+        "case_id": "test_unseen_predicate",
+        "partition": "test",
+        "geometry_family": "geometry_family_b",
+        "layout_family": "layout_generator_b",
+        "base_policy_class": "vla",
+        "program": make_program(held_out=True, contact_type="forbidden_contact"),
+    }
+
+    violations = audit_cases([training, unseen])
+    assert {violation.axis for violation in violations} == {
+        "Z5_predicate_vocabulary"}
 
 
 def test_audit_cli_resolves_programs_relative_to_index(tmp_path, capsys):
     train_path = tmp_path / "train_program.json"
     test_path = tmp_path / "test_program.json"
     train_path.write_text(json.dumps(make_program(held_out=False)))
-    test_path.write_text(json.dumps(make_program(held_out=True, contact_type="forbidden_contact")))
+    test_path.write_text(json.dumps(make_held_out_composition()))
     index = {
         "schema": "precision_benchmark_index_v1",
         "cases": [

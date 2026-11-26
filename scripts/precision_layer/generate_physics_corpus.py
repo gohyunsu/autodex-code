@@ -8,8 +8,13 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import sys
 
 import mujoco
+
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY))
 
 from precision_layer.audit import audit_cases
 from precision_layer.generator import GeneratorConfig, generate_cases

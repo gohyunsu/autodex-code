@@ -21,6 +21,20 @@ def test_generated_joint_holdout_is_valid_and_leakage_free():
              if case["partition"] == "test"]
     assert all(not are_programs_isomorphic(test, train)
                for test in tests for train in training)
+    train_vocabulary = {
+        predicate["type"]
+        for program in training
+        for stage in program["stages"]
+        for predicate in stage["predicates"]
+    }
+    assert all(
+        {
+            predicate["type"]
+            for stage in program["stages"]
+            for predicate in stage["predicates"]
+        } <= train_vocabulary
+        for program in tests
+    )
 
 
 def test_generation_is_deterministic_for_fixed_metadata():
@@ -51,3 +65,8 @@ def test_generator_refuses_nonempty_output(tmp_path):
 def test_generator_requires_every_partition():
     with pytest.raises(ValueError, match="every partition"):
         generate_cases(GeneratorConfig(test_count=0))
+
+
+def test_generator_requires_training_coverage_of_frozen_vocabulary():
+    with pytest.raises(ValueError, match="cover the frozen predicate vocabulary"):
+        generate_cases(GeneratorConfig(train_count=2))

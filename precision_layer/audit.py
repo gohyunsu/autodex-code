@@ -37,10 +37,28 @@ def audit_cases(cases: Sequence[Mapping[str, Any]]) -> List[AuditViolation]:
     train_geometry = {case["geometry_family"]: case["case_id"] for case in train}
     train_layout = {case["layout_family"]: case["case_id"] for case in train}
     train_policy = {case["base_policy_class"]: case["case_id"] for case in train}
+    train_predicate_types = {
+        predicate["type"]
+        for case in train
+        for stage in case["program"]["stages"]
+        for predicate in stage["predicates"]
+    }
 
     for case in tests:
         validate_zero_shot_contract(case["program"])
         contract = case["program"]["generalization_contract"]
+        test_predicate_types = {
+            predicate["type"]
+            for stage in case["program"]["stages"]
+            for predicate in stage["predicates"]
+        }
+        unseen_predicates = test_predicate_types - train_predicate_types
+        if unseen_predicates:
+            violations.append(AuditViolation(
+                "Z5_predicate_vocabulary", case["case_id"], None,
+                "primary Z1--Z4 test contains predicate types absent from train: "
+                + ", ".join(sorted(unseen_predicates)),
+            ))
         if contract["geometry"] == "held_out_family" and case["geometry_family"] in train_geometry:
             violations.append(AuditViolation(
                 "Z1_geometry", case["case_id"], train_geometry[case["geometry_family"]],

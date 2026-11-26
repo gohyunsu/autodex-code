@@ -138,12 +138,15 @@ def test_missing_or_nonmetric_evidence_is_not_silently_fabricated():
 
 def test_generated_program_evaluates_without_named_task_dispatch():
     case = next(case for case in generate_cases(GeneratorConfig(
-        seed=4, train_count=1, validation_count=1, test_count=1))
+        seed=4, train_count=3, validation_count=1, test_count=1))
                 if case["partition"] == "test")
     program = case["program"]
-    results = evaluate_stage(program, "guided_motion", ConstraintEvidence(
+    results = evaluate_stage(program, "guided_approach", ConstraintEvidence(
         relative_transforms={("payload", "goal"): np.eye(4)},
+        pair_separation_m={("payload", "boundary"): 1.0},
+        entity_displacement_m={("movable_neighbour",): 0.0},
         manifold_distance_m={("payload", "boundary"): 0.0},
     ))
-    assert set(results) == {"guide_membership", "goal_alignment"}
+    assert set(results) == {
+        "guide_membership", "clearance", "goal_alignment", "neighbour_motion"}
     assert all(result.satisfied for result in results.values())

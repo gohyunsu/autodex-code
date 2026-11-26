@@ -19,7 +19,7 @@ from .audit import audit_cases
 from .program import are_programs_isomorphic, validate_program
 
 
-GENERATOR_REVISION = "structural_v1"
+GENERATOR_REVISION = "structural_v2_known_predicate_composition"
 
 
 @dataclass(frozen=True)
@@ -32,6 +32,9 @@ class GeneratorConfig:
     def validate(self) -> None:
         if min(self.train_count, self.validation_count, self.test_count) < 1:
             raise ValueError("every partition must contain at least one case")
+        if self.train_count < 3:
+            raise ValueError(
+                "train_count must be at least three to cover the frozen predicate vocabulary")
 
 
 def _predicate(
@@ -137,6 +140,46 @@ def _program(
                 terminal_role="failure"), approach_predicates[1]],
             "terminal_success": ["goal_alignment"],
         }]
+    elif topology == "guided_clearance_then_contact":
+        # Primary Z4 test: every predicate type is observed in development,
+        # but this two-stage composition and entity coupling are held out.
+        entities.append({
+            "entity_id": "movable_neighbour", "role": "environment",
+            "geometry": None, "state_source": "online_estimate"})
+        stages = [
+            {
+                "stage_id": "guided_approach",
+                "predecessors": [],
+                "available_action_primitives": ["cartesian_delta", "tangent_delta"],
+                "predicates": [
+                    _predicate(
+                        "guide_membership", "path_manifold",
+                        ["payload", "boundary"], evaluator="manifold_distance",
+                        tolerance_value=tolerance_m, terminal_role="failure"),
+                    *approach_predicates,
+                    _predicate(
+                        "neighbour_motion", "disturbance_budget",
+                        ["movable_neighbour"],
+                        evaluator="entity_pose_displacement",
+                        tolerance_value=2.0 * tolerance_m,
+                        terminal_role="failure"),
+                ],
+                "terminal_success": ["goal_alignment"],
+            },
+            {
+                "stage_id": "terminal_interaction",
+                "predecessors": ["guided_approach"],
+                "available_action_primitives": ["guarded_delta"],
+                "predicates": [_predicate(
+                    "target_contact", "required_contact", ["payload", "goal"],
+                    evaluator="pair_contact_state", tolerance_value=tolerance_m,
+                    terminal_role="success", activation={
+                        "mode": "after_predicate",
+                        "depends_on": ["goal_alignment"],
+                    })],
+                "terminal_success": ["target_contact"],
+            },
+        ]
     else:
         raise ValueError(f"unknown topology: {topology}")
 
@@ -195,9 +238,10 @@ def generate_cases(
     ) -> None:
         for index in range(count):
             case_id = f"{partition}_{index:04d}"
+            topology = topology_pool[index % len(topology_pool)]
             program = _program(
                 program_id=f"program_{case_id}",
-                topology=rng.choice(topology_pool),
+                topology=topology,
                 tolerance_m=rng.choice((0.0005, 0.001, 0.002, 0.005)),
                 held_out=held_out,
                 created_at=created_at,
@@ -211,7 +255,11 @@ def generate_cases(
                 "program": program,
             })
 
-    development = ("alignment_then_contact", "clearance_and_disturbance")
+    development = (
+        "alignment_then_contact",
+        "clearance_and_disturbance",
+        "manifold_then_goal",
+    )
     add_partition(
         "train", config.train_count, development,
         "development_geometry", "development_layout",
@@ -221,7 +269,7 @@ def generate_cases(
         "validation_geometry", "validation_layout",
         ("model_based", "imitation"), held_out=False)
     add_partition(
-        "test", config.test_count, ("manifold_then_goal",),
+        "test", config.test_count, ("guided_clearance_then_contact",),
         "heldout_geometry", "heldout_layout",
         ("language_conditioned",), held_out=True)
 
