@@ -714,3 +714,14 @@ physics-binding blocker but still does not pass R1: the worlds use diagnostic
 primitives, trajectory-style policy labels and uncalibrated simulation, and
 they do not yet supervise interaction modes.  See
 `R1_VARIABLE_ENTITY_PHYSICS_BINDING_20261127.md`.
+
+The matching observation bridge preserves the full non-identity payload
+orientation and emits multi-view pose mixtures for every program entity,
+six-dimensional nominal actions, generalized state/tracking error and native
+wrench. Across 84 worlds it generates 5,124 samples and 121,631 view-level
+hypotheses; observation/label separation passes the corpus audit, including a
+test in which label contents are deliberately invalid. This is still an R2
+interface diagnostic because poses are perturbed simulator state rather than
+raw-image estimates and robot sensor/dynamics noise is uncalibrated. Contact
+counterpart and interaction mode remain latent estimator targets, not sensor
+inputs. See `R2_VARIABLE_ENTITY_SE3_OBSERVATION_CONTRACT_20261127.md`.

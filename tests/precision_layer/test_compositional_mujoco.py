@@ -117,6 +117,8 @@ def test_written_manifest_is_explicit_about_remaining_R1_gaps(tmp_path):
     manifest = __import__("json").loads(manifest_path.read_text())
 
     assert manifest["case_count"] == 24
+    assert manifest["simulator_timestep_s"] == 0.002
+    assert manifest["sample_period_s"] == 0.002
     assert manifest["variable_entity_physics_binding_complete"] is True
     assert manifest["split_leakage_audit_passed"] is True
     assert manifest["task_or_archetype_label_emitted"] is False

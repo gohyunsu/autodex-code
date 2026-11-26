@@ -2,7 +2,7 @@
   "artifact": "variable_entity_compositional_physics_corpus",
   "case_count": 84,
   "index_sha256": "8671de620647f80cb719fad58fb45963d45cae664b7a36ea3d29996958292ad7",
-  "manifest_sha256": "97d67dde5f62c8b89170a1ee57182c63e2709a67425d0528e2b4690383b2adeb",
+  "manifest_sha256": "3d3a08a6d467dc4a721dad112c819a7ebe1448c5718dc3dcaa89a1f388e22e0e",
   "native_contact_waypoint_counts": {
     "boundary_0": 48,
     "boundary_1": 39,
@@ -15,8 +15,9 @@
   },
   "passes_R1": false,
   "physics_generator_revision": "compositional_mujoco_v1",
-  "physics_generator_sha256": "3642a28a314bb97bd23da9b660a4e8eafdeb1dc2549fcd7c16bef65fcea70456",
+  "physics_generator_sha256": "d25ab254969470a6df7e09305b389b4a12a7e492f97edce3cc3fc8546fbf96ed",
   "physics_steps_per_waypoint": 2,
+  "sample_period_s": 0.004,
   "split_audit_violation_count": 0,
   "task_or_archetype_label_emitted": false,
   "train_predicate_support": {

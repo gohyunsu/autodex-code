@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate R2-alpha multi-view pose-hypothesis observation sequences."""
+"""Generate split-safe multi-view pose/proprioception observation sequences."""
 
 from __future__ import annotations
 

@@ -2,6 +2,12 @@ import json
 from pathlib import Path
 
 from precision_layer.estimator_corpus import audit_estimator_corpus
+from precision_layer.compositional_mujoco import (
+    write_compositional_physics_corpus,
+)
+from precision_layer.compositional_program_generator import (
+    CompositionalGeneratorConfig,
+)
 from precision_layer.generator import GeneratorConfig, generate_cases
 from precision_layer.observation_generator import (
     ObservationGeneratorConfig,
@@ -183,3 +189,62 @@ def test_generator_writes_auditable_corpus_without_reading_label_contents(
     linked_label = output / "labels" / f"{case_id}.json"
     assert linked_label.is_symlink()
     assert linked_label.read_text(encoding="utf-8") == "this is intentionally not JSON"
+
+
+def test_compositional_observations_preserve_se3_and_variable_entities(
+        tmp_path):
+    physics = tmp_path / "compositional_physics"
+    observations = tmp_path / "compositional_observations"
+    write_compositional_physics_corpus(
+        physics,
+        CompositionalGeneratorConfig(
+            seed=12, train_count=6, validation_count=2, test_count=3),
+        physics_steps_per_waypoint=1)
+    # Observation generation must not open privileged label contents.
+    for label_path in (physics / "labels").glob("*.json"):
+        label_path.write_text("not observation input", encoding="utf-8")
+
+    manifest_path = generate_observation_corpus(
+        physics, observations,
+        config=ObservationGeneratorConfig(
+            seed=21, view_count=3,
+            translation_noise_std_m=1e-9,
+            rotation_noise_std_rad=0.0,
+            view_dropout_probability=0.0,
+            include_environment_entities=True,
+            environment_entity_dropout_probability=0.0))
+    manifest = json.loads(manifest_path.read_text())
+    first_case = manifest["cases"][0]
+    program = json.loads(
+        (observations / first_case["program_path"]).read_text())
+    sequence = json.loads(
+        (observations / first_case["observation_path"]).read_text())
+
+    assert audit_estimator_corpus(observations) == []
+    assert manifest["observation_model"]["full_se3_pose_hypotheses"] is True
+    assert manifest["observation_model"]["variable_entity_graph"] is True
+    assert manifest["observation_model"]["sample_period_s"] == 0.002
+    assert manifest["passes_R2"] is False
+    expected_entities = {
+        entity["entity_id"] for entity in program["entities"]}
+    for sample in sequence["samples"]:
+        observed_entities = {
+            item["entity_id"]
+            for item in sample["vision"]["entity_hypotheses"]}
+        assert observed_entities == expected_entities
+        assert len(sample["base_action"]["values"]) == 6
+        assert sample["base_action"]["representation"] == (
+            "translation_m_rotation_vector_rad")
+        assert len(sample["proprioception"]["q"]) == 6
+        assert len(sample["proprioception"]["wrench"]) == 6
+        assert sample["proprioception"]["q_representation"] == (
+            "payload_position_m_rotation_vector_rad")
+    assert sequence["samples"][1]["timestamp_s"] == 0.002
+    midpoint = sequence["samples"][len(sequence["samples"]) // 2]
+    payload = next(
+        item for item in midpoint["vision"]["entity_hypotheses"]
+        if item["entity_id"] == "payload")
+    assert payload["hypotheses"][0]["quaternion_wxyz"] != [1.0, 0.0, 0.0, 0.0]
+    rendered = json.dumps(sequence)
+    assert "normalized_margin" not in rendered
+    assert "contact_identity" not in rendered

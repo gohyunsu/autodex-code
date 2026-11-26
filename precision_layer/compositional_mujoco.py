@@ -45,6 +45,7 @@ from .program import validate_program
 
 
 PHYSICS_GENERATOR_REVISION = "compositional_mujoco_v1"
+SIMULATOR_TIMESTEP_S = 0.002
 
 
 @dataclass(frozen=True)
@@ -341,7 +342,8 @@ def build_compositional_model(scene: CompositionalPhysicsScene):
         raise RuntimeError("MuJoCo is required") from error
 
     root = ET.Element("mujoco", model=scene.case_id)
-    ET.SubElement(root, "option", timestep="0.002", gravity="0 0 0")
+    ET.SubElement(
+        root, "option", timestep=str(SIMULATOR_TIMESTEP_S), gravity="0 0 0")
     world = ET.SubElement(root, "worldbody")
     payload = ET.SubElement(
         world, "body", name="payload", pos=_values(scene.start_position))
@@ -581,6 +583,172 @@ def evaluate_compositional_scene(
     return labels
 
 
+def compositional_scene_from_mapping(
+    value: Mapping[str, Any],
+    program: Mapping[str, Any],
+) -> CompositionalPhysicsScene:
+    """Reconstruct a scene from its JSON representation."""
+
+    primitive_value = value["payload_primitive"]
+    primitive = Primitive(
+        str(primitive_value["kind"]),
+        tuple(map(float, primitive_value["size"])))
+    entities = tuple(EntityInstance(
+        entity_id=str(item["entity_id"]), role=str(item["role"]),
+        geometry_kind=str(item["geometry_kind"]),
+        geometry_size=tuple(map(float, item["geometry_size"])),
+        position=tuple(map(float, item["position"])),
+        movable=bool(item["movable"]))
+        for item in value["environment_entities"])
+    scene = CompositionalPhysicsScene(
+        case_id=str(value["case_id"]), partition=str(value["partition"]),
+        geometry_family=str(value["geometry_family"]),
+        layout_family=str(value["layout_family"]),
+        base_policy_class=str(value["base_policy_class"]),
+        payload_primitive=primitive,
+        start_position=tuple(map(float, value["start_position"])),
+        goal_position=tuple(map(float, value["goal_position"])),
+        environment_entities=entities,
+        goal_contact_offset_m=float(value["goal_contact_offset_m"]),
+        trajectory_positions=tuple(
+            tuple(map(float, row)) for row in value["trajectory_positions"]),
+        trajectory_quaternions_wxyz=tuple(
+            tuple(map(float, row))
+            for row in value["trajectory_quaternions_wxyz"]),
+        program=program)
+    validate_program(scene.program)
+    return scene
+
+
+def _matrix_quaternion_wxyz(mujoco_module, matrix: Sequence[float]) -> list[float]:
+    quaternion = np.empty(4, dtype=float)
+    mujoco_module.mju_mat2Quat(quaternion, np.asarray(matrix, dtype=float))
+    if quaternion[0] < 0.0:
+        quaternion *= -1.0
+    return list(map(float, quaternion))
+
+
+def _quaternion_multiply(first: Sequence[float], second: Sequence[float]) -> np.ndarray:
+    w1, x1, y1, z1 = map(float, first)
+    w2, x2, y2, z2 = map(float, second)
+    return np.asarray((
+        w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+        w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+        w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+        w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+    ), dtype=float)
+
+
+def _quaternion_rotation_vector(quaternion: Sequence[float]) -> np.ndarray:
+    value = np.asarray(quaternion, dtype=float)
+    value /= np.linalg.norm(value)
+    if value[0] < 0.0:
+        value *= -1.0
+    sine = float(np.linalg.norm(value[1:]))
+    if sine <= 1e-12:
+        return np.zeros(3, dtype=float)
+    angle = 2.0 * math.atan2(sine, float(value[0]))
+    return value[1:] * (angle / sine)
+
+
+def simulate_compositional_observation_traces(
+    scene: CompositionalPhysicsScene,
+    *,
+    physics_steps_per_waypoint: int = 5,
+) -> tuple[List[dict], List[dict]]:
+    """Generate deployment-visible generalized state and entity poses.
+
+    The returned traces contain no predicate margins, activation, contact
+    counterpart or interaction-mode label.  They are synthetic sensor inputs,
+    not privileged evaluation records.
+    """
+
+    if (type(physics_steps_per_waypoint) is not int or
+            physics_steps_per_waypoint < 1):
+        raise ValueError("physics_steps_per_waypoint must be positive")
+    import mujoco
+
+    model, _, entity_geoms, entity_frames = build_compositional_model(scene)
+    data = mujoco.MjData(model)
+    geom_to_entity = {
+        model.geom(name).id: entity_id
+        for entity_id, names in entity_geoms.items() for name in names}
+    payload_site = model.site("payload_frame").id
+    goal_site = model.site("goal_frame").id
+    sample_period = physics_steps_per_waypoint * float(model.opt.timestep)
+    previous_generalized = None
+    proprioception: List[dict] = []
+    entity_poses: List[dict] = []
+    for commanded_position, commanded_quaternion in zip(
+            scene.trajectory_positions, scene.trajectory_quaternions_wxyz):
+        set_payload_pose(
+            model, data, commanded_position, commanded_quaternion)
+        mujoco.mj_forward(model, data)
+        measurements = [_payload_contact_measurement(
+            model, data, geom_to_entity)]
+        for _ in range(physics_steps_per_waypoint):
+            mujoco.mj_step(model, data)
+            measurements.append(_payload_contact_measurement(
+                model, data, geom_to_entity))
+        strongest = max(
+            measurements,
+            key=lambda item: float(np.linalg.norm(item["wrench"][:3])))
+
+        payload_position = np.asarray(data.site_xpos[payload_site], dtype=float)
+        payload_quaternion = _matrix_quaternion_wxyz(
+            mujoco, data.site_xmat[payload_site])
+        payload_rotation = _quaternion_rotation_vector(payload_quaternion)
+        generalized = np.concatenate((payload_position, payload_rotation))
+        velocity = (
+            np.zeros(6, dtype=float) if previous_generalized is None else
+            (generalized - previous_generalized) / sample_period)
+        commanded_inverse = np.asarray(commanded_quaternion, dtype=float)
+        commanded_inverse[1:] *= -1.0
+        rotation_error = _quaternion_rotation_vector(_quaternion_multiply(
+            payload_quaternion, commanded_inverse))
+        proprioception.append({
+            "q": list(map(float, generalized)),
+            "dq": list(map(float, velocity)),
+            "q_representation": "payload_position_m_rotation_vector_rad",
+            "dq_representation": "payload_linear_mps_angular_radps",
+            "tracking_error": list(map(float, np.concatenate((
+                payload_position - np.asarray(commanded_position, dtype=float),
+                rotation_error)))),
+            "joint_torque": None,
+            "wrench": strongest["wrench"],
+            "wrench_frame": "world",
+        })
+        previous_generalized = generalized
+
+        poses = {
+            "payload": {
+                "translation_m": list(map(float, payload_position)),
+                "quaternion_wxyz": payload_quaternion,
+            },
+            "goal": {
+                "translation_m": list(map(
+                    float, data.site_xpos[goal_site])),
+                "quaternion_wxyz": _matrix_quaternion_wxyz(
+                    mujoco, data.site_xmat[goal_site]),
+            },
+        }
+        for entity in scene.environment_entities:
+            if entity.movable:
+                site = model.site(entity_frames[entity.entity_id]).id
+                position = data.site_xpos[site]
+                matrix = data.site_xmat[site]
+            else:
+                geom = model.geom(entity_geoms[entity.entity_id][0]).id
+                position = data.geom_xpos[geom]
+                matrix = data.geom_xmat[geom]
+            poses[entity.entity_id] = {
+                "translation_m": list(map(float, position)),
+                "quaternion_wxyz": _matrix_quaternion_wxyz(mujoco, matrix),
+            }
+        entity_poses.append({"entity_poses": poses})
+    return proprioception, entity_poses
+
+
 def _write_json(path: Path, payload: Any) -> None:
     path.write_text(
         json.dumps(payload, indent=2, sort_keys=True) + "\n",
@@ -680,9 +848,11 @@ def write_compositional_physics_corpus(
         } | {"program_path": str(paths["program"].relative_to(output))})
         physics_cases.append({
             "case_id": case_id,
-            **{
-                f"{name}_path": str(path.relative_to(output))
-                for name, path in paths.items() if name != "program"},
+            "scene_path": str(paths["scene"].relative_to(output)),
+            "world_path": str(paths["world"].relative_to(output)),
+            "trajectory_path": str(paths["trajectory"].relative_to(output)),
+            "privileged_labels_path": str(
+                paths["labels"].relative_to(output)),
         })
     _write_json(output / "index.json", {
         "schema": "precision_benchmark_index_v1", "cases": index_cases})
@@ -705,6 +875,9 @@ def write_compositional_physics_corpus(
         "physics_generator_revision": PHYSICS_GENERATOR_REVISION,
         "generator_seed": config.seed,
         "physics_steps_per_waypoint": physics_steps_per_waypoint,
+        "simulator_timestep_s": SIMULATOR_TIMESTEP_S,
+        "sample_period_s": (
+            physics_steps_per_waypoint * SIMULATOR_TIMESTEP_S),
         "case_count": len(cases),
         "contact_mode_vocabulary": CONTACT_MODES,
         "variable_entity_physics_binding_complete": True,

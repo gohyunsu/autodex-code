@@ -109,6 +109,14 @@ diagnostic physics corpus, not the final benchmark: policy-class strings are
 not independent policy implementations, primitives are not validated mesh
 families, and simulation interaction modes are not yet labeled or calibrated.
 
+`precision_layer.observation_generator` consumes that backend without opening
+its privileged label files. For compositional worlds it preserves true SE(3)
+orientation, exports all graph entities as per-view pose hypotheses, and pairs
+them with six-dimensional action, tracking error and wrench. This defines the
+synthetic-to-real observation boundary; it is not a raw-image perception
+benchmark and remains `passes_R2: false` until real synchronized streams and
+evaluation-only metrology are present.
+
 ## 6. Physical manifestations, not task-specific methods
 
 The real benchmark should contain at least six manifestations spanning at

@@ -1,0 +1,18 @@
+{
+  "action_dimension_counts": {"6": 5124},
+  "artifact": "variable_entity_se3_observation_corpus",
+  "case_count": 84,
+  "entity_pose_group_count": 33182,
+  "estimator_audit_error_count": 0,
+  "estimator_manifest_sha256": "05da71278cccd9e7e5ce3b21711436663c2a7295092151603a07b9394a092968",
+  "missing_declared_entity_sample_count": 2,
+  "nonzero_wrench_sample_count": 580,
+  "observation_generator_sha256": "386151b6838671e5d1c75565359e2a75281e322822c01f49ea28a8ab9dd7523c",
+  "observation_sample_count": 5124,
+  "partition_case_counts": {"test": 24, "train": 48, "validation": 12},
+  "passes_R2": false,
+  "pose_hypothesis_count": 121631,
+  "privileged_contact_identity_exposed": false,
+  "sample_period_s": 0.004,
+  "view_count": 4
+}
