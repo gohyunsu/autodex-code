@@ -1,0 +1,131 @@
+{
+  "case_count": 52,
+  "claim_scope": "privileged_corpus_support_audit_only_not_estimator_or_real_robot_evidence",
+  "corpus_root": "/tmp/precision_obs_gamma_20261127",
+  "issues": [],
+  "partitions": {
+    "test": {
+      "case_count": 12,
+      "contact_identity_counts": {
+        "boundary": 155,
+        "movable_neighbour": 48,
+        "none": 289
+      },
+      "contact_transition_counts": {
+        "boundary->boundary": 141,
+        "boundary->movable_neighbour": 2,
+        "boundary->none": 12,
+        "movable_neighbour->boundary": 2,
+        "movable_neighbour->movable_neighbour": 42,
+        "movable_neighbour->none": 4,
+        "none->boundary": 12,
+        "none->movable_neighbour": 4,
+        "none->none": 261
+      },
+      "predicate_type_counts": {
+        "disturbance_budget": {
+          "active_satisfied": 301,
+          "active_violated": 191
+        },
+        "path_manifold": {
+          "active_satisfied": 185,
+          "active_violated": 307
+        },
+        "required_contact": {
+          "active_satisfied": 2,
+          "active_violated": 10,
+          "inactive_satisfied": 4,
+          "inactive_violated": 476
+        },
+        "signed_clearance": {
+          "active_satisfied": 221,
+          "active_violated": 271
+        }
+      }
+    },
+    "train": {
+      "case_count": 30,
+      "contact_identity_counts": {
+        "boundary": 128,
+        "goal": 10,
+        "movable_neighbour": 53,
+        "none": 1039
+      },
+      "contact_transition_counts": {
+        "boundary->boundary": 113,
+        "boundary->none": 15,
+        "movable_neighbour->movable_neighbour": 48,
+        "movable_neighbour->none": 5,
+        "none->boundary": 15,
+        "none->goal": 10,
+        "none->movable_neighbour": 5,
+        "none->none": 989
+      },
+      "predicate_type_counts": {
+        "disturbance_budget": {
+          "active_satisfied": 245,
+          "active_violated": 165
+        },
+        "path_manifold": {
+          "active_satisfied": 344,
+          "active_violated": 66
+        },
+        "required_contact": {
+          "active_satisfied": 10,
+          "active_violated": 20,
+          "inactive_violated": 380
+        },
+        "signed_clearance": {
+          "active_satisfied": 636,
+          "active_violated": 164,
+          "inactive_satisfied": 20
+        }
+      }
+    },
+    "validation": {
+      "case_count": 10,
+      "contact_identity_counts": {
+        "boundary": 32,
+        "goal": 4,
+        "movable_neighbour": 20,
+        "none": 354
+      },
+      "contact_transition_counts": {
+        "boundary->boundary": 28,
+        "boundary->none": 4,
+        "movable_neighbour->movable_neighbour": 18,
+        "movable_neighbour->none": 2,
+        "none->boundary": 4,
+        "none->goal": 4,
+        "none->movable_neighbour": 2,
+        "none->none": 338
+      },
+      "predicate_type_counts": {
+        "disturbance_budget": {
+          "active_satisfied": 75,
+          "active_violated": 48
+        },
+        "path_manifold": {
+          "active_satisfied": 102,
+          "active_violated": 21
+        },
+        "required_contact": {
+          "active_satisfied": 4,
+          "active_violated": 8,
+          "inactive_violated": 152
+        },
+        "signed_clearance": {
+          "active_satisfied": 229,
+          "active_violated": 50,
+          "inactive_satisfied": 8
+        }
+      }
+    }
+  },
+  "passes_joint_identifiability_support": true,
+  "required_partitions": [
+    "train",
+    "validation"
+  ],
+  "schema": "precision_joint_belief_support_audit_v1"
+}

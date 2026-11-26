@@ -561,3 +561,13 @@ negative controls rule out pose particles plus a longer horizon as the method.
 The proposed belief must jointly transition SE(3), contact identity,
 constraint activation and model-form uncertainty before training a residual
 policy.
+
+The R2-gamma diagnostic adds the first explicit cross-factor transition rather
+than concatenating independent states. A shared two-state disturbance model
+uses posterior contact with the entity bound by a `disturbance_budget`
+predicate to update persistent violation risk. It reduces synthetic
+false-safe decisions substantially, but its worsened ECE and binary state are
+insufficient for the proposed method. The required successor is a continuous
+relative-SE(3) distribution for every affected entity, with contact identity
+as one transition/likelihood factor and validation-only calibration. See
+`R2_GAMMA_JOINT_BELIEF_DIAGNOSTIC_20261127.md`.

@@ -1,0 +1,46 @@
+{
+  "claim_scope": "synthetic_joint_belief_falsification_only_not_R2_or_real_generalization_evidence",
+  "contact_metrics": {
+    "macro_recall": 0.9167387543252595,
+    "top1_accuracy": 0.9451219512195121
+  },
+  "corpus": {
+    "contact_profile": "gamma",
+    "estimator_manifest_sha256": "25e191076fc4a2a413e007bfb99dab8d500d5fd7449149a621d85aa66d694744",
+    "joint_identifiability_support": true,
+    "support_issue_count": 0,
+    "support_report_sha256": "8c2af3c3686128b6b30e643c7917ff43c048bf1f54233d892c140dae69049ba9",
+    "test_cases": 12,
+    "train_cases": 30,
+    "validation_cases": 10
+  },
+  "independent": {
+    "false_alarm_rate": 0.034970857618651124,
+    "false_safe_rate": 0.16838760921366164,
+    "report_sha256": "4a9977030dcf94fe213ee52463fccdfa2133e69edd7400816c19b0ef1a3e59b4",
+    "violation_brier": 0.09463573329652206,
+    "violation_ece": 0.07968294321669464
+  },
+  "joint_contact_disturbance": {
+    "false_alarm_rate": 0.0507910074937552,
+    "false_safe_rate": 0.04050833995234313,
+    "report_sha256": "64923eef405725999ebd6d2f00809ff137f05edcc72608f8276ad7db49f56a91",
+    "violation_brier": 0.060402158428690345,
+    "violation_ece": 0.09098439037050365
+  },
+  "predicate_effects": {
+    "disturbance_budget": {
+      "independent_false_safe": 1.0,
+      "independent_violation_brier": 0.29698489,
+      "joint_false_safe": 0.16230366,
+      "joint_violation_brier": 0.129233
+    },
+    "required_contact": {
+      "independent_false_safe": 0.9,
+      "independent_violation_brier": 0.01406668,
+      "joint_false_safe": 0.8,
+      "joint_violation_brier": 0.01065048
+    }
+  },
+  "schema": "precision_r2_gamma_joint_belief_summary_v1"
+}

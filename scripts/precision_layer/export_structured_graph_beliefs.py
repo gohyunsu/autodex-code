@@ -33,6 +33,10 @@ def main() -> int:
         dest="emission_powers")
     parser.add_argument("--process-noise-mm", type=float, default=0.5)
     parser.add_argument("--normalized-std-floor", type=float, default=0.05)
+    parser.add_argument(
+        "--couple-contact-semantics", action="store_true",
+        help=("Use contact posterior probabilities for required/forbidden "
+              "contact satisfaction and graph transitions."))
     args = parser.parse_args()
     output = args.output_directory.expanduser().resolve()
     if output.exists() and any(output.iterdir()):
@@ -47,7 +51,8 @@ def main() -> int:
         emission_powers=tuple(
             args.emission_powers or (0.5, 1.0, 2.0, 4.0)),
         process_noise_std_m=args.process_noise_mm / 1000.0,
-        normalized_std_floor=args.normalized_std_floor)
+        normalized_std_floor=args.normalized_std_floor,
+        couple_contact_semantics=args.couple_contact_semantics)
     samples_path = output / "belief_samples.jsonl"
     samples_path.write_text(
         "".join(json.dumps(sample, sort_keys=True) + "\n"

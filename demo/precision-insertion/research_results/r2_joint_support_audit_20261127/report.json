@@ -1,0 +1,153 @@
+{
+  "case_count": 52,
+  "claim_scope": "privileged_corpus_support_audit_only_not_estimator_or_real_robot_evidence",
+  "corpus_root": "/tmp/precision_obs_beta_contacttruth2_20261127.0yKj74",
+  "issues": [
+    {
+      "kind": "missing_active_violated_support",
+      "partition": "train",
+      "predicate_type": "disturbance_budget"
+    },
+    {
+      "kind": "missing_active_violated_support",
+      "partition": "train",
+      "predicate_type": "required_contact"
+    },
+    {
+      "kind": "missing_active_violated_support",
+      "partition": "validation",
+      "predicate_type": "disturbance_budget"
+    },
+    {
+      "kind": "missing_active_violated_support",
+      "partition": "validation",
+      "predicate_type": "required_contact"
+    }
+  ],
+  "partitions": {
+    "test": {
+      "case_count": 12,
+      "contact_identity_counts": {
+        "boundary": 96,
+        "goal": 46,
+        "movable_neighbour": 16,
+        "none": 334
+      },
+      "contact_transition_counts": {
+        "boundary->boundary": 84,
+        "boundary->goal": 2,
+        "boundary->movable_neighbour": 2,
+        "boundary->none": 8,
+        "goal->goal": 37,
+        "movable_neighbour->boundary": 2,
+        "movable_neighbour->movable_neighbour": 14,
+        "none->boundary": 10,
+        "none->goal": 7,
+        "none->none": 314
+      },
+      "predicate_type_counts": {
+        "disturbance_budget": {
+          "active_satisfied": 427,
+          "active_violated": 65
+        },
+        "path_manifold": {
+          "active_satisfied": 268,
+          "active_violated": 224
+        },
+        "required_contact": {
+          "active_satisfied": 12,
+          "inactive_satisfied": 75,
+          "inactive_violated": 405
+        },
+        "signed_clearance": {
+          "active_satisfied": 313,
+          "active_violated": 179
+        }
+      }
+    },
+    "train": {
+      "case_count": 30,
+      "contact_identity_counts": {
+        "boundary": 79,
+        "goal": 83,
+        "movable_neighbour": 35,
+        "none": 1033
+      },
+      "contact_transition_counts": {
+        "boundary->boundary": 64,
+        "boundary->none": 15,
+        "goal->goal": 70,
+        "movable_neighbour->movable_neighbour": 30,
+        "movable_neighbour->none": 5,
+        "none->boundary": 15,
+        "none->goal": 13,
+        "none->movable_neighbour": 5,
+        "none->none": 983
+      },
+      "predicate_type_counts": {
+        "disturbance_budget": {
+          "active_satisfied": 410
+        },
+        "path_manifold": {
+          "active_satisfied": 290,
+          "active_violated": 120
+        },
+        "required_contact": {
+          "active_satisfied": 10,
+          "inactive_satisfied": 61,
+          "inactive_violated": 339
+        },
+        "signed_clearance": {
+          "active_satisfied": 708,
+          "active_violated": 111,
+          "inactive_satisfied": 1
+        }
+      }
+    },
+    "validation": {
+      "case_count": 10,
+      "contact_identity_counts": {
+        "boundary": 31,
+        "goal": 31,
+        "movable_neighbour": 7,
+        "none": 341
+      },
+      "contact_transition_counts": {
+        "boundary->boundary": 26,
+        "boundary->none": 5,
+        "goal->goal": 26,
+        "movable_neighbour->movable_neighbour": 6,
+        "movable_neighbour->none": 1,
+        "none->boundary": 5,
+        "none->goal": 5,
+        "none->movable_neighbour": 1,
+        "none->none": 325
+      },
+      "predicate_type_counts": {
+        "disturbance_budget": {
+          "active_satisfied": 123
+        },
+        "path_manifold": {
+          "active_satisfied": 84,
+          "active_violated": 39
+        },
+        "required_contact": {
+          "active_satisfied": 4,
+          "inactive_satisfied": 26,
+          "inactive_violated": 134
+        },
+        "signed_clearance": {
+          "active_satisfied": 255,
+          "active_violated": 30,
+          "inactive_satisfied": 2
+        }
+      }
+    }
+  },
+  "passes_joint_identifiability_support": false,
+  "required_partitions": [
+    "train",
+    "validation"
+  ],
+  "schema": "precision_joint_belief_support_audit_v1"
+}

@@ -86,6 +86,9 @@ class ProceduralScene:
     program: Mapping
     contact_role: str = "none"
     contact_profile: str = "alpha"
+    contact_alignment_offset_m: float = 0.0
+    contact_penetration_m: float = 0.0005
+    movable_contact_dwell_steps: int = 7
 
 
 def _index(family: str) -> int:
@@ -210,6 +213,28 @@ def _contact_role(case_id: str) -> str:
     return ("goal", "boundary", "movable_neighbour")[_index(case_id) % 3]
 
 
+def _contact_role_for_program(program: Mapping) -> str:
+    """Choose an evidence-producing counterpart from constraint semantics."""
+
+    predicate_types = {
+        predicate["type"]
+        for stage in program["stages"]
+        for predicate in stage["predicates"]}
+    if "disturbance_budget" in predicate_types:
+        return "movable_neighbour"
+    if "required_contact" in predicate_types:
+        return "goal"
+    return "boundary"
+
+
+def _tolerances_for_type(program: Mapping, predicate_type: str) -> list[float]:
+    return [
+        float(predicate["tolerance"]["value"])
+        for stage in program["stages"]
+        for predicate in stage["predicates"]
+        if predicate["type"] == predicate_type]
+
+
 def _separate_neighbour_from_boundaries(
     neighbour: Tuple[float, float, float] | None,
     boundary_boxes: Sequence[
@@ -270,18 +295,38 @@ def _contact_rich_trajectory(
     boundary_boxes: Sequence[
         Tuple[Tuple[float, float, float], Tuple[float, float, float]]],
     neighbour: Tuple[float, float, float] | None,
+    alignment_offset_m: float = 0.0,
+    penetration_m: float = 0.0005,
+    movable_dwell_steps: int = 7,
 ) -> Tuple[Tuple[float, float, float], ...]:
     """Add one role-balanced observable contact excursion.
 
-    The 0.5 mm geometric penetration is a trajectory-generation parameter,
-    not a success/failure threshold. Native simulator contacts and forces are
-    recorded later without thresholding.
+    Geometric penetration and alignment offset are trajectory-generation
+    parameters, not success/failure thresholds. Native simulator contacts and
+    forces are recorded later without thresholding.
     """
 
-    penetration = 0.0005
+    if (not math.isfinite(alignment_offset_m) or alignment_offset_m < 0 or
+            not math.isfinite(penetration_m) or penetration_m <= 0):
+        raise ValueError("contact offsets must be finite and physically valid")
+    if (type(movable_dwell_steps) is not int or
+            movable_dwell_steps < 1 or movable_dwell_steps % 2 == 0):
+        raise ValueError("movable_contact_dwell_steps must be positive and odd")
+    penetration = penetration_m
     if role == "goal":
         target = goal.copy()
-        target[2] -= penetration
+        target[2] -= alignment_offset_m + penetration
+        if alignment_offset_m > 0:
+            # Make alignment observable before contact. At the first goal
+            # sample the predecessor completes and required contact becomes
+            # active but remains unsatisfied; the final sample establishes
+            # contact. This support is required to identify stage/contact
+            # coupling and is not an execution acceptance threshold.
+            positions = np.asarray(trajectory, dtype=float)
+            positions[-3] = goal
+            positions[-2] = goal
+            positions[-1] = target
+            return tuple(tuple(map(float, row)) for row in positions)
     elif role == "boundary":
         position, size = min(
             boundary_boxes,
@@ -306,7 +351,8 @@ def _contact_rich_trajectory(
         raise ValueError(f"unknown contact role: {role}")
     return _blend_contact_excursion(
         trajectory, target,
-        dwell_steps=7 if role == "movable_neighbour" else 1)
+        dwell_steps=(movable_dwell_steps
+                     if role == "movable_neighbour" else 1))
 
 
 def make_scene(
@@ -329,16 +375,37 @@ def make_scene(
         case["partition"], case["layout_family"], primitive, tolerance, z)
     trajectory = _trajectory(
         start, goal, case["base_policy_class"], tolerance, rng)
+    contact_alignment_offset_m = 0.0
+    contact_penetration_m = 0.0005
+    movable_contact_dwell_steps = 7
     if contact_profile == "alpha":
         role = "none"
-    elif contact_profile == "beta":
-        role = _contact_role(case["case_id"])
+    elif contact_profile in {"beta", "gamma"}:
+        role = (
+            _contact_role_for_program(program)
+            if contact_profile == "gamma"
+            else _contact_role(case["case_id"]))
         neighbour = _separate_neighbour_from_boundaries(neighbour, boxes)
+        if contact_profile == "gamma":
+            contact_tolerances = _tolerances_for_type(
+                program, "required_contact")
+            disturbance_tolerances = _tolerances_for_type(
+                program, "disturbance_budget")
+            contact_alignment_offset_m = (
+                2.0 * max(contact_tolerances)
+                if contact_tolerances else 2.0 * tolerance)
+            contact_penetration_m = max(
+                0.003,
+                1.5 * max(disturbance_tolerances, default=0.0))
+            movable_contact_dwell_steps = 11
         trajectory = _contact_rich_trajectory(
             trajectory, role=role, primitive=primitive, goal=goal,
-            boundary_boxes=boxes, neighbour=neighbour)
+            boundary_boxes=boxes, neighbour=neighbour,
+            alignment_offset_m=contact_alignment_offset_m,
+            penetration_m=contact_penetration_m,
+            movable_dwell_steps=movable_contact_dwell_steps)
     else:
-        raise ValueError("contact_profile must be alpha or beta")
+        raise ValueError("contact_profile must be alpha, beta, or gamma")
     return ProceduralScene(
         case_id=case["case_id"],
         partition=case["partition"],
@@ -354,6 +421,9 @@ def make_scene(
         program=program,
         contact_role=role,
         contact_profile=contact_profile,
+        contact_alignment_offset_m=contact_alignment_offset_m,
+        contact_penetration_m=contact_penetration_m,
+        movable_contact_dwell_steps=movable_contact_dwell_steps,
     )
 
 
@@ -397,7 +467,7 @@ def build_model(scene: ProceduralScene):
     if scene.contact_profile == "alpha":
         payload_attributes["mocap"] = "true"
     payload = ET.SubElement(world, "body", **payload_attributes)
-    if scene.contact_profile == "beta":
+    if scene.contact_profile in {"beta", "gamma"}:
         # A mocap body has no generalized coordinates. MuJoCo therefore does
         # not instantiate contacts between it and another static body, even
         # though geometric distance queries remain valid. R2-beta needs
@@ -413,7 +483,11 @@ def build_model(scene: ProceduralScene):
     support_half_z = 0.008
     ET.SubElement(
         goal, "geom", name="goal_contact", type="box",
-        pos=_values((0.0, 0.0, -scene.primitive.half_extent_z - support_half_z)),
+        pos=_values((
+            0.0,
+            0.0,
+            -scene.primitive.half_extent_z - support_half_z -
+            scene.contact_alignment_offset_m)),
         size=_values((0.050, 0.050, support_half_z)),
         friction="0.8 0.02 0.001")
     ET.SubElement(goal, "site", name="goal_frame", size="0.002")

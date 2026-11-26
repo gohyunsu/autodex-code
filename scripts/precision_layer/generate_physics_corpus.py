@@ -34,9 +34,12 @@ def main() -> int:
     parser.add_argument("--test-count", type=int, default=6)
     parser.add_argument("--physics-steps-per-waypoint", type=int, default=5)
     parser.add_argument(
-        "--contact-profile", choices=("alpha", "beta"), default="alpha",
+        "--contact-profile", choices=("alpha", "beta", "gamma"),
+        default="alpha",
         help=("alpha preserves the original kinematic corpus; beta adds "
-              "role-balanced native goal/boundary/neighbour contacts"))
+              "role-balanced native contacts; gamma additionally separates "
+              "pre-contact alignment from contact and creates development "
+              "support for active contact/disturbance outcomes"))
     args = parser.parse_args()
 
     output = args.output_dir
@@ -122,7 +125,7 @@ def main() -> int:
             "multiple_independent_nominal_policy_implementations",
             "contact_rich_trajectory_diversity",
         ]
-    else:
+    elif args.contact_profile == "beta":
         schema = "precision_physics_corpus_beta_v1"
         claim_scope = "procedural_primitive_mujoco_contact_rich_margin_corpus"
         missing = [
@@ -130,6 +133,17 @@ def main() -> int:
             "observation_and_calibration_corruptions",
             "multiple_independent_nominal_policy_implementations",
             "calibrated_contact_sensor_and_robot_dynamics_models",
+        ]
+    else:
+        schema = "precision_physics_corpus_gamma_v1"
+        claim_scope = (
+            "procedural_primitive_mujoco_joint_belief_support_corpus")
+        missing = [
+            "validated_mesh_geometry_generators",
+            "observation_and_calibration_corruptions",
+            "multiple_independent_nominal_policy_implementations",
+            "calibrated_contact_sensor_and_robot_dynamics_models",
+            "full_SE3_contact_and_constraint_transitions",
         ]
     _write_json(output / "physics_manifest.json", {
         "schema": schema,

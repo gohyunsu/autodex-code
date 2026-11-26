@@ -56,6 +56,12 @@ def _scene(value: Mapping, program: Mapping) -> ProceduralScene:
         program=program,
         contact_role=str(value.get("contact_role", "none")),
         contact_profile=str(value.get("contact_profile", "alpha")),
+        contact_alignment_offset_m=float(
+            value.get("contact_alignment_offset_m", 0.0)),
+        contact_penetration_m=float(
+            value.get("contact_penetration_m", 0.0005)),
+        movable_contact_dwell_steps=int(
+            value.get("movable_contact_dwell_steps", 7)),
     )
 
 

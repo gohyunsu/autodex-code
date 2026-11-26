@@ -6,8 +6,11 @@ import numpy as np
 from precision_layer.generator import GeneratorConfig, generate_cases
 from precision_layer.structured_graph_belief import (
     ProbabilisticActivationGraph,
+    contact_semantic_satisfaction,
     filter_contact_sequence,
     fit_contact_dynamics,
+    fit_disturbance_contact_dynamics,
+    propagate_disturbance_probability,
 )
 
 
@@ -136,3 +139,101 @@ def test_activation_graph_is_invariant_to_stage_and_predicate_ids():
     assert sorted(first[1].values()) == sorted(second[1].values())
     assert all(0.0 <= value <= 1.0 for value in first[0].values())
     assert all(0.0 <= value <= 1.0 for value in first[1].values())
+
+
+def test_contact_semantics_override_required_contact_completion():
+    program = generate_cases(GeneratorConfig(
+        seed=4, train_count=3, validation_count=1, test_count=1))[0]["program"]
+    beliefs = [{
+        "predicate_id": predicate["predicate_id"],
+        "normalized_margin_mean": (
+            -10.0 if predicate["type"] == "required_contact" else 10.0),
+        "normalized_margin_std": 0.1,
+    } for stage in program["stages"] for predicate in stage["predicates"]]
+    graph = ProbabilisticActivationGraph(program)
+    contact = {
+        "none": 0.05,
+        "goal": 0.9,
+        "boundary": 0.03,
+        "movable_neighbour": 0.02,
+    }
+    overrides = contact_semantic_satisfaction(program, contact)
+
+    active, stages = graph.step(
+        beliefs, satisfaction_probabilities=overrides)
+
+    required = next(
+        predicate for stage in program["stages"]
+        for predicate in stage["predicates"]
+        if predicate["type"] == "required_contact")
+    assert overrides[required["predicate_id"]] == 0.9
+    assert 0.0 <= active[required["predicate_id"]] <= 1.0
+    assert all(0.0 <= value <= 1.0 for value in stages.values())
+
+
+def test_contact_semantics_are_invariant_to_candidate_entity_renaming():
+    program = generate_cases(GeneratorConfig(
+        seed=8, train_count=3, validation_count=1, test_count=1))[0]["program"]
+    renamed = copy.deepcopy(program)
+    entity_map = {"goal": "target_object"}
+    for entity in renamed["entities"]:
+        entity["entity_id"] = entity_map.get(
+            entity["entity_id"], entity["entity_id"])
+    for stage in renamed["stages"]:
+        for predicate in stage["predicates"]:
+            predicate["entities"] = [
+                entity_map.get(item, item) for item in predicate["entities"]]
+    original_contact = {
+        "none": 0.1, "goal": 0.8,
+        "boundary": 0.05, "movable_neighbour": 0.05,
+    }
+    renamed_contact = {
+        "none": 0.1, "target_object": 0.8,
+        "boundary": 0.05, "movable_neighbour": 0.05,
+    }
+
+    original = contact_semantic_satisfaction(program, original_contact)
+    changed = contact_semantic_satisfaction(renamed, renamed_contact)
+
+    assert sorted(original.values()) == sorted(changed.values())
+
+
+def test_disturbance_dynamics_learn_contact_trigger_and_persistence():
+    program = next(
+        case["program"]
+        for case in generate_cases(GeneratorConfig(
+            seed=8, train_count=12, validation_count=1, test_count=1))
+        if any(
+            predicate["type"] == "disturbance_budget"
+            for stage in case["program"]["stages"]
+            for predicate in stage["predicates"]))
+    disturbance = next(
+        predicate for stage in program["stages"]
+        for predicate in stage["predicates"]
+        if predicate["type"] == "disturbance_budget")
+    predicate_id = disturbance["predicate_id"]
+    labels = [{
+        "native_contact": {"identity": identity},
+        "margins": {
+            predicate_id: {
+                "active": True,
+                "normalized_margin": margin,
+            },
+        },
+    } for identity, margin in (
+        ("none", 1.0),
+        ("movable_neighbour", -1.0),
+        ("none", -1.0),
+        ("none", -1.0),
+    )]
+
+    parameters = fit_disturbance_contact_dynamics(
+        [(program, labels)], dirichlet_alpha=0.1)
+    triggered = propagate_disturbance_probability(0.0, 1.0, parameters)
+    untriggered = propagate_disturbance_probability(0.0, 0.0, parameters)
+    persisted = propagate_disturbance_probability(
+        triggered, 0.0, parameters)
+
+    assert triggered > untriggered
+    assert persisted > untriggered
+    assert parameters["task_case_stage_or_predicate_ids_as_features"] is False

@@ -87,15 +87,33 @@ class ProbabilisticActivationGraph:
             predicate["predicate_id"]: 0.0
             for stage in self.stages for predicate in stage["predicates"]}
 
-    def step(self, predicate_beliefs: Sequence[Mapping]) -> tuple[dict, dict]:
+    def step(
+        self,
+        predicate_beliefs: Sequence[Mapping],
+        *,
+        satisfaction_probabilities: Mapping[str, float] | None = None,
+    ) -> tuple[dict, dict]:
         beliefs = {
             item["predicate_id"]: item for item in predicate_beliefs}
         if set(beliefs) != set(self.satisfied_once):
             raise ValueError("predicate belief support differs from program")
+        overrides = dict(satisfaction_probabilities or {})
+        if not set(overrides) <= set(self.satisfied_once):
+            raise ValueError(
+                "satisfaction override support differs from program")
+        for predicate_id, value in overrides.items():
+            probability = float(value)
+            if not math.isfinite(probability) or not 0 <= probability <= 1:
+                raise ValueError(
+                    f"satisfaction probability for {predicate_id} must be "
+                    "in [0, 1]")
         satisfied_now = {
-            predicate_id: 1.0 - _normal_probability_negative(
-                float(item["normalized_margin_mean"]),
-                float(item["normalized_margin_std"]))
+            predicate_id: (
+                float(overrides[predicate_id])
+                if predicate_id in overrides else
+                1.0 - _normal_probability_negative(
+                    float(item["normalized_margin_mean"]),
+                    float(item["normalized_margin_std"])))
             for predicate_id, item in beliefs.items()
         }
         active: dict[str, float] = {}
@@ -158,6 +176,158 @@ class ProbabilisticActivationGraph:
 
         self.satisfied_once = updated_satisfied
         return active, stage_active
+
+
+def contact_semantic_satisfaction(
+    program: Mapping,
+    contact_identity_probabilities: Mapping[str, float],
+) -> dict[str, float]:
+    """Map contact identity evidence to declared contact predicates.
+
+    Candidate names come from the program entities and posterior support; no
+    task, stage or predicate identifier is interpreted.  The current corpus
+    groups static obstacles under the ``boundary`` entity, but the mapping is
+    variable-size and also supports arbitrary entity names when the contact
+    posterior exposes those names.
+    """
+
+    validate_program(program)
+    probabilities = {
+        str(identity): float(value)
+        for identity, value in contact_identity_probabilities.items()}
+    if (not probabilities or any(
+            not identity or not math.isfinite(value) or not 0 <= value <= 1
+            for identity, value in probabilities.items()) or
+            not math.isclose(sum(probabilities.values()), 1.0,
+                             rel_tol=1e-6, abs_tol=1e-6)):
+        raise ValueError(
+            "contact identity probabilities must be normalized in [0, 1]")
+    manipulated = {
+        entity["entity_id"] for entity in program["entities"]
+        if entity["role"] == "manipulated"}
+    result = {}
+    for stage in program["stages"]:
+        for predicate in stage["predicates"]:
+            predicate_type = predicate["type"]
+            if predicate_type not in {"required_contact", "forbidden_contact"}:
+                continue
+            candidates = [
+                entity_id for entity_id in predicate["entities"]
+                if entity_id not in manipulated and
+                entity_id in probabilities and entity_id != "none"]
+            if len(candidates) != 1:
+                raise ValueError(
+                    f"contact predicate {predicate['predicate_id']} must bind "
+                    "exactly one posterior contact candidate")
+            probability_contact = probabilities[candidates[0]]
+            result[predicate["predicate_id"]] = (
+                probability_contact
+                if predicate_type == "required_contact"
+                else 1.0 - probability_contact)
+    return result
+
+
+def _contact_counterpart(
+    program: Mapping,
+    predicate: Mapping,
+    contact_identities: Sequence[str],
+) -> str:
+    """Return the non-manipulated predicate entity represented by contact."""
+
+    manipulated = {
+        entity["entity_id"] for entity in program["entities"]
+        if entity["role"] == "manipulated"}
+    support = set(contact_identities) - {"none"}
+    candidates = [
+        entity_id for entity_id in predicate["entities"]
+        if entity_id not in manipulated and entity_id in support]
+    if len(candidates) != 1:
+        raise ValueError(
+            f"predicate {predicate['predicate_id']} must bind exactly one "
+            "posterior contact candidate")
+    return candidates[0]
+
+
+def fit_disturbance_contact_dynamics(
+    training_sequences: Sequence[tuple[Mapping, Sequence[Mapping]]],
+    *,
+    dirichlet_alpha: float = 1.0,
+) -> dict:
+    """Fit a task-ID-free contact-to-disturbance transition model.
+
+    The two-state latent records whether an active disturbance-budget
+    predicate is currently satisfied or violated.  Its transition is shared
+    across programs and conditioned only on whether contact is with the entity
+    bound by that predicate.  Program, case, stage and predicate identifiers
+    are never model features.
+    """
+
+    if not training_sequences:
+        raise ValueError("training_sequences cannot be empty")
+    if not math.isfinite(dirichlet_alpha) or dirichlet_alpha <= 0:
+        raise ValueError("dirichlet_alpha must be finite and positive")
+    counts = np.full((2, 2, 2), dirichlet_alpha, dtype=np.float64)
+    observed = 0
+    for program, labels in training_sequences:
+        validate_program(program)
+        predicates = [
+            predicate for stage in program["stages"]
+            for predicate in stage["predicates"]
+            if predicate["type"] == "disturbance_budget"]
+        for predicate in predicates:
+            predicate_id = predicate["predicate_id"]
+            counterpart = _contact_counterpart(
+                program, predicate, CONTACT_IDENTITIES)
+            previous = 0
+            for waypoint in labels:
+                margin = waypoint["margins"][predicate_id]
+                if not bool(margin["active"]):
+                    continue
+                current = int(float(margin["normalized_margin"]) < 0.0)
+                in_contact = int(
+                    waypoint["native_contact"]["identity"] == counterpart)
+                counts[in_contact, previous, current] += 1.0
+                previous = current
+                observed += 1
+    if observed == 0:
+        raise ValueError(
+            "training split has no active disturbance-budget observations")
+    probabilities = counts / counts.sum(axis=2, keepdims=True)
+    return {
+        "schema": "precision_disturbance_contact_dynamics_v1",
+        "states": ["satisfied", "violated"],
+        "conditions": ["no_bound_entity_contact", "bound_entity_contact"],
+        "transition_probabilities": probabilities.tolist(),
+        "smoothed_transition_counts": counts.tolist(),
+        "dirichlet_alpha": dirichlet_alpha,
+        "training_active_observations": observed,
+        "task_case_stage_or_predicate_ids_as_features": False,
+    }
+
+
+def propagate_disturbance_probability(
+    previous_violation_probability: float,
+    bound_entity_contact_probability: float,
+    parameters: Mapping,
+) -> float:
+    """Propagate one disturbance state under uncertain contact identity."""
+
+    previous = float(previous_violation_probability)
+    contact = float(bound_entity_contact_probability)
+    if (not math.isfinite(previous) or not 0 <= previous <= 1 or
+            not math.isfinite(contact) or not 0 <= contact <= 1):
+        raise ValueError("disturbance and contact probabilities must be in [0, 1]")
+    transitions = np.asarray(
+        parameters["transition_probabilities"], dtype=np.float64)
+    if (transitions.shape != (2, 2, 2) or
+            not np.isfinite(transitions).all() or
+            np.any(transitions < 0) or
+            not np.allclose(transitions.sum(axis=2), 1.0)):
+        raise ValueError("disturbance transitions must be 2x2 row stochastic")
+    prior = np.asarray([1.0 - previous, previous], dtype=np.float64)
+    no_contact = float(prior @ transitions[0, :, 1])
+    with_contact = float(prior @ transitions[1, :, 1])
+    return (1.0 - contact) * no_contact + contact * with_contact
 
 
 def filter_contact_sequence(
@@ -388,6 +558,99 @@ def predict_structured_sequence(
     return predictions
 
 
+def predict_contact_coupled_sequence(
+    observation: Mapping,
+    program: Mapping,
+    scene,
+    contact_parameters: Mapping,
+    *,
+    disturbance_parameters: Mapping | None = None,
+    process_noise_std_m: float = 0.0005,
+    normalized_std_floor: float = 0.05,
+) -> list[dict]:
+    """Predict a graph belief whose contact state drives graph semantics."""
+
+    pose_predictions = predict_pose_gaussian_sequence(
+        observation, program, scene,
+        process_noise_std_m=process_noise_std_m,
+        normalized_std_floor=normalized_std_floor)
+    contact_emissions = predict_geometry_contact_sequence(
+        observation, program, scene,
+        process_noise_std_m=process_noise_std_m)
+    contact_beliefs = filter_contact_sequence(
+        contact_emissions, contact_parameters)
+    if not (len(pose_predictions) == len(contact_beliefs) ==
+            len(observation["samples"])):
+        raise AssertionError("joint prediction stream length mismatch")
+    predicate_types = {
+        predicate["predicate_id"]: predicate["type"]
+        for stage in program["stages"]
+        for predicate in stage["predicates"]}
+    predicates = {
+        predicate["predicate_id"]: predicate
+        for stage in program["stages"]
+        for predicate in stage["predicates"]}
+    disturbance_counterparts = {
+        predicate_id: _contact_counterpart(
+            program, predicate, tuple(contact_parameters["contact_identities"]))
+        for predicate_id, predicate in predicates.items()
+        if predicate["type"] == "disturbance_budget"}
+    if disturbance_counterparts and disturbance_parameters is None:
+        disturbance_counterparts = {}
+    disturbance_violation = {
+        predicate_id: 0.0 for predicate_id in disturbance_counterparts}
+    graph = ProbabilisticActivationGraph(program)
+    predictions = []
+    for pose, contact in zip(pose_predictions, contact_beliefs):
+        contact_satisfaction = contact_semantic_satisfaction(program, contact)
+        for predicate_id, counterpart in disturbance_counterparts.items():
+            probability = propagate_disturbance_probability(
+                disturbance_violation[predicate_id],
+                float(contact[counterpart]),
+                disturbance_parameters)
+            disturbance_violation[predicate_id] = probability
+            contact_satisfaction[predicate_id] = 1.0 - probability
+        active, stage_active = graph.step(
+            pose["predicate_beliefs"],
+            satisfaction_probabilities=contact_satisfaction)
+        predicate_beliefs = []
+        for item in pose["predicate_beliefs"]:
+            predicate_id = item["predicate_id"]
+            probability_active = active[predicate_id]
+            if predicate_id in disturbance_violation:
+                probability_negative = disturbance_violation[predicate_id]
+                probability_source = "contact_conditioned_disturbance_hmm"
+            elif predicate_id in contact_satisfaction:
+                probability_negative = 1.0 - contact_satisfaction[predicate_id]
+                probability_source = "contact_identity_posterior"
+            else:
+                probability_negative = _normal_probability_negative(
+                    float(item["normalized_margin_mean"]),
+                    float(item["normalized_margin_std"]))
+                probability_source = "pose_margin_posterior"
+            predicate_beliefs.append({
+                "predicate_id": predicate_id,
+                "probability_active": probability_active,
+                "probability_violation": (
+                    probability_active * probability_negative),
+                "normalized_margin_mean": float(
+                    item["normalized_margin_mean"]),
+                "normalized_margin_std": float(
+                    item["normalized_margin_std"]),
+                "probability_satisfied_from": probability_source,
+            })
+        predictions.append({
+            "sample_index": pose["sample_index"],
+            "stage_id": "+".join(sorted(
+                stage_id for stage_id, probability in stage_active.items()
+                if probability >= 0.5)) or "none_active",
+            "stage_active_probabilities": stage_active,
+            "predicate_beliefs": predicate_beliefs,
+            "contact_identity_probabilities": contact,
+        })
+    return predictions
+
+
 def train_and_export_structured_belief(
     corpus_root: Path,
     artifact_path: Path,
@@ -398,6 +661,7 @@ def train_and_export_structured_belief(
     transition_tying: str = "identity_specific",
     process_noise_std_m: float = 0.0005,
     normalized_std_floor: float = 0.05,
+    couple_contact_semantics: bool = False,
 ) -> tuple[list[dict], dict]:
     """Fit on train, freeze, then export held-out structured beliefs."""
 
@@ -420,6 +684,7 @@ def train_and_export_structured_belief(
         raise ValueError("structured belief needs train and evaluation cases")
 
     training_sequences = []
+    disturbance_training_sequences = []
     for item in train_items:
         program = _json(root / item["program_path"])
         observation = _json(root / item["observation_path"])
@@ -431,11 +696,17 @@ def train_and_export_structured_belief(
         identities = [
             row["native_contact"]["identity"] for row in labels]
         training_sequences.append((emissions, identities))
+        disturbance_training_sequences.append((program, labels))
     contact_parameters, selection = fit_contact_dynamics(
         training_sequences,
         dirichlet_alpha=dirichlet_alpha,
         emission_powers=emission_powers,
         transition_tying=transition_tying)
+    disturbance_parameters = (
+        fit_disturbance_contact_dynamics(
+            disturbance_training_sequences,
+            dirichlet_alpha=dirichlet_alpha)
+        if couple_contact_semantics else None)
 
     artifact = {
         **contact_parameters,
@@ -443,6 +714,8 @@ def train_and_export_structured_belief(
         "normalized_std_floor": normalized_std_floor,
         "task_case_stage_or_predicate_ids_as_features": False,
         "fitted_from_partition": "train",
+        "couple_contact_semantics": bool(couple_contact_semantics),
+        "disturbance_contact_dynamics": disturbance_parameters,
     }
     artifact_path.parent.mkdir(parents=True, exist_ok=True)
     artifact_path.write_text(
@@ -455,12 +728,21 @@ def train_and_export_structured_belief(
         program = _json(root / item["program_path"])
         observation = _json(root / item["observation_path"])
         scene = _scene(_json(root / item["scene_path"]), program)
+        predictor = (
+            predict_contact_coupled_sequence
+            if couple_contact_semantics else predict_structured_sequence)
+        predictor_kwargs = {
+            "process_noise_std_m": process_noise_std_m,
+            "normalized_std_floor": normalized_std_floor,
+        }
+        if couple_contact_semantics:
+            predictor_kwargs["disturbance_parameters"] = (
+                disturbance_parameters)
         predicted[item["case_id"]] = {
             "program": program,
-            "predictions": predict_structured_sequence(
+            "predictions": predictor(
                 observation, program, scene, artifact,
-                process_noise_std_m=process_noise_std_m,
-                normalized_std_floor=normalized_std_floor),
+                **predictor_kwargs),
         }
 
     samples = []
@@ -500,13 +782,21 @@ def train_and_export_structured_belief(
             samples.append(sample)
 
     report = {
-        "schema": "precision_structured_graph_belief_report_v1",
+        "schema": (
+            "precision_contact_coupled_graph_belief_report_v1"
+            if couple_contact_semantics else
+            "precision_structured_graph_belief_report_v1"),
         "created_at": datetime.now(timezone.utc).isoformat(),
         "artifact_path": str(artifact_path),
         "artifact_sha256": _sha256(artifact_path),
         "corpus_manifest": str(root / "estimator_manifest.json"),
         "corpus_manifest_sha256": _sha256(root / "estimator_manifest.json"),
-        "model": "explicit_contact_hmm_and_probabilistic_activation_graph",
+        "model": (
+            "contact_semantic_coupled_hmm_and_probabilistic_activation_graph"
+            if couple_contact_semantics else
+            "explicit_contact_hmm_and_probabilistic_activation_graph"),
+        "contact_semantics_coupled_into_stage_transition": bool(
+            couple_contact_semantics),
         "task_case_stage_or_predicate_ids_as_features": False,
         "prediction_before_evaluation_label_read": True,
         "emission_power_selection": selection,
@@ -518,6 +808,9 @@ def train_and_export_structured_belief(
         "evaluation_cases": [item["case_id"] for item in evaluation_items],
         "metrics": score_samples(samples),
         "claim_scope": (
+            "synthetic_contact_coupled_belief_diagnostic_only_not_R2_or_"
+            "real_generalization_evidence"
+            if couple_contact_semantics else
             "synthetic_structured_belief_diagnostic_only_not_R2_or_"
             "real_generalization_evidence"),
     }

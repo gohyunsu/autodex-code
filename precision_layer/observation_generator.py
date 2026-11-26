@@ -202,10 +202,16 @@ def generate_observation_corpus(
         raise ValueError("unsupported benchmark index")
     if physics.get("schema") not in {
             "precision_physics_corpus_alpha_v1",
-            "precision_physics_corpus_beta_v1"}:
+            "precision_physics_corpus_beta_v1",
+            "precision_physics_corpus_gamma_v1"}:
         raise ValueError("unsupported physics corpus")
     physical_by_id = {item["case_id"]: item for item in physics["cases"]}
-    contact_rich = physics.get("schema") == "precision_physics_corpus_beta_v1"
+    contact_rich = physics.get("schema") in {
+        "precision_physics_corpus_beta_v1",
+        "precision_physics_corpus_gamma_v1",
+    }
+    joint_support = (
+        physics.get("schema") == "precision_physics_corpus_gamma_v1")
     physics_steps = int(physics.get("physics_steps_per_waypoint", 5))
     manifest_cases = []
     for case in index["cases"]:
@@ -250,8 +256,11 @@ def generate_observation_corpus(
         "created_at": datetime.now(timezone.utc).isoformat(),
         "generator_seed": config.seed,
         "observation_model": {
-            "kind": ("synthetic_pose_hypothesis_with_native_contact_wrench_beta"
-                     if contact_rich else "synthetic_pose_hypothesis_alpha"),
+            "kind": (
+                "synthetic_pose_hypothesis_with_joint_support_gamma"
+                if joint_support else
+                "synthetic_pose_hypothesis_with_native_contact_wrench_beta"
+                if contact_rich else "synthetic_pose_hypothesis_alpha"),
             "view_count": config.view_count,
             "translation_noise_std_m": config.translation_noise_std_m,
             "rotation_noise_std_rad": config.rotation_noise_std_rad,

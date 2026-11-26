@@ -166,3 +166,40 @@ def test_beta_privileged_labels_include_native_contact_identity():
     assert set(identities) <= {
         "none", "goal", "boundary", "movable_neighbour"}
     assert scene.contact_role in identities
+
+
+def test_gamma_separates_alignment_from_required_contact():
+    cases = generate_cases(GeneratorConfig(
+        seed=9, train_count=6, validation_count=3, test_count=3))
+    case = next(
+        item for item in cases
+        if item["partition"] == "train" and
+        make_scene(item, seed=9, contact_profile="gamma").contact_role == "goal")
+    scene = make_scene(case, seed=9, contact_profile="gamma")
+    labels = evaluate_scene(scene, physics_steps_per_waypoint=5)
+    contact = [row["margins"]["target_contact"] for row in labels]
+
+    assert scene.contact_alignment_offset_m > 0
+    assert any(item["active"] and not item["satisfied"] for item in contact)
+    assert any(item["active"] and item["satisfied"] for item in contact)
+
+
+def test_gamma_movable_contact_exceeds_declared_disturbance_budget():
+    cases = generate_cases(GeneratorConfig(
+        seed=9, train_count=6, validation_count=3, test_count=3))
+    for partition in ("train", "validation"):
+        case = next(
+            item for item in cases
+            if item["partition"] == partition and
+            make_scene(
+                item, seed=9,
+                contact_profile="gamma").contact_role == "movable_neighbour")
+        labels = evaluate_scene(
+            make_scene(case, seed=9, contact_profile="gamma"),
+            physics_steps_per_waypoint=5)
+        disturbance = [
+            row["margins"]["neighbour_motion"] for row in labels]
+
+        assert any(
+            item["active"] and not item["satisfied"]
+            for item in disturbance)
