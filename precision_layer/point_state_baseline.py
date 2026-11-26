@@ -67,6 +67,10 @@ def _fuse_entity(vision: Mapping, entity_id: str) -> tuple[np.ndarray, np.ndarra
     weights = weights / weights.sum()
     positions = np.asarray([item["translation_m"] for item in hypotheses], dtype=float)
     means = np.sum(weights[:, None] * positions, axis=0)
+    if any(item.get("covariance_diagonal") is None for item in hypotheses):
+        raise ValueError(
+            "point-state baselines require calibrated numeric pose covariance; "
+            "the physical exporter correctly preserves unavailable covariance as null")
     within = np.asarray([
         item["covariance_diagonal"][:3] for item in hypotheses
     ], dtype=float)
@@ -122,6 +126,10 @@ def _normal_probability_negative(mean: float, standard_deviation: float) -> floa
 
 
 def _translation_action(sample: Mapping) -> np.ndarray:
+    if sample.get("base_action") is None:
+        raise ValueError(
+            "point-state baselines require recorded base actions; this "
+            "observation sequence contains an unknown action")
     values = np.asarray(sample["base_action"]["values"], dtype=float)
     if values.size < 3:
         raise ValueError("point-state baseline requires at least 3 action values")

@@ -52,7 +52,7 @@ cross-manifestation real evidence.
 | U5: undergraduate final study | frozen randomized `O/V/P/VP` matrix | preregistered trial count, paired evidence, Wilson intervals and declared contrasts | missing |
 | R0: task-agnostic program contract | constraint-program schema and split audit | structural tests plus rejection of Z1--Z4 leakage | implemented and unit-tested; no generated benchmark corpus yet |
 | R1: procedural constraint world | generator for geometry, layouts, graph compositions and corrupted nominal trajectories | train/validation/test index whose joint hold-out passes the leakage audit | alpha primitive MuJoCo corpus now writes audited programs, held-out geometry/layout worlds, corrupted trajectories and privileged margin traces; validated mesh generators, observation corruption, independent real policy rollouts and richer contact remain missing |
-| R2: active-constraint identifiability | point-state, raw-history and explicit-belief estimators | calibrated margin/contact predictions on held-out graph compositions | observation/label separation, synthetic pose-hypothesis smoke corpus and geometry-conditioned point-state baseline implemented; raw images, proprioceptive/contact observations and matched learned estimators missing |
+| R2: active-constraint identifiability | point-state, raw-history and explicit-belief estimators | calibrated margin/contact predictions on held-out graph compositions | observation/label separation, synthetic pose-hypothesis smoke corpus, geometry-conditioned point-state/Gaussian baselines and a real MV-GoTrack/Franka observation exporter implemented; calibrated tracker covariance, phase-complete physical streams, contact observations and matched learned estimators missing |
 | R3: decision value of belief | matched controllers and action/time budgets | posterior-aware controller beats point-state MPC and implicit recurrent residual | missing |
 | R4: policy-agnostic zero-shot transfer | at least three upstream interfaces with one policy class held out | the same frozen layer improves planner, imitation/diffusion and held-out VLA/policy class | missing |
 | R5: real modular benchmark | reproducible manifestations spanning at least four constraint motifs | tolerance sweeps, violation metrology and complete episode evidence without test-task updates | missing |
@@ -135,6 +135,23 @@ unrelated task-specific success criteria.
    the pre-contact hold;
 3. commission the matched proprioceptive contact policy;
 4. execute a small balanced `O/V/P/VP` pilot and freeze the final trial plan.
+
+Once U1 produces a pose journal, export it without changing the live pipeline:
+
+```bash
+PYTHONPATH=. /path/to/python \
+  scripts/precision_layer/export_physical_observation.py \
+  RUN/mvgotrack/mvgotrack_pose_stream.jsonl PROGRAM.json EXPORT_DIR \
+  --case-id physical_episode_0001 --partition validation \
+  --entity-id payload --object-name TRACKER_CAD_OBJECT \
+  --controller-trace RUN/controller_traces/lift_*/controller_trace.json \
+  --controller-trace RUN/controller_traces/transfer_*/controller_trace.json
+```
+
+The resulting `observation.json` contains deployment-visible inputs only;
+`physical_export_manifest.json` records hashes, missing modalities and clock
+pairing skew. No pose covariance is invented when MV-GoTrack does not publish
+one, and no controller trace is required merely to inspect the tracker stream.
 
 ### RSS track
 

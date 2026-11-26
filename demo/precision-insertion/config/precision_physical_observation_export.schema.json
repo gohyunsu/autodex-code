@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://snuvclab.org/schemas/precision-physical-observation-export-v1.json",
+  "title": "Physical precision observation export provenance",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "created_at", "case_id", "program_id", "partition",
+    "entity_id", "object_name_filter", "tracker_source",
+    "controller_sources", "time_alignment", "missing_modalities",
+    "symmetry_handling", "claim_scope", "program_source", "observation"
+  ],
+  "properties": {
+    "schema": {"const": "precision_physical_observation_export_v1"},
+    "created_at": {"type": "string", "format": "date-time"},
+    "case_id": {"type": "string", "minLength": 1},
+    "program_id": {"type": "string", "minLength": 1},
+    "partition": {"enum": ["train", "validation", "test"]},
+    "entity_id": {"type": "string", "minLength": 1},
+    "object_name_filter": {"type": ["string", "null"]},
+    "tracker_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "clock", "counts", "calibration_sessions"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "clock": {"const": "main_pc_received_unix_ns"},
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["total", "wrong_schema", "wrong_object", "invalid_native_pose", "accepted_valid_pose"],
+          "properties": {
+            "total": {"type": "integer", "minimum": 1},
+            "wrong_schema": {"type": "integer", "minimum": 0},
+            "wrong_object": {"type": "integer", "minimum": 0},
+            "invalid_native_pose": {"type": "integer", "minimum": 0},
+            "accepted_valid_pose": {"type": "integer", "minimum": 1}
+          }
+        },
+        "calibration_sessions": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}
+      }
+    },
+    "controller_sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256", "schema", "accepted_samples"],
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "schema": {"type": ["string", "null"]},
+          "accepted_samples": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "time_alignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "paired_samples", "absolute_skew_s", "acceptance_threshold_s"],
+      "properties": {
+        "method": {"enum": ["nearest_main_pc_receipt_time", "unavailable"]},
+        "paired_samples": {"type": "integer", "minimum": 0},
+        "absolute_skew_s": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["minimum", "median", "maximum"],
+              "properties": {
+                "minimum": {"type": "number", "minimum": 0},
+                "median": {"type": "number", "minimum": 0},
+                "maximum": {"type": "number", "minimum": 0}
+              }
+            }
+          ]
+        },
+        "acceptance_threshold_s": {"type": "null"}
+      }
+    },
+    "missing_modalities": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "symmetry_handling": {"type": "string", "minLength": 1},
+    "claim_scope": {"const": "offline_observation_export_only_not_tracker_accuracy_or_continuity_or_robot_success_evidence"},
+    "program_source": {"$ref": "#/$defs/fileRef"},
+    "observation": {"$ref": "#/$defs/fileRef"}
+  },
+  "$defs": {
+    "fileRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    }
+  }
+}

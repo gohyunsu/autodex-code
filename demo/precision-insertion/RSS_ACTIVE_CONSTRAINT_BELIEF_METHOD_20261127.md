@@ -392,3 +392,25 @@ hypotheses. This separates the value of ordinary temporal pose filtering from
 the proposed variable-size belief over margins, activation and contact
 identity. Process noise is frozen on development/validation data and cannot be
 tuned on held-out test manifestations.
+
+`precision_layer.physical_observation` is the real-data bridge. It converts a
+native MV-GoTrack CAD-frame pose journal and, when available, measured Franka
+controller traces into the same deployment-visible observation sequence. It
+is intentionally independent of insertion, cylinders and named skills:
+
+- an explicit constraint-program entity binds the tracked rigid body;
+- every native-valid tracker packet contributes one SE(3) hypothesis with its
+  camera/frame provenance;
+- the main-PC `received_unix_ns` clock is paired by nearest receipt time with
+  measured arm position and velocity, while the pairing skew is reported and
+  never used as a hidden acceptance threshold;
+- absent actions, proprioception, tracking error and pose covariance remain
+  `null` rather than being fabricated;
+- the native CAD-frame pose is preserved. Symmetry equivalence belongs to the
+  known geometry/constraint evaluator, so the exporter does not create
+  duplicate cylinder modes or erase orientation for non-symmetric objects.
+
+The bridge manifest is an audit artifact, not evidence of tracking accuracy,
+continuity or task success. A real R2 result additionally requires calibrated
+pose uncertainty, synchronized observations, phase-complete controller state,
+evaluation-only metrology labels and matched held-out manifestations.

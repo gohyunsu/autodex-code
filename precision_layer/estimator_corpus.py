@@ -84,9 +84,10 @@ def validate_observation_sequence(sequence: Mapping, program: Mapping) -> None:
         previous_index = index
         previous_timestamp = timestamp
         action = sample.get("base_action")
-        if not isinstance(action, dict):
-            raise ValueError("sample requires base_action")
-        _finite_sequence(action.get("values"), "base_action.values")
+        if action is not None:
+            if not isinstance(action, dict):
+                raise ValueError("base_action must be an object or null")
+            _finite_sequence(action.get("values"), "base_action.values")
         vision = sample.get("vision")
         proprioception = sample.get("proprioception")
         if vision is None and proprioception is None:
@@ -108,12 +109,16 @@ def validate_observation_sequence(sequence: Mapping, program: Mapping) -> None:
                         hypothesis.get("translation_m"), "translation_m")
                     quaternion = _finite_sequence(
                         hypothesis.get("quaternion_wxyz"), "quaternion_wxyz")
-                    covariance = _finite_sequence(
-                        hypothesis.get("covariance_diagonal"),
-                        "covariance_diagonal")
-                    if len(translation) != 3 or len(quaternion) != 4 or len(covariance) != 6:
+                    covariance_raw = hypothesis.get("covariance_diagonal")
+                    covariance = (None if covariance_raw is None else
+                                  _finite_sequence(
+                                      covariance_raw,
+                                      "covariance_diagonal"))
+                    if (len(translation) != 3 or len(quaternion) != 4 or
+                            (covariance is not None and len(covariance) != 6)):
                         raise ValueError("pose hypothesis has invalid dimensions")
-                    if any(value < 0 for value in covariance):
+                    if (covariance is not None and
+                            any(value < 0 for value in covariance)):
                         raise ValueError("pose covariance must be non-negative")
                     norm = math.sqrt(sum(value * value for value in quaternion))
                     if not math.isclose(norm, 1.0, rel_tol=1e-4, abs_tol=1e-4):
@@ -131,8 +136,9 @@ def validate_observation_sequence(sequence: Mapping, program: Mapping) -> None:
             dq = _finite_sequence(proprioception.get("dq"), "dq")
             if len(q) != len(dq):
                 raise ValueError("q and dq dimensions differ")
-            _finite_sequence(
-                proprioception.get("tracking_error"), "tracking_error")
+            tracking_error = proprioception.get("tracking_error")
+            if tracking_error is not None:
+                _finite_sequence(tracking_error, "tracking_error")
             torque = proprioception.get("joint_torque")
             if torque is not None and len(_finite_sequence(torque, "joint_torque")) != len(q):
                 raise ValueError("joint_torque and q dimensions differ")

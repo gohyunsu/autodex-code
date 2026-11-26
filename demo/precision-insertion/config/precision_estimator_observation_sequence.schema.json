@@ -32,7 +32,13 @@
       "properties": {
         "translation_m": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
         "quaternion_wxyz": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}},
-        "covariance_diagonal": {"type": "array", "minItems": 6, "maxItems": 6, "items": {"type": "number", "minimum": 0}},
+        "covariance_diagonal": {
+          "description": "Six-dimensional pose covariance when measured or calibrated. Null means the source did not publish uncertainty; exporters must not invent one.",
+          "oneOf": [
+            {"type": "null"},
+            {"type": "array", "minItems": 6, "maxItems": 6, "items": {"type": "number", "minimum": 0}}
+          ]
+        },
         "source_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
         "weight": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
       }
@@ -76,7 +82,13 @@
       "properties": {
         "q": {"type": "array", "minItems": 1, "items": {"type": "number"}},
         "dq": {"type": "array", "minItems": 1, "items": {"type": "number"}},
-        "tracking_error": {"type": "array", "minItems": 1, "items": {"type": "number"}},
+        "tracking_error": {
+          "description": "Measured command/feedback error when the controller records it; null when unavailable.",
+          "oneOf": [
+            {"type": "null"},
+            {"type": "array", "minItems": 1, "items": {"type": "number"}}
+          ]
+        },
         "joint_torque": {
           "oneOf": [
             {"type": "null"},
@@ -92,7 +104,10 @@
       "properties": {
         "sample_index": {"type": "integer", "minimum": 0},
         "timestamp_s": {"type": "number", "minimum": 0},
-        "base_action": {"$ref": "#/$defs/action"},
+        "base_action": {
+          "description": "Action executed between samples, or null when the source log does not expose it.",
+          "oneOf": [{"type": "null"}, {"$ref": "#/$defs/action"}]
+        },
         "vision": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/vision"}]},
         "proprioception": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/proprioception"}]}
       }
