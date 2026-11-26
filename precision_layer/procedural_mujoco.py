@@ -837,6 +837,9 @@ def evaluate_scene(
     model, specification = build_model(scene)
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
+    neighbour_site = (
+        model.site("movable_neighbour_frame").id
+        if scene.movable_neighbour_position is not None else None)
     labels: List[dict] = []
     predicate_records = [
         (stage["stage_id"], predicate)
@@ -905,6 +908,16 @@ def evaluate_scene(
             "completed_stage_ids": sorted(completed_stages),
             "native_contact": _aggregate_contact_measurements(
                 contact_measurements),
+            # Evaluation-only physical state.  This is deliberately stored in
+            # the privileged label stream rather than the deployable
+            # observation sequence.  It supports learning and auditing
+            # action-conditioned interaction modes without estimating motion
+            # targets from the same noisy visual measurement later consumed
+            # by the filter.
+            "environment_entity_positions_m": ({
+                "movable_neighbour": list(map(
+                    float, data.site_xpos[neighbour_site])),
+            } if neighbour_site is not None else {}),
             "margins": {
                 predicate_id: {
                     "stage_id": predicate_stage[predicate_id],

@@ -252,3 +252,29 @@ def test_epsilon_progressive_push_excites_repeated_entity_motion():
         for row in labels) >= scene.movable_contact_push_steps
     displacements = np.linalg.norm(positions - positions[0], axis=1)
     assert np.count_nonzero(np.diff(displacements) > 1e-4) >= 6
+
+    privileged_positions = np.asarray([
+        row["environment_entity_positions_m"]["movable_neighbour"]
+        for row in labels])
+    assert np.allclose(privileged_positions, positions)
+
+
+def test_privileged_environment_positions_are_not_observation_fields():
+    cases = generate_cases(GeneratorConfig(
+        seed=9, train_count=6, validation_count=3, test_count=3))
+    case = next(
+        item for item in cases
+        if item["partition"] == "train" and
+        make_scene(
+            item, seed=9,
+            contact_profile="epsilon").contact_role == "movable_neighbour")
+    scene = make_scene(case, seed=9, contact_profile="epsilon")
+
+    labels = evaluate_scene(scene, physics_steps_per_waypoint=5)
+    observation_trace = simulate_observable_environment_trace(
+        scene, physics_steps_per_waypoint=5)
+
+    assert labels[0]["environment_entity_positions_m"]
+    assert all(
+        "environment_entity_positions_m" not in row
+        for row in observation_trace)

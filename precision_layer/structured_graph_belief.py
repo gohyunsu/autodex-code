@@ -1088,10 +1088,11 @@ def train_and_export_structured_belief(
         raise ValueError(
             "entity_motion_mode ablations require continuous entity motion")
     if entity_motion_transition_model not in {
-            "action_vector", "contact_normal", "response_linear"}:
+            "action_vector", "contact_normal", "response_linear",
+            "interaction_mixture"}:
         raise ValueError(
             "entity_motion_transition_model must be action_vector, "
-            "contact_normal or response_linear")
+            "contact_normal, response_linear or interaction_mixture")
     if (not continuous_entity_motion and
             entity_motion_transition_model != "action_vector"):
         raise ValueError(

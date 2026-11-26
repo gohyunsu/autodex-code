@@ -154,6 +154,266 @@ def response_motion_feature_names() -> tuple[str, ...]:
     )
 
 
+def interaction_response_feature_names() -> tuple[str, ...]:
+    """Rotation-invariant action/response features for a local contact pair."""
+
+    return (
+        "action_normal", "action_tangent_norm",
+        "tracking_error_normal", "tracking_error_tangent_norm",
+        "wrench_force_normal", "wrench_force_tangent_norm",
+    )
+
+
+def _interaction_frame(
+    action: np.ndarray,
+    payload_position: np.ndarray,
+    entity_position: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return local normal and a two-gain translation design matrix."""
+
+    direction = np.asarray(entity_position) - np.asarray(payload_position)
+    norm = float(np.linalg.norm(direction))
+    if norm <= 1e-9:
+        raise ValueError("interaction frame requires separated entities")
+    normal = direction / norm
+    normal_action = max(float(action @ normal), 0.0)
+    tangent_action = action - float(action @ normal) * normal
+    return normal, np.stack((normal_action * normal, tangent_action), axis=1)
+
+
+def _interaction_response_feature(
+    sample: Mapping,
+    payload_position: np.ndarray,
+    entity_position: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return local response evidence and the matching motion design matrix."""
+
+    action = _optional_translation_action(sample)
+    action = np.zeros(3, dtype=np.float64) if action is None else action
+    normal, design = _interaction_frame(
+        action, payload_position, entity_position)
+    raw = _response_motion_feature(sample)
+    tracking = raw[3:6]
+    force = raw[6:9]
+
+    def components(vector: np.ndarray) -> tuple[float, float]:
+        value_normal = float(vector @ normal)
+        tangent = vector - value_normal * normal
+        return value_normal, float(np.linalg.norm(tangent))
+
+    action_normal = float(action @ normal)
+    action_tangent = action - action_normal * normal
+    tracking_normal, tracking_tangent = components(tracking)
+    force_normal, force_tangent = components(force)
+    return np.asarray([
+        action_normal, float(np.linalg.norm(action_tangent)),
+        tracking_normal, tracking_tangent,
+        force_normal, force_tangent,
+    ], dtype=np.float64), design
+
+
+def _log_diagonal_gaussian(
+    values: np.ndarray,
+    mean: np.ndarray,
+    variance: np.ndarray,
+) -> np.ndarray:
+    """Evaluate rows of ``values`` under one or more diagonal Gaussians."""
+
+    return -0.5 * np.sum(
+        np.log(2.0 * math.pi * variance)
+        + (values - mean) ** 2 / variance,
+        axis=-1)
+
+
+def _fit_interaction_mixture(
+    training_sequences: Sequence[
+        tuple[Mapping, Mapping, Sequence[Mapping]]],
+    *,
+    contact_identities: Sequence[str],
+    variance_floor_m2: float,
+) -> dict:
+    """Fit contact-with/without-transfer modes from privileged train motion.
+
+    The component split is latent: no displacement threshold or task label is
+    supplied.  Exact entity positions are read only from the privileged train
+    label stream, while runtime mode inference uses action and robot-response
+    evidence plus consecutive visible motion when available.
+    """
+
+    records = []
+    free_residuals = []
+    for sequence_index, (program, observation, labels) in enumerate(
+            training_sequences):
+        bindings = disturbance_entity_bindings(program, contact_identities)
+        if len(observation["samples"]) != len(labels):
+            raise ValueError("training observation/label length mismatch")
+        for entity_id in sorted(set(bindings.values())):
+            previous_entity = None
+            previous_payload = None
+            previous_contact = False
+            for sample_index, (sample, label) in enumerate(zip(
+                    observation["samples"], labels)):
+                privileged = label.get("environment_entity_positions_m") or {}
+                if entity_id not in privileged:
+                    raise ValueError(
+                        "interaction_mixture requires privileged train-only "
+                        f"position for {entity_id}")
+                entity = np.asarray(privileged[entity_id], dtype=np.float64)
+                payload = np.asarray(
+                    label["payload_position_m"], dtype=np.float64)
+                action = _optional_translation_action(sample)
+                in_contact = (
+                    label["native_contact"]["identity"] == entity_id)
+                if (previous_entity is not None and previous_payload is not None
+                        and action is not None):
+                    delta = entity - previous_entity
+                    if in_contact:
+                        response, design = _interaction_response_feature(
+                            sample, previous_payload, previous_entity)
+                        records.append({
+                            "sequence_index": sequence_index,
+                            "entity_id": entity_id,
+                            "sample_index": sample_index,
+                            "previous_contact": previous_contact,
+                            "response": response,
+                            "design": design,
+                            "delta": delta,
+                        })
+                    else:
+                        free_residuals.append(delta)
+                previous_entity = entity
+                previous_payload = payload
+                previous_contact = in_contact
+
+    if len(records) < 4:
+        raise ValueError(
+            "interaction_mixture needs at least four contact transitions")
+    responses = np.asarray([row["response"] for row in records])
+    deltas = np.asarray([row["delta"] for row in records])
+    designs = np.asarray([row["design"] for row in records])
+    motion_norm = np.linalg.norm(deltas, axis=1)
+
+    # Deterministic rank initialization avoids assigning a physical motion
+    # threshold.  EM is free to move the boundary, and components are ordered
+    # only after fitting by expected transfer magnitude.
+    order = np.argsort(motion_norm, kind="stable")
+    responsibilities = np.full((len(records), 2), 0.1, dtype=np.float64)
+    responsibilities[order[:len(order) // 2], 0] = 0.9
+    responsibilities[order[:len(order) // 2], 1] = 0.1
+    responsibilities[order[len(order) // 2:], 0] = 0.1
+    responsibilities[order[len(order) // 2:], 1] = 0.9
+
+    ridge = np.eye(2, dtype=np.float64) * 1e-8
+    for _ in range(100):
+        priors = np.maximum(responsibilities.mean(axis=0), 1e-6)
+        priors /= priors.sum()
+        gains = np.zeros((2, 2), dtype=np.float64)
+        motion_variance = np.zeros(2, dtype=np.float64)
+        response_mean = np.zeros((2, responses.shape[1]), dtype=np.float64)
+        response_variance = np.zeros_like(response_mean)
+        for mode in range(2):
+            weights = responsibilities[:, mode]
+            weight_sum = max(float(weights.sum()), 1e-9)
+            normal = ridge.copy()
+            target = np.zeros(2, dtype=np.float64)
+            for weight, design, delta in zip(weights, designs, deltas):
+                normal += weight * design.T @ design
+                target += weight * design.T @ delta
+            gains[mode] = np.linalg.solve(normal, target)
+            predicted = np.einsum("nij,j->ni", designs, gains[mode])
+            residual = deltas - predicted
+            motion_variance[mode] = max(
+                float(np.sum(weights[:, None] * residual ** 2)
+                      / (3.0 * weight_sum)), variance_floor_m2)
+            response_mean[mode] = np.sum(
+                weights[:, None] * responses, axis=0) / weight_sum
+            response_variance[mode] = np.maximum(
+                np.sum(weights[:, None] * (
+                    responses - response_mean[mode]) ** 2, axis=0)
+                / weight_sum, 1e-8)
+
+        log_responsibilities = np.empty_like(responsibilities)
+        for mode in range(2):
+            predicted = np.einsum("nij,j->ni", designs, gains[mode])
+            motion_log = _log_diagonal_gaussian(
+                deltas, predicted,
+                np.full_like(deltas, motion_variance[mode]))
+            response_log = _log_diagonal_gaussian(
+                responses, response_mean[mode], response_variance[mode])
+            log_responsibilities[:, mode] = (
+                math.log(float(priors[mode])) + motion_log + response_log)
+        log_responsibilities -= np.max(
+            log_responsibilities, axis=1, keepdims=True)
+        updated = np.exp(log_responsibilities)
+        updated /= updated.sum(axis=1, keepdims=True)
+        if float(np.max(np.abs(updated - responsibilities))) < 1e-7:
+            responsibilities = updated
+            break
+        responsibilities = updated
+
+    expected_transfer = np.asarray([
+        np.mean(np.linalg.norm(
+            np.einsum("nij,j->ni", designs, gains[mode]), axis=1))
+        for mode in range(2)])
+    component_order = np.argsort(expected_transfer)
+    responsibilities = responsibilities[:, component_order]
+    priors = priors[component_order]
+    priors /= priors.sum()
+    gains = gains[component_order]
+    motion_variance = motion_variance[component_order]
+    response_mean = response_mean[component_order]
+    response_variance = response_variance[component_order]
+
+    transition_counts = np.ones((2, 2), dtype=np.float64)
+    by_key = {
+        (row["sequence_index"], row["entity_id"], row["sample_index"]): index
+        for index, row in enumerate(records)}
+    for index, row in enumerate(records):
+        if not row["previous_contact"]:
+            continue
+        previous_index = by_key.get((
+            row["sequence_index"], row["entity_id"],
+            row["sample_index"] - 1))
+        if previous_index is not None:
+            transition_counts += np.outer(
+                responsibilities[previous_index], responsibilities[index])
+    transition = transition_counts / transition_counts.sum(
+        axis=1, keepdims=True)
+    free_variance = max(
+        float(np.mean(np.asarray(free_residuals) ** 2))
+        if free_residuals else variance_floor_m2,
+        variance_floor_m2)
+    hard_assignments = np.argmax(responsibilities, axis=1)
+    return {
+        "schema": "precision_interaction_mode_entity_motion_v1",
+        "contact_action_translation_gain": 0.0,
+        "transition_model": "interaction_mixture",
+        "interaction_mode_names": [
+            "contact_without_transfer", "contact_with_transfer"],
+        "interaction_mode_prior": priors.tolist(),
+        "interaction_mode_transition": transition.tolist(),
+        "interaction_response_feature_names": list(
+            interaction_response_feature_names()),
+        "interaction_response_mean": response_mean.tolist(),
+        "interaction_response_variance": response_variance.tolist(),
+        "interaction_motion_gains": gains.tolist(),
+        "interaction_motion_variance_m2": motion_variance.tolist(),
+        "contact_process_variance_m2": float(
+            np.sum(priors * motion_variance)),
+        "free_process_variance_m2": free_variance,
+        "rotation_process_variance_rad2": 1e-6,
+        "use_contact_transition": True,
+        "use_pose_measurements": True,
+        "training_contact_transitions": len(records),
+        "training_free_transitions": len(free_residuals),
+        "training_mode_hard_counts": [
+            int(np.count_nonzero(hard_assignments == mode))
+            for mode in range(2)],
+        "task_case_stage_or_predicate_ids_as_features": False,
+        "privileged_positions_used_for_train_targets_only": True,
+    }
+
+
 def _response_motion_feature(sample: Mapping) -> np.ndarray:
     """Return deployment-visible action and robot-response evidence.
 
@@ -197,10 +457,16 @@ def fit_contact_entity_motion(
     if not math.isfinite(variance_floor_m2) or variance_floor_m2 <= 0:
         raise ValueError("variance_floor_m2 must be finite and positive")
     if transition_model not in {
-            "action_vector", "contact_normal", "response_linear"}:
+            "action_vector", "contact_normal", "response_linear",
+            "interaction_mixture"}:
         raise ValueError(
             "transition_model must be action_vector, contact_normal or "
-            "response_linear")
+            "response_linear or interaction_mixture")
+    if transition_model == "interaction_mixture":
+        return _fit_interaction_mixture(
+            training_sequences,
+            contact_identities=contact_identities,
+            variance_floor_m2=variance_floor_m2)
     numerator = 0.0
     denominator = 0.0
     contact_features = []
@@ -411,6 +677,12 @@ def predict_entity_motion_sequence(
             "reference": _initial_entity_position(scene, entity_id),
             "mean": np.zeros(6, dtype=np.float64),
             "covariance": np.full(6, 1e-8, dtype=np.float64),
+            **({
+                "interaction_mode_probability": np.asarray(
+                    parameters["interaction_mode_prior"], dtype=np.float64),
+                "previous_visible_position": None,
+                "previous_measurement_used": False,
+            } if transition_model == "interaction_mixture" else {}),
         }
         for entity_id in sorted(set(bindings.values()))}
     output = []
@@ -424,7 +696,96 @@ def predict_entity_motion_sequence(
         for predicate_id, entity_id in bindings.items():
             state = entity_states[entity_id]
             probability_contact = float(contact[entity_id])
-            if transition_model == "response_linear":
+            measurement = fuse_entity_se3(
+                sample.get("vision") or {}, entity_id)
+            if not use_pose_measurements:
+                measurement = None
+            interaction_mode_probability = None
+            interaction_mode_names = None
+            interaction_mode_motion = None
+            contact_variance_vector = np.full(3, contact_variance)
+            if transition_model == "interaction_mixture":
+                mode_prior_global = np.asarray(
+                    parameters["interaction_mode_prior"], dtype=np.float64)
+                mode_transition = np.asarray(
+                    parameters["interaction_mode_transition"],
+                    dtype=np.float64)
+                response_mean = np.asarray(
+                    parameters["interaction_response_mean"],
+                    dtype=np.float64)
+                response_variance = np.asarray(
+                    parameters["interaction_response_variance"],
+                    dtype=np.float64)
+                motion_gains = np.asarray(
+                    parameters["interaction_motion_gains"],
+                    dtype=np.float64)
+                motion_variance = np.asarray(
+                    parameters["interaction_motion_variance_m2"],
+                    dtype=np.float64)
+                if (mode_prior_global.shape != (2,) or
+                        mode_transition.shape != (2, 2) or
+                        response_mean.shape[0] != 2 or
+                        response_variance.shape != response_mean.shape or
+                        motion_gains.shape != (2, 2) or
+                        motion_variance.shape != (2,) or
+                        np.any(response_variance <= 0) or
+                        np.any(motion_variance <= 0)):
+                    raise ValueError("invalid interaction mixture parameters")
+                propagated_mode = (
+                    state["interaction_mode_probability"] @ mode_transition)
+                mode_prior = (
+                    probability_contact * propagated_mode
+                    + (1.0 - probability_contact) * mode_prior_global)
+                mode_prior /= mode_prior.sum()
+                interaction_mode_motion = np.zeros((2, 3), dtype=np.float64)
+                if previous_payload_position is not None:
+                    response, design = _interaction_response_feature(
+                        sample,
+                        previous_payload_position,
+                        state["reference"] + state["mean"][:3])
+                    if response_mean.shape[1] != len(response):
+                        raise ValueError(
+                            "interaction response feature shape mismatch")
+                    interaction_mode_motion = np.asarray([
+                        design @ motion_gains[mode] for mode in range(2)])
+                    log_probability = np.log(np.maximum(mode_prior, 1e-12))
+                    for mode in range(2):
+                        log_probability[mode] += float(
+                            _log_diagonal_gaussian(
+                                response[None, :],
+                                response_mean[mode][None, :],
+                                response_variance[mode][None, :])[0])
+                    if (measurement is not None and
+                            state["previous_measurement_used"] and
+                            state["previous_visible_position"] is not None):
+                        measured_delta = (
+                            measurement[0][:3]
+                            - state["previous_visible_position"])
+                        for mode in range(2):
+                            log_probability[mode] += float(
+                                _log_diagonal_gaussian(
+                                    measured_delta[None, :],
+                                    interaction_mode_motion[mode][None, :],
+                                    np.full((1, 3), motion_variance[mode]))[0])
+                    log_probability -= float(np.max(log_probability))
+                    interaction_mode_probability = np.exp(log_probability)
+                    interaction_mode_probability /= (
+                        interaction_mode_probability.sum())
+                else:
+                    interaction_mode_probability = mode_prior
+                state["interaction_mode_probability"] = (
+                    interaction_mode_probability)
+                contact_motion = np.sum(
+                    interaction_mode_probability[:, None]
+                    * interaction_mode_motion, axis=0)
+                contact_variance_vector = np.sum(
+                    interaction_mode_probability[:, None] * (
+                        motion_variance[:, None]
+                        + (interaction_mode_motion - contact_motion) ** 2),
+                    axis=0)
+                interaction_mode_names = list(
+                    parameters["interaction_mode_names"])
+            elif transition_model == "response_linear":
                 response = _response_motion_feature(sample)
                 response_mean = np.asarray(
                     parameters["response_feature_mean"], dtype=np.float64)
@@ -455,15 +816,11 @@ def predict_entity_motion_sequence(
             state["covariance"][:3] += free_variance
             if use_contact_transition:
                 state["covariance"][:3] += (
-                    probability_contact * contact_variance +
+                    probability_contact * contact_variance_vector +
                     probability_contact * (1.0 - probability_contact) *
                     contact_motion ** 2)
             state["covariance"][3:] += rotation_variance
 
-            measurement = fuse_entity_se3(
-                sample.get("vision") or {}, entity_id)
-            if not use_pose_measurements:
-                measurement = None
             measurement_used = measurement is not None
             if measurement is not None:
                 measured, measurement_covariance = measurement
@@ -475,6 +832,11 @@ def predict_entity_motion_sequence(
                     out=np.zeros_like(denominator), where=denominator > 0)
                 state["mean"] += kalman_gain * (relative - state["mean"])
                 state["covariance"] *= 1.0 - kalman_gain
+            if transition_model == "interaction_mixture":
+                state["previous_measurement_used"] = measurement_used
+                state["previous_visible_position"] = (
+                    measurement[0][:3].copy()
+                    if measurement is not None else None)
 
             tolerance = float(predicates[predicate_id]["tolerance"]["value"])
             probability, signed_margin, margin_std = _probability_norm_exceeds(
@@ -489,6 +851,16 @@ def predict_entity_motion_sequence(
                 "normalized_margin_std": max(margin_std / tolerance, 1e-6),
                 "measurement_used": measurement_used,
                 "bound_entity_contact_probability": probability_contact,
+                **({
+                    "interaction_mode_probabilities": {
+                        name: float(value)
+                        for name, value in zip(
+                            interaction_mode_names,
+                            interaction_mode_probability)
+                    },
+                    "conditional_contact_motion_mean_m":
+                        contact_motion.tolist(),
+                } if transition_model == "interaction_mixture" else {}),
             }
         output.append(beliefs)
         if payload_measurement is not None:

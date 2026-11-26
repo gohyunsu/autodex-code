@@ -320,7 +320,8 @@ def train_and_export_learned_factor(
             or not math.isfinite(class_weight_power)
             or not 0.0 <= class_weight_power <= 1.0
             or entity_motion_transition_model not in {
-                "action_vector", "contact_normal", "response_linear"}):
+                "action_vector", "contact_normal", "response_linear",
+                "interaction_mixture"}):
         raise ValueError("invalid learned-factor hyperparameters")
     manifest = _json(root / "estimator_manifest.json")
     train_items = [

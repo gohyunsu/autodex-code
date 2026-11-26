@@ -654,3 +654,16 @@ model must therefore maintain a distribution over geometry-conditioned
 interaction modes—such as contact without transfer, sticking and sliding—and
 learn the robot-response likelihood under each mode rather than regress one
 global motion. See `R2_ETA_ACTION_RESPONSE_FACTOR_DIAGNOSTIC_20261127.md`.
+
+R2-kappa tests that interaction-mode hypothesis directly.  Exact
+train-trajectory positions supervise a two-component latent mixture, while
+the deployment filter receives only local-frame action, tracking error, force,
+contact probability and consecutive visible motion.  The fit discovers
+distinct low- and high-transfer gains (`0.025` versus `0.777`), but mode
+uncertainty does not improve the rare occluded-contact decision: five-seed
+Brier is `0.2487 ± 0.0001` with `84.21%` false alarms, still substantially
+worse than the raw-history GRU.  This rejects a separately fitted Gaussian
+mode mixture as the missing ingredient.  The next explicit estimator must
+learn its temporal geometry-conditioned mode posterior jointly from causal
+history while exposing calibrated mode/entity/margin outputs.  See
+`R2_KAPPA_INTERACTION_MODE_DIAGNOSTIC_20261127.md`.

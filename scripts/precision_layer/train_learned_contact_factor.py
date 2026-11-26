@@ -34,7 +34,8 @@ def main() -> int:
               "with the learned contact likelihood."))
     parser.add_argument(
         "--entity-motion-transition-model",
-        choices=("action_vector", "contact_normal", "response_linear"),
+        choices=("action_vector", "contact_normal", "response_linear",
+                 "interaction_mixture"),
         default="contact_normal")
     parser.add_argument("--process-noise-mm", type=float, default=0.5)
     parser.add_argument("--normalized-std-floor", type=float, default=0.05)

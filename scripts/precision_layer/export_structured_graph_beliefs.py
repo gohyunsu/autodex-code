@@ -56,11 +56,13 @@ def main() -> int:
         help="Ablate pose measurements or contact transitions.")
     parser.add_argument(
         "--entity-motion-transition-model",
-        choices=("action_vector", "contact_normal", "response_linear"),
+        choices=("action_vector", "contact_normal", "response_linear",
+                 "interaction_mixture"),
         default="action_vector",
         help=("Map contact action directly, project it into the local "
               "interaction normal, or fit a shared action/response linear "
-              "transition before predicting entity motion."))
+              "transition, or infer a latent contact-transfer mixture before "
+              "predicting entity motion."))
     args = parser.parse_args()
     output = args.output_directory.expanduser().resolve()
     if output.exists() and any(output.iterdir()):

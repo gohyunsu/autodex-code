@@ -3,9 +3,6 @@ import json
 import math
 
 import numpy as np
-import math
-
-import numpy as np
 
 from precision_layer.entity_motion_belief import (
     _probability_norm_exceeds,
@@ -127,6 +124,69 @@ def test_continuous_entity_motion_tracks_and_propagates_bound_entity():
     assert all(
         np.isfinite(row[predicate_id]["probability_violation"])
         for row in response_predictions)
+
+
+def test_interaction_mixture_uses_privileged_motion_only_for_training():
+    case = next(
+        item for item in generate_cases(GeneratorConfig(
+            seed=23, train_count=18, validation_count=3, test_count=3))
+        if item["partition"] == "train" and any(
+            predicate["type"] == "disturbance_budget"
+            for stage in item["program"]["stages"]
+            for predicate in stage["predicates"]))
+    generated = make_scene(case, seed=23, contact_profile="epsilon")
+    scene = json.loads(json.dumps(asdict(generated)))
+    scene.pop("program")
+    trajectory = {
+        "case_id": case["case_id"],
+        "positions_m": [list(item) for item in generated.trajectory_positions],
+    }
+    observation = build_observation_sequence(
+        case=case, scene=scene, trajectory=trajectory,
+        program=case["program"],
+        config=ObservationGeneratorConfig(
+            seed=23, view_count=4, include_environment_entities=True,
+            environment_entity_blackout_count=1,
+            environment_entity_blackout_length_samples=3),
+        proprioception_trace=simulate_payload_sensor_trace(
+            generated, physics_steps_per_waypoint=5),
+        environment_trace=simulate_observable_environment_trace(
+            generated, physics_steps_per_waypoint=5))
+    labels = evaluate_scene(generated, physics_steps_per_waypoint=5)
+    identities = ("none", "goal", "boundary", "movable_neighbour")
+    parameters = fit_contact_entity_motion(
+        [(case["program"], observation, labels)],
+        contact_identities=identities,
+        transition_model="interaction_mixture")
+    contact = [{
+        identity: float(identity == row["native_contact"]["identity"])
+        for identity in identities
+    } for row in labels]
+
+    # Deployment prediction receives no privileged labels.
+    predictions = predict_entity_motion_sequence(
+        observation, case["program"],
+        _scene(scene, case["program"]), contact, parameters)
+    predicate_id = next(iter(predictions[-1]))
+    mode_names = parameters["interaction_mode_names"]
+
+    assert parameters["schema"] == (
+        "precision_interaction_mode_entity_motion_v1")
+    assert parameters["privileged_positions_used_for_train_targets_only"]
+    assert sum(parameters["training_mode_hard_counts"]) == (
+        parameters["training_contact_transitions"])
+    assert mode_names == [
+        "contact_without_transfer", "contact_with_transfer"]
+    assert np.asarray(parameters["interaction_motion_gains"]).shape == (2, 2)
+    assert np.asarray(parameters["interaction_mode_transition"]).shape == (2, 2)
+    assert all(
+        math.isclose(sum(row[predicate_id][
+            "interaction_mode_probabilities"].values()), 1.0,
+            rel_tol=1e-7, abs_tol=1e-7)
+        for row in predictions)
+    assert all(
+        np.isfinite(row[predicate_id]["probability_violation"])
+        for row in predictions)
 
 
 def test_entity_motion_support_metrics_separate_occluded_contact_samples():

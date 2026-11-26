@@ -1,0 +1,78 @@
+{
+  "claim_status": "failed",
+  "diagnostic": "r2_kappa_latent_interaction_mode_transition",
+  "evaluation_subset": {
+    "count": 56,
+    "name": "occluded_bound_contact",
+    "positive_count": 37
+  },
+  "interaction_mixture": {
+    "false_alarm_mean": 0.8421052631578947,
+    "false_alarm_std": 0.0,
+    "false_safe_mean": 0.0,
+    "false_safe_std": 0.0,
+    "interaction_mode_names": [
+      "contact_without_transfer",
+      "contact_with_transfer"
+    ],
+    "interaction_mode_prior": [
+      0.16030434396095522,
+      0.8396956560390448
+    ],
+    "interaction_motion_gains": [
+      [
+        0.02485825889821141,
+        -0.011685501630690253
+      ],
+      [
+        0.7768652107662929,
+        -0.004115617423028331
+      ]
+    ],
+    "margin_mae_mean": 2.3356229201080296,
+    "margin_mae_std": 0.006918931323014869,
+    "margin_nll_mean": 2.6843512656721438,
+    "margin_nll_std": 0.030306115359067264,
+    "report_sha256_by_seed": {
+      "0": "bb5567beccd6079dffe49e6913e9d6ccf25802c7f58c81a2fbf2186b81b287d7",
+      "1": "287d52fabec9fe53e8b6729ca27afab20e87334e645ab691ad9ce5031ae986c2",
+      "2": "fcaa0da7a1b8117076b3ad32b545adf0d2d24b2564a090bc62b62245105b3b12",
+      "3": "fc93f1d0ce5bc8c21808afd35ad0cc5ac2e4ff763f445e5b36507711b454bb23",
+      "4": "c63b96f4575ae45844ced6543c93704644670d2280591e931f8004c261c0efef"
+    },
+    "training_contact_transitions": 131,
+    "training_mode_hard_counts": [
+      21,
+      110
+    ],
+    "violation_brier_mean": 0.24870975738882337,
+    "violation_brier_std": 0.00008192996894237967
+  },
+  "new_corpus_manifest_sha256": "d69a18b73f1cbb06121e56d986d97b6f4808d5f28eeec8116bf2186b81b287d7",
+  "observation_equivalence": {
+    "all_108_observation_files_byte_identical_to_r2_epsilon": true,
+    "previous_corpus_manifest_sha256": "f62cf78086aaf38bdd47f334eef5d877e9a99a60cb3eece8516ecced13b6b6b0",
+    "privileged_entity_positions_added_to_labels_only": true
+  },
+  "raw_history_gru_reference": {
+    "false_alarm_mean": 0.5052631579,
+    "false_alarm_std": 0.2699132927,
+    "false_safe_mean": 0.04864864864864865,
+    "false_safe_std": 0.09440134701,
+    "margin_mae_mean": 2.2259658845,
+    "margin_mae_std": 0.2744279499,
+    "margin_nll_mean": 2.1787676793,
+    "margin_nll_std": 0.3191123265,
+    "violation_brier_mean": 0.1751993981,
+    "violation_brier_std": 0.0323552417
+  },
+  "schema": "precision_r2_kappa_interaction_mode_diagnostic_v1",
+  "scientific_conclusion": "The train-only EM fit separates low- and high-transfer contact modes without a displacement threshold, but the deployment-visible local action/response likelihood does not identify them well enough during occlusion. The explicit mixture remains worse than the causal raw-history GRU on rare-state Brier, false alarms, margin MAE, and margin NLL. R2 remains failed; the next experiment must learn a temporal geometry-conditioned mode posterior end-to-end while retaining calibrated explicit outputs, rather than adding more hand-factored Gaussian terms.",
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ]
+}
