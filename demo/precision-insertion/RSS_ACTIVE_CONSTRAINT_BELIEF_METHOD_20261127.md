@@ -368,3 +368,11 @@ sequences and therefore cannot support an R2 model claim. Privileged MuJoCo
 margins must not be reused as model inputs. The observation schema is designed
 to accept both simulated streams and the real MV-GoTrack/Franka logger without
 changing estimator semantics.
+
+`precision_layer.observation_generator` provides a deliberately limited
+R2-alpha smoke source. It perturbs simulator trajectory state into independent
+multi-source 6D pose hypotheses and never opens the privileged label files.
+Its manifest is permanently marked `passes_R2: false`: it has no rendered raw
+images, robot dynamics, joint history or contact identity evidence. It is
+useful for testing split-safe estimator plumbing, not for reporting a belief
+or perception result.

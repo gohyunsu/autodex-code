@@ -158,6 +158,7 @@ def audit_estimator_corpus(root: Path) -> list[str]:
         seen.add(case_id)
         try:
             program_path = (root / item["program_path"]).resolve()
+            scene_path = (root / item["scene_path"]).resolve()
             observation_path = (root / item["observation_path"]).resolve()
             label_path = (root / item["privileged_labels_path"]).resolve()
             if observation_path == label_path:
@@ -169,6 +170,8 @@ def audit_estimator_corpus(root: Path) -> list[str]:
             if observation.get("partition") != item.get("partition"):
                 raise ValueError("observation partition mismatch")
             validate_observation_sequence(observation, program)
+            if not scene_path.is_file():
+                raise ValueError("known-geometry scene file is missing")
             if not label_path.is_file():
                 raise ValueError("privileged label file is missing")
         except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:

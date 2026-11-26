@@ -112,15 +112,29 @@ def test_manifest_audit_separates_observation_and_truth(tmp_path):
     manifest = {
         "schema": "precision_estimator_corpus_manifest_v1",
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "generator_seed": 0,
+        "observation_model": {
+            "kind": "synthetic_pose_hypothesis_alpha",
+            "view_count": 2,
+            "translation_noise_std_m": 0.001,
+            "rotation_noise_std_rad": 0.01,
+            "view_dropout_probability": 0.1,
+            "sample_period_s": 0.02,
+        },
+        "claim_scope": "synthetic_pose_hypothesis_smoke_only",
+        "passes_R2": False,
+        "R2_missing": ["raw_images"],
         "cases": [{
             "case_id": "train_0000",
             "partition": "train",
             "program_path": "program.json",
+            "scene_path": "scene.json",
             "observation_path": "observation.json",
             "privileged_labels_path": "labels.json",
         }],
     }
     Draft202012Validator(MANIFEST_SCHEMA).validate(manifest)
+    (tmp_path / "scene.json").write_text("{}", encoding="utf-8")
     (tmp_path / "estimator_manifest.json").write_text(
         json.dumps(manifest), encoding="utf-8")
     assert audit_estimator_corpus(tmp_path) == []

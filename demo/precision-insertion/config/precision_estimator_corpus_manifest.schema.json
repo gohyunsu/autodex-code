@@ -4,21 +4,39 @@
   "title": "Precision estimator corpus manifest",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "created_at", "cases"],
+  "required": ["schema", "created_at", "generator_seed", "observation_model", "claim_scope", "passes_R2", "R2_missing", "cases"],
   "properties": {
     "schema": {"const": "precision_estimator_corpus_manifest_v1"},
     "created_at": {"type": "string", "format": "date-time"},
+    "generator_seed": {"type": "integer"},
+    "observation_model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "view_count", "translation_noise_std_m", "rotation_noise_std_rad", "view_dropout_probability", "sample_period_s"],
+      "properties": {
+        "kind": {"const": "synthetic_pose_hypothesis_alpha"},
+        "view_count": {"type": "integer", "minimum": 1},
+        "translation_noise_std_m": {"type": "number", "exclusiveMinimum": 0},
+        "rotation_noise_std_rad": {"type": "number", "minimum": 0},
+        "view_dropout_probability": {"type": "number", "minimum": 0, "maximum": 1},
+        "sample_period_s": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "claim_scope": {"const": "synthetic_pose_hypothesis_smoke_only"},
+    "passes_R2": {"const": false},
+    "R2_missing": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
     "cases": {
       "type": "array",
       "minItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["case_id", "partition", "program_path", "observation_path", "privileged_labels_path"],
+          "required": ["case_id", "partition", "program_path", "scene_path", "observation_path", "privileged_labels_path"],
         "properties": {
           "case_id": {"type": "string", "minLength": 1},
-          "partition": {"enum": ["train", "validation", "test"]},
-          "program_path": {"type": "string", "minLength": 1},
+            "partition": {"enum": ["train", "validation", "test"]},
+            "program_path": {"type": "string", "minLength": 1},
+            "scene_path": {"type": "string", "minLength": 1},
           "observation_path": {"type": "string", "minLength": 1},
           "privileged_labels_path": {"type": "string", "minLength": 1}
         }
