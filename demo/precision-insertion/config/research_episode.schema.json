@@ -116,7 +116,7 @@
       "additionalProperties": false,
       "required": ["started_at", "phases"],
       "properties": {
-        "started_at": {"type": "string", "format": "date-time"},
+        "started_at": {"type": ["string", "null"], "format": "date-time"},
         "ended_at": {"type": ["string", "null"], "format": "date-time"},
         "phases": {
           "type": "array",
@@ -236,9 +236,11 @@
           "properties": {
             "radial_x_m": {"type": ["number", "null"]},
             "radial_y_m": {"type": ["number", "null"]},
+            "radial_norm_m": {"type": ["number", "null"], "minimum": 0},
             "axial_depth_m": {"type": ["number", "null"]},
             "tilt_x_rad": {"type": ["number", "null"]},
             "tilt_y_rad": {"type": ["number", "null"]},
+            "tilt_norm_rad": {"type": ["number", "null"], "minimum": 0},
             "axial_yaw_rad": {"type": ["number", "null"]}
           }
         },

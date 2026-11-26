@@ -17,7 +17,7 @@ already been completed.
 | Direct VLA baseline | No OpenVLA/pi0/Octo/direct action-model source, checkpoint, demonstration dataset or execution adapter was found in the relevant local projects.  Existing Qwen/Gemini code is a read-only VLM checker/grounder, not a VLA policy. | none | **not implemented** |
 | Task A: cylindrical insertion | Key/socket geometry, calibration/runtime assets, modular execution and proprioceptive simulation task exist. | Existing results were produced under different start-state and success protocols. | **hardware available; common protocol not yet run** |
 | Task B: constrained passage/placement | No frozen physical geometry, direction (placement versus extraction), target distribution or success detector was found. | none | **not specified** |
-| Shared episode record | Existing precision runtime writes detailed implementation-specific attempt records; the proprioception project writes its own evaluator reports. | `config/research_episode.schema.json` defines the common record. `precision_insertion/research_episode.py` now exports finalized visual attempts without relabeling unknown outcomes; the proprioception and VLA adapters remain pending. | **visual adapter validated; other method adapters pending** |
+| Shared episode record | Existing precision runtime writes detailed implementation-specific attempt records; the proprioception project writes its own evaluator reports. | `config/research_episode.schema.json` defines the common record. Finalized visual attempts and contact-start proprioception evaluations now have evidence-preserving adapters; the VLA adapter remains pending. | **visual and proprioception adapters validated; VLA adapter pending** |
 
 ## 2. Evidence boundary by method
 
@@ -127,6 +127,36 @@ The adapter and common schema were validated on the NAS episodes
 `attempt_3c8ff1b830d347a2b8c45aa7ae1a5363` (human/VLM positive) and
 `attempt_3a18d70727a14fe1a7be58cf8ce8e8a5` (human/VLM negative).  These are
 development records, not a controlled baseline comparison.
+
+### 3.2 Proprioception simulation export
+
+The deterministic contact-start evaluator can be normalized episode by
+episode without implying that the policy localized, grasped, lifted, or
+transferred the object:
+
+```bash
+python3 scripts/precision_layer/export_proprioception_research_episodes.py \
+  /home/hyunsu/blind-assembly-reproduction/outputs/evaluation/protocol/paper_batch/gap5/development_v2/seed_32001.json \
+  /tmp/proprioception_seed_32001 \
+  --method-name proprioception_ppo \
+  --method-version gap5_u200_stable_seated_v2 \
+  --task-variant cylinder_gap_5mm_contact_start \
+  --object-id cylinder_key_r15_h80 \
+  --target-id cylinder_socket_gap5 \
+  --clearance-mm 5 \
+  --target-pose-id randomized_socket_pose \
+  --geometry-split fixed_cylinder_undergraduate \
+  --geometry-generalization-contract seen_geometry \
+  --symmetry-group D_infinity \
+  --attachment randomized_grasp
+```
+
+The source evaluator does not preserve per-episode wall-clock timestamps, so
+the common records leave them null instead of fabricating time.  The adapter
+retains the randomized seed, checkpoint/config hashes, action hash, privileged
+initial/final geometric state, action count, and exact stable-seated success
+criterion.  Its first four phases are explicitly `not_applicable`; a 97/100
+simulation result is therefore not an end-to-end robot manipulation claim.
 
 ## 4. Recommended execution order
 
