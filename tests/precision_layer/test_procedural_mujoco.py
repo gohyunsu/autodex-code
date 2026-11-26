@@ -9,6 +9,7 @@ from precision_layer.procedural_mujoco import (
     evaluate_pose_state,
     evaluate_scene,
     make_scene,
+    simulate_observable_environment_trace,
     simulate_payload_sensor_trace,
 )
 
@@ -203,3 +204,25 @@ def test_gamma_movable_contact_exceeds_declared_disturbance_budget():
         assert any(
             item["active"] and not item["satisfied"]
             for item in disturbance)
+
+
+def test_gamma_environment_trace_exposes_movable_pose_without_margins():
+    cases = generate_cases(GeneratorConfig(
+        seed=9, train_count=6, validation_count=3, test_count=3))
+    case = next(
+        item for item in cases
+        if item["partition"] == "train" and
+        make_scene(
+            item, seed=9,
+            contact_profile="gamma").contact_role == "movable_neighbour")
+    scene = make_scene(case, seed=9, contact_profile="gamma")
+
+    trace = simulate_observable_environment_trace(
+        scene, physics_steps_per_waypoint=5)
+    positions = [
+        row["entity_positions_m"]["movable_neighbour"]
+        for row in trace]
+
+    assert len(trace) == len(scene.trajectory_positions)
+    assert not np.allclose(positions[0], positions[-1])
+    assert "margin" not in str(trace)

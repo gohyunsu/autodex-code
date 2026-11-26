@@ -26,6 +26,9 @@ def main() -> int:
     parser.add_argument("--translation-noise-mm", type=float, default=1.5)
     parser.add_argument("--rotation-noise-deg", type=float, default=0.86)
     parser.add_argument("--view-dropout-probability", type=float, default=0.1)
+    parser.add_argument("--include-environment-entities", action="store_true")
+    parser.add_argument(
+        "--environment-entity-dropout-probability", type=float, default=0.0)
     parser.add_argument("--sample-period-s", type=float, default=0.02)
     args = parser.parse_args()
     import math
@@ -38,6 +41,9 @@ def main() -> int:
             translation_noise_std_m=args.translation_noise_mm / 1000.0,
             rotation_noise_std_rad=math.radians(args.rotation_noise_deg),
             view_dropout_probability=args.view_dropout_probability,
+            include_environment_entities=args.include_environment_entities,
+            environment_entity_dropout_probability=(
+                args.environment_entity_dropout_probability),
             sample_period_s=args.sample_period_s,
         ),
     )

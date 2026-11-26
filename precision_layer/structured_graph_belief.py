@@ -31,6 +31,10 @@ from .contact_association_baseline import (
     predict_geometry_contact_sequence,
 )
 from .estimator_corpus import audit_estimator_corpus
+from .entity_motion_belief import (
+    fit_contact_entity_motion,
+    predict_entity_motion_sequence,
+)
 from .point_state_baseline import (
     _json,
     _normal_probability_negative,
@@ -667,6 +671,7 @@ def predict_contact_coupled_sequence(
     *,
     disturbance_parameters: Mapping | None = None,
     disturbance_calibration: Mapping | None = None,
+    entity_motion_parameters: Mapping | None = None,
     process_noise_std_m: float = 0.0005,
     normalized_std_floor: float = 0.05,
 ) -> list[dict]:
@@ -697,19 +702,30 @@ def predict_contact_coupled_sequence(
             program, predicate, tuple(contact_parameters["contact_identities"]))
         for predicate_id, predicate in predicates.items()
         if predicate["type"] == "disturbance_budget"}
-    if disturbance_counterparts and disturbance_parameters is None:
+    if (disturbance_counterparts and disturbance_parameters is None and
+            entity_motion_parameters is None):
         disturbance_counterparts = {}
     disturbance_violation = {
         predicate_id: 0.0 for predicate_id in disturbance_counterparts}
+    entity_motion = (
+        predict_entity_motion_sequence(
+            observation, program, scene, contact_beliefs,
+            entity_motion_parameters)
+        if entity_motion_parameters is not None else
+        [{} for _ in observation["samples"]])
     graph = ProbabilisticActivationGraph(program)
     predictions = []
-    for pose, contact in zip(pose_predictions, contact_beliefs):
+    for pose, contact, entity in zip(
+            pose_predictions, contact_beliefs, entity_motion):
         contact_satisfaction = contact_semantic_satisfaction(program, contact)
         for predicate_id, counterpart in disturbance_counterparts.items():
-            raw_probability = propagate_disturbance_probability(
-                disturbance_violation[predicate_id],
-                float(contact[counterpart]),
-                disturbance_parameters)
+            raw_probability = (
+                float(entity[predicate_id]["probability_violation"])
+                if predicate_id in entity else
+                propagate_disturbance_probability(
+                    disturbance_violation[predicate_id],
+                    float(contact[counterpart]),
+                    disturbance_parameters))
             disturbance_violation[predicate_id] = raw_probability
             probability = (
                 apply_logit_calibration(
@@ -731,6 +747,8 @@ def predict_contact_coupled_sequence(
                     if disturbance_calibration is not None else
                     raw_probability_negative)
                 probability_source = (
+                    "continuous_entity_motion_belief"
+                    if predicate_id in entity else
                     "validation_calibrated_contact_conditioned_disturbance_hmm"
                     if disturbance_calibration is not None else
                     "contact_conditioned_disturbance_hmm")
@@ -742,20 +760,29 @@ def predict_contact_coupled_sequence(
                     float(item["normalized_margin_mean"]),
                     float(item["normalized_margin_std"]))
                 probability_source = "pose_margin_posterior"
+            margin_mean = (
+                float(entity[predicate_id]["normalized_margin_mean"])
+                if predicate_id in entity else
+                float(item["normalized_margin_mean"]))
+            margin_std = (
+                float(entity[predicate_id]["normalized_margin_std"])
+                if predicate_id in entity else
+                float(item["normalized_margin_std"]))
             predicate_beliefs.append({
                 "predicate_id": predicate_id,
                 "probability_active": probability_active,
                 "probability_violation": (
                     probability_active * probability_negative),
-                "normalized_margin_mean": float(
-                    item["normalized_margin_mean"]),
-                "normalized_margin_std": float(
-                    item["normalized_margin_std"]),
+                "normalized_margin_mean": margin_mean,
+                "normalized_margin_std": margin_std,
                 "probability_satisfied_from": probability_source,
                 **({
                     "raw_disturbance_violation_probability":
                         raw_probability_negative,
                 } if predicate_id in disturbance_violation else {}),
+                **({
+                    "entity_motion_belief": entity[predicate_id],
+                } if predicate_id in entity else {}),
             })
         predictions.append({
             "sample_index": pose["sample_index"],
@@ -781,6 +808,8 @@ def train_and_export_structured_belief(
     normalized_std_floor: float = 0.05,
     couple_contact_semantics: bool = False,
     calibrate_disturbance_on_validation: bool = False,
+    continuous_entity_motion: bool = False,
+    entity_motion_mode: str = "full",
 ) -> tuple[list[dict], dict]:
     """Fit on train, freeze, then export held-out structured beliefs."""
 
@@ -800,6 +829,15 @@ def train_and_export_structured_belief(
     if calibrate_disturbance_on_validation and "validation" in requested:
         raise ValueError(
             "validation cannot be both calibration and evaluation partition")
+    if continuous_entity_motion and not couple_contact_semantics:
+        raise ValueError(
+            "continuous entity motion requires contact-semantic coupling")
+    if entity_motion_mode not in {"full", "vision_only", "contact_only"}:
+        raise ValueError(
+            "entity_motion_mode must be full, vision_only or contact_only")
+    if not continuous_entity_motion and entity_motion_mode != "full":
+        raise ValueError(
+            "entity_motion_mode ablations require continuous entity motion")
     manifest = _json(root / "estimator_manifest.json")
     train_items = [
         item for item in manifest["cases"] if item["partition"] == "train"]
@@ -810,6 +848,7 @@ def train_and_export_structured_belief(
 
     training_sequences = []
     disturbance_training_sequences = []
+    entity_motion_training_sequences = []
     for item in train_items:
         program = _json(root / item["program_path"])
         observation = _json(root / item["observation_path"])
@@ -822,6 +861,8 @@ def train_and_export_structured_belief(
             row["native_contact"]["identity"] for row in labels]
         training_sequences.append((emissions, identities))
         disturbance_training_sequences.append((program, labels))
+        entity_motion_training_sequences.append(
+            (program, observation, labels))
     contact_parameters, selection = fit_contact_dynamics(
         training_sequences,
         dirichlet_alpha=dirichlet_alpha,
@@ -832,6 +873,17 @@ def train_and_export_structured_belief(
             disturbance_training_sequences,
             dirichlet_alpha=dirichlet_alpha)
         if couple_contact_semantics else None)
+    entity_motion_parameters = (
+        fit_contact_entity_motion(
+            entity_motion_training_sequences,
+            contact_identities=CONTACT_IDENTITIES)
+        if continuous_entity_motion else None)
+    if entity_motion_parameters is not None:
+        entity_motion_parameters["mode"] = entity_motion_mode
+        entity_motion_parameters["use_contact_transition"] = (
+            entity_motion_mode != "vision_only")
+        entity_motion_parameters["use_pose_measurements"] = (
+            entity_motion_mode != "contact_only")
 
     disturbance_calibration = None
     if calibrate_disturbance_on_validation:
@@ -849,6 +901,7 @@ def train_and_export_structured_belief(
             predictions = predict_contact_coupled_sequence(
                 observation, program, scene, contact_parameters,
                 disturbance_parameters=disturbance_parameters,
+                entity_motion_parameters=entity_motion_parameters,
                 process_noise_std_m=process_noise_std_m,
                 normalized_std_floor=normalized_std_floor)
             # Freeze this sequence before opening its validation labels.
@@ -880,6 +933,9 @@ def train_and_export_structured_belief(
         "couple_contact_semantics": bool(couple_contact_semantics),
         "disturbance_contact_dynamics": disturbance_parameters,
         "disturbance_validation_calibration": disturbance_calibration,
+        "continuous_entity_motion": bool(continuous_entity_motion),
+        "entity_motion_mode": entity_motion_mode,
+        "entity_motion_parameters": entity_motion_parameters,
     }
     artifact_path.parent.mkdir(parents=True, exist_ok=True)
     artifact_path.write_text(
@@ -904,6 +960,8 @@ def train_and_export_structured_belief(
                 disturbance_parameters)
             predictor_kwargs["disturbance_calibration"] = (
                 disturbance_calibration)
+            predictor_kwargs["entity_motion_parameters"] = (
+                entity_motion_parameters)
         predicted[item["case_id"]] = {
             "program": program,
             "predictions": predictor(
@@ -966,6 +1024,9 @@ def train_and_export_structured_belief(
         "disturbance_calibrated_on_validation": bool(
             disturbance_calibration is not None),
         "disturbance_validation_calibration": disturbance_calibration,
+        "continuous_entity_motion": bool(continuous_entity_motion),
+        "entity_motion_mode": entity_motion_mode,
+        "entity_motion_parameters": entity_motion_parameters,
         "task_case_stage_or_predicate_ids_as_features": False,
         "prediction_before_evaluation_label_read": True,
         "emission_power_selection": selection,

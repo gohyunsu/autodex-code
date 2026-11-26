@@ -28,6 +28,8 @@ class ObservationGeneratorConfig:
     translation_noise_std_m: float = 0.0015
     rotation_noise_std_rad: float = 0.015
     view_dropout_probability: float = 0.1
+    include_environment_entities: bool = False
+    environment_entity_dropout_probability: float = 0.0
     sample_period_s: float = 0.02
 
     def validate(self) -> None:
@@ -39,6 +41,11 @@ class ObservationGeneratorConfig:
             raise ValueError("rotation_noise_std_rad must be finite and non-negative")
         if not 0.0 <= self.view_dropout_probability <= 1.0:
             raise ValueError("view_dropout_probability must be in [0, 1]")
+        if type(self.include_environment_entities) is not bool:
+            raise ValueError("include_environment_entities must be boolean")
+        if not 0.0 <= self.environment_entity_dropout_probability <= 1.0:
+            raise ValueError(
+                "environment_entity_dropout_probability must be in [0, 1]")
         if not math.isfinite(self.sample_period_s) or self.sample_period_s <= 0:
             raise ValueError("sample_period_s must be finite and positive")
 
@@ -127,6 +134,7 @@ def build_observation_sequence(
     program: Mapping,
     config: ObservationGeneratorConfig,
     proprioception_trace: Sequence[Mapping] | None = None,
+    environment_trace: Sequence[Mapping] | None = None,
 ) -> dict:
     """Build one deterministic observation sequence without label access."""
 
@@ -144,7 +152,15 @@ def build_observation_sequence(
     if (proprioception_trace is not None and
             len(proprioception_trace) != len(positions)):
         raise ValueError("proprioception trace length differs from trajectory")
+    if (environment_trace is not None and
+            len(environment_trace) != len(positions)):
+        raise ValueError("environment trace length differs from trajectory")
+    if config.include_environment_entities and environment_trace is None:
+        raise ValueError(
+            "environment entity observations require an environment trace")
     rng = random.Random(_case_seed(config.seed, case_id))
+    declared_entities = {
+        entity["entity_id"] for entity in program["entities"]}
     samples = []
     previous = list(map(float, positions[0]))
     for index, raw_position in enumerate(positions):
@@ -157,6 +173,21 @@ def build_observation_sequence(
         calibrated_goal = _entity_hypotheses(
             rng, "goal", goal, config, allow_dropout=False)
         entities = [item for item in (payload, calibrated_goal) if item is not None]
+        if config.include_environment_entities:
+            state = environment_trace[index].get("entity_positions_m", {})
+            if not isinstance(state, dict):
+                raise ValueError(
+                    "environment trace entity_positions_m must be an object")
+            for entity_id, entity_position in sorted(state.items()):
+                if entity_id not in declared_entities:
+                    continue
+                if rng.random() < config.environment_entity_dropout_probability:
+                    continue
+                hypothesis = _entity_hypotheses(
+                    rng, str(entity_id), entity_position, config,
+                    allow_dropout=True)
+                if hypothesis is not None:
+                    entities.append(hypothesis)
         samples.append({
             "sample_index": index,
             "timestamp_s": index * config.sample_period_s,
@@ -221,16 +252,26 @@ def generate_observation_corpus(
         scene = _json(physics_root / physical["scene_path"])
         trajectory = _json(physics_root / physical["trajectory_path"])
         proprioception_trace = None
+        environment_trace = None
         if contact_rich:
             from .point_state_baseline import _scene
-            from .procedural_mujoco import simulate_payload_sensor_trace
+            from .procedural_mujoco import (
+                simulate_observable_environment_trace,
+                simulate_payload_sensor_trace,
+            )
+            procedural_scene = _scene(scene, program)
             proprioception_trace = simulate_payload_sensor_trace(
-                _scene(scene, program),
+                procedural_scene,
                 physics_steps_per_waypoint=physics_steps)
+            if config.include_environment_entities:
+                environment_trace = simulate_observable_environment_trace(
+                    procedural_scene,
+                    physics_steps_per_waypoint=physics_steps)
         observation = build_observation_sequence(
             case=case, scene=scene, trajectory=trajectory,
             program=program, config=config,
-            proprioception_trace=proprioception_trace)
+            proprioception_trace=proprioception_trace,
+            environment_trace=environment_trace)
         program_target = output_root / "programs" / f"{case_id}.json"
         scene_target = output_root / "scenes" / f"{case_id}.json"
         observation_target = output_root / "observations" / f"{case_id}.json"
@@ -257,6 +298,8 @@ def generate_observation_corpus(
         "generator_seed": config.seed,
         "observation_model": {
             "kind": (
+                "synthetic_multientity_pose_with_joint_support_delta"
+                if joint_support and config.include_environment_entities else
                 "synthetic_pose_hypothesis_with_joint_support_gamma"
                 if joint_support else
                 "synthetic_pose_hypothesis_with_native_contact_wrench_beta"
@@ -265,6 +308,10 @@ def generate_observation_corpus(
             "translation_noise_std_m": config.translation_noise_std_m,
             "rotation_noise_std_rad": config.rotation_noise_std_rad,
             "view_dropout_probability": config.view_dropout_probability,
+            "include_environment_entities": (
+                config.include_environment_entities),
+            "environment_entity_dropout_probability": (
+                config.environment_entity_dropout_probability),
             "sample_period_s": config.sample_period_s,
             "native_contact_wrench": contact_rich,
         },

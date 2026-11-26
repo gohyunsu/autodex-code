@@ -714,6 +714,42 @@ def simulate_payload_sensor_trace(
     return trace
 
 
+def simulate_observable_environment_trace(
+    scene: ProceduralScene,
+    *,
+    physics_steps_per_waypoint: int = 5,
+) -> List[dict]:
+    """Render deployment-visible environment poses from the synthetic world.
+
+    This is an observation-generator input, not a privileged constraint label.
+    It is kept separate from proprioception so a movable entity pose cannot be
+    mistaken for a robot sensor channel.  A downstream synthetic camera model
+    adds noise, view dropout and occlusion before an estimator receives it.
+    """
+
+    if type(physics_steps_per_waypoint) is not int or physics_steps_per_waypoint < 1:
+        raise ValueError("physics_steps_per_waypoint must be positive")
+    import mujoco
+
+    model, _ = build_model(scene)
+    data = mujoco.MjData(model)
+    neighbour_site = (
+        model.site("movable_neighbour_frame").id
+        if scene.movable_neighbour_position is not None else None)
+    trace: List[dict] = []
+    for position in scene.trajectory_positions:
+        set_payload_pose(model, data, position)
+        mujoco.mj_forward(model, data)
+        for _ in range(physics_steps_per_waypoint):
+            mujoco.mj_step(model, data)
+        entities = {}
+        if neighbour_site is not None:
+            entities["movable_neighbour"] = list(map(
+                float, data.site_xpos[neighbour_site]))
+        trace.append({"entity_positions_m": entities})
+    return trace
+
+
 def evaluate_scene(
     scene: ProceduralScene,
     *,

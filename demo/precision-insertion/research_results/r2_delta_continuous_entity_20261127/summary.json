@@ -1,0 +1,53 @@
+{
+  "claim_scope": "synthetic_continuous_entity_component_ablation_only_not_R2_or_real_generalization_evidence",
+  "contact_motion_fit": {
+    "contact_action_translation_gain": 0.0037198201547222337,
+    "training_contact_transitions": 7,
+    "training_free_transitions": 152
+  },
+  "corpus": {
+    "environment_entity_dropout_probability": 0.35,
+    "estimator_manifest_sha256": "28cf9a7531d97c00d435cc6eda4ee8d2bbe572daeb42d7a14cc357effd15c617",
+    "test_environment_occlusion_rate": 0.29878048780487804,
+    "train_environment_occlusion_rate": 0.33902439024390246,
+    "validation_environment_occlusion_rate": 0.3252032520325203
+  },
+  "metrics": {
+    "binary_calibrated": {
+      "false_alarm": 0.051623646960865945,
+      "false_safe": 0.06036536934074663,
+      "margin_mae": 2.746887452935466,
+      "violation_brier": 0.05312242208614918,
+      "violation_ece": 0.04511295870913264
+    },
+    "continuous_contact_only": {
+      "false_alarm": 0.08492922564529559,
+      "false_safe": 0.11755361397934869,
+      "margin_mae": 3.155181384871011,
+      "violation_brier": 0.07958147324226206,
+      "violation_ece": 0.06435970686374043
+    },
+    "continuous_full": {
+      "false_alarm": 0.03663613655287261,
+      "false_safe": 0.04209690230341541,
+      "margin_mae": 1.4476830386514081,
+      "violation_brier": 0.045836162334077876,
+      "violation_ece": 0.0572461380627846
+    },
+    "continuous_vision_only": {
+      "false_alarm": 0.03663613655287261,
+      "false_safe": 0.04130262112787927,
+      "margin_mae": 1.4473290846926474,
+      "violation_brier": 0.045891560970875586,
+      "violation_ece": 0.05733786887611608
+    },
+    "independent": {
+      "false_alarm": 0.03663613655287261,
+      "false_safe": 0.17077045274027006,
+      "margin_mae": 2.746887452935466,
+      "violation_brier": 0.09386639300285272,
+      "violation_ece": 0.07572014228631732
+    }
+  },
+  "schema": "precision_r2_delta_continuous_entity_summary_v1"
+}

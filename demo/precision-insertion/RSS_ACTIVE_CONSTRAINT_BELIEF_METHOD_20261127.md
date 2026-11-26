@@ -52,6 +52,36 @@ than “general manipulation accuracy.” It deliberately excludes deformable
 objects, dynamic throwing, unknown articulation and semantic task discovery
 from the low-level precision claim.
 
+### 1.2 Research object: a precision-critical interval, not a task class
+
+The unit presented to the method is a **precision-critical interval** inside an
+otherwise arbitrary manipulation rollout.  An upstream planner, learned policy
+or VLA may produce the nominal motion before and after that interval.  The
+shared layer is activated only while one or more normalized constraint margins
+can become small, and it returns a refined local Cartesian action together with
+the posterior risk of violating those constraints.
+
+Consequently, the method is not trained or dispatched using labels such as
+`insertion`, `extraction`, `placement` or `wiping`.  Those names are evaluation
+metadata only.  Two visually different rollouts belong to the same scientific
+problem when their active constraint graphs and uncertainty mechanisms are the
+same; two instances of the same named task are different problems when they
+activate different constraint mechanisms.
+
+The required zero-shot axes are therefore:
+
+1. unseen entity geometry, scale, tolerance and layout;
+2. unseen composition and activation order of known constraint predicates;
+3. unseen upstream policy class producing the nominal action;
+4. a held-out physical manifestation assembled from the same frozen predicate
+   vocabulary; and
+5. changed visibility and contact observability without estimator updates.
+
+The primary outcome is not mean success pooled over named tasks.  It is the
+change in normalized active-constraint violation, calibrated violation risk
+and nominal-to-refined intervention cost under matched rollouts.  Task success
+is reported as a secondary, physically interpretable consequence.
+
 The unit of generalization is therefore not an object category or a named
 task. It is a held-out composition of precision mechanisms: relative-pose
 alignment, swept-volume clearance, required or forbidden contact, path-
@@ -572,3 +602,14 @@ binary state are insufficient for the proposed method. The required successor is
 relative-SE(3) distribution for every affected entity, with contact identity
 as one transition/likelihood factor and validation-only calibration. See
 `R2_GAMMA_JOINT_BELIEF_DIAGNOSTIC_20261127.md`.
+
+R2-delta then replaces the binary disturbance flag with a continuous 6D
+relative entity belief and explicitly renders program-declared environment
+entities as noisy, intermittently occluded multi-view pose hypotheses. This
+improves synthetic constraint-margin and violation prediction, but matched
+ablation shows the full model is effectively tied with vision-only and
+contact-only is much worse. The gain is therefore a strong tracking baseline,
+not evidence for contact adaptation. A publishable multimodal method must add
+value specifically during occluded interaction intervals and must be verified
+against evaluation-only real metrology. See
+`R2_DELTA_CONTINUOUS_ENTITY_BELIEF_DIAGNOSTIC_20261127.md`.

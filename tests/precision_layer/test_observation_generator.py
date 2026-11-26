@@ -41,6 +41,34 @@ def test_sequence_is_deterministic_and_contains_no_privileged_labels():
     assert first["samples"][1]["base_action"]["values"] == [0.01, 0.0, 0.0]
 
 
+def test_sequence_can_render_noisy_environment_entity_hypotheses():
+    case, scene, trajectory = _inputs()
+    case["program"]["entities"].append({
+        "entity_id": "movable_neighbour",
+        "role": "environment",
+        "geometry": None,
+        "state_source": "online_estimate",
+    })
+    config = ObservationGeneratorConfig(
+        seed=4, view_count=3, include_environment_entities=True,
+        environment_entity_dropout_probability=0.0)
+    environment = [
+        {"entity_positions_m": {"movable_neighbour": [0.1, 0.0, 0.1]}},
+        {"entity_positions_m": {"movable_neighbour": [0.11, 0.0, 0.1]}},
+    ]
+
+    sequence = build_observation_sequence(
+        case=case, scene=scene, trajectory=trajectory,
+        program=case["program"], config=config,
+        environment_trace=environment)
+
+    for sample in sequence["samples"]:
+        identities = {
+            item["entity_id"]
+            for item in sample["vision"]["entity_hypotheses"]}
+        assert "movable_neighbour" in identities
+
+
 def test_generator_writes_auditable_corpus_without_reading_label_contents(
         tmp_path, monkeypatch):
     case, scene, trajectory = _inputs()

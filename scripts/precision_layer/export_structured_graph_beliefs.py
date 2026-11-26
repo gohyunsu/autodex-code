@@ -41,6 +41,14 @@ def main() -> int:
         "--calibrate-disturbance-on-validation", action="store_true",
         help=("Fit one shared disturbance logit calibrator on validation, "
               "freeze it, and evaluate only on test."))
+    parser.add_argument(
+        "--continuous-entity-motion", action="store_true",
+        help=("Track continuous relative pose for entities bound by "
+              "disturbance predicates and propagate it through contact."))
+    parser.add_argument(
+        "--entity-motion-mode",
+        choices=("full", "vision_only", "contact_only"), default="full",
+        help="Ablate pose measurements or contact transitions.")
     args = parser.parse_args()
     output = args.output_directory.expanduser().resolve()
     if output.exists() and any(output.iterdir()):
@@ -58,7 +66,9 @@ def main() -> int:
         normalized_std_floor=args.normalized_std_floor,
         couple_contact_semantics=args.couple_contact_semantics,
         calibrate_disturbance_on_validation=(
-            args.calibrate_disturbance_on_validation))
+            args.calibrate_disturbance_on_validation),
+        continuous_entity_motion=args.continuous_entity_motion,
+        entity_motion_mode=args.entity_motion_mode)
     samples_path = output / "belief_samples.jsonl"
     samples_path.write_text(
         "".join(json.dumps(sample, sort_keys=True) + "\n"
