@@ -243,7 +243,7 @@ Compare under exactly the same generated histories:
 
 Report:
 
-- signed-margin MAE and NLL;
+- normalized signed-margin `(rho/tau)` MAE and NLL;
 - active predicate/contact identity accuracy;
 - Brier score and expected calibration error;
 - credible-set coverage;
@@ -254,6 +254,21 @@ Report:
 Do not proceed to a learned residual controller if the proposed belief is not
 better calibrated or more decision-useful than the matched raw-history and
 point-state baselines.
+
+The estimator evidence contract is executable rather than rhetorical:
+
+- `config/active_constraint_belief_sample.schema.json` pairs each exported
+  predicate belief with evaluation-only active, violation and normalized
+  signed-margin labels;
+- `precision_layer.belief_metrics` computes active/violation Brier and ECE,
+  Gaussian margin NLL, 50/90/95% coverage, active-set recall, and contact
+  identity top-1/NLL;
+- `scripts/precision_layer/score_active_constraint_beliefs.py` scores JSONL
+  exports without receiving a task or archetype label.
+
+The schema is not model evidence by itself. A model only supports the belief
+claim after these metrics are reported on held-out geometry, layout and graph
+composition against the matched implicit and point-state baselines.
 
 ## 9. Required controller experiment
 
