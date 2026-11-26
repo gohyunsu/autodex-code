@@ -121,6 +121,49 @@ def _normal_probability_negative(mean: float, standard_deviation: float) -> floa
         -mean / (standard_deviation * math.sqrt(2.0))))
 
 
+def _translation_action(sample: Mapping) -> np.ndarray:
+    values = np.asarray(sample["base_action"]["values"], dtype=float)
+    if values.size < 3:
+        raise ValueError("point-state baseline requires at least 3 action values")
+    return values[:3]
+
+
+def _belief_record(
+    *,
+    sample_index: int,
+    results: Mapping[str, object],
+    covariance_diagonal: np.ndarray,
+    tolerances: Mapping[str, float],
+    tracker: _StageTracker,
+    normalized_std_floor: float,
+) -> dict:
+    normalized_margins = {
+        predicate_id: float(result.normalized_margin)
+        for predicate_id, result in results.items()
+    }
+    active, active_stages = tracker.step(normalized_margins)
+    position_std = math.sqrt(float(np.max(covariance_diagonal)))
+    beliefs = []
+    for predicate_id, mean in normalized_margins.items():
+        standard_deviation = max(
+            position_std / tolerances[predicate_id], normalized_std_floor)
+        probability_active = float(active[predicate_id])
+        beliefs.append({
+            "predicate_id": predicate_id,
+            "probability_active": probability_active,
+            "probability_violation": (
+                probability_active
+                * _normal_probability_negative(mean, standard_deviation)),
+            "normalized_margin_mean": mean,
+            "normalized_margin_std": standard_deviation,
+        })
+    return {
+        "sample_index": sample_index,
+        "stage_id": "+".join(active_stages) if active_stages else "none_active",
+        "predicate_beliefs": beliefs,
+    }
+
+
 def predict_point_state_sequence(
     observation: Mapping,
     program: Mapping,
@@ -147,8 +190,7 @@ def predict_point_state_sequence(
         vision = sample.get("vision") or {}
         payload = _fuse_entity(vision, "payload")
         if payload is None:
-            delta = np.asarray(sample["base_action"]["values"][:3], dtype=float)
-            last_payload = last_payload + delta
+            last_payload = last_payload + _translation_action(sample)
             last_covariance = last_covariance + min(tolerances.values()) ** 2
         else:
             last_payload, last_covariance = payload
@@ -160,41 +202,88 @@ def predict_point_state_sequence(
             goal_position, goal_covariance = goal
         results = evaluate_pose_state(
             scene, last_payload, goal_position=goal_position)
-        normalized_margins = {
-            predicate_id: float(result.normalized_margin)
-            for predicate_id, result in results.items()
-        }
-        active, active_stages = tracker.step(normalized_margins)
-        position_std = math.sqrt(float(np.max(last_covariance + goal_covariance)))
-        beliefs = []
-        for predicate_id, mean in normalized_margins.items():
-            standard_deviation = max(
-                position_std / tolerances[predicate_id], normalized_std_floor)
-            probability_active = float(active[predicate_id])
-            beliefs.append({
-                "predicate_id": predicate_id,
-                "probability_active": probability_active,
-                "probability_violation": (
-                    probability_active
-                    * _normal_probability_negative(mean, standard_deviation)),
-                "normalized_margin_mean": mean,
-                "normalized_margin_std": standard_deviation,
-            })
-        predictions.append({
-            "sample_index": sample["sample_index"],
-            "stage_id": "+".join(active_stages) if active_stages else "none_active",
-            "predicate_beliefs": beliefs,
-        })
+        predictions.append(_belief_record(
+            sample_index=sample["sample_index"],
+            results=results,
+            covariance_diagonal=last_covariance + goal_covariance,
+            tolerances=tolerances,
+            tracker=tracker,
+            normalized_std_floor=normalized_std_floor,
+        ))
     return predictions
 
 
-def export_point_state_beliefs(
-    corpus_root: Path,
+def predict_pose_gaussian_sequence(
+    observation: Mapping,
+    program: Mapping,
+    scene: ProceduralScene,
     *,
-    partitions: Sequence[str] = ("validation", "test"),
+    process_noise_std_m: float = 0.0005,
     normalized_std_floor: float = 0.05,
 ) -> list[dict]:
-    """Pair frozen point-state predictions with labels only after inference."""
+    """Classical action-propagated Gaussian pose-belief baseline."""
+
+    if not math.isfinite(process_noise_std_m) or process_noise_std_m <= 0:
+        raise ValueError("process_noise_std_m must be finite and positive")
+    if not math.isfinite(normalized_std_floor) or normalized_std_floor <= 0:
+        raise ValueError("normalized_std_floor must be finite and positive")
+    validate_program(program)
+    validate_observation_sequence(observation, program)
+    tolerances = {
+        predicate["predicate_id"]: float(predicate["tolerance"]["value"])
+        for stage in program["stages"]
+        for predicate in stage["predicates"]
+    }
+    tracker = _StageTracker(program)
+    payload_mean = np.asarray(scene.start_position, dtype=float)
+    payload_covariance = np.full(
+        3, (2.0 * min(tolerances.values())) ** 2)
+    process_variance = process_noise_std_m ** 2
+    predictions = []
+    for sample in observation["samples"]:
+        payload_mean = payload_mean + _translation_action(sample)
+        payload_covariance = payload_covariance + process_variance
+        vision = sample.get("vision") or {}
+        payload_measurement = _fuse_entity(vision, "payload")
+        if payload_measurement is not None:
+            measured_mean, measured_covariance = payload_measurement
+            denominator = payload_covariance + measured_covariance
+            gain = np.divide(
+                payload_covariance,
+                denominator,
+                out=np.zeros_like(payload_covariance),
+                where=denominator > 0,
+            )
+            payload_mean = payload_mean + gain * (measured_mean - payload_mean)
+            payload_covariance = (1.0 - gain) * payload_covariance
+        goal = _fuse_entity(vision, "goal")
+        if goal is None:
+            goal_position = np.asarray(scene.goal_position, dtype=float)
+            goal_covariance = np.zeros(3)
+        else:
+            goal_position, goal_covariance = goal
+        results = evaluate_pose_state(
+            scene, payload_mean, goal_position=goal_position)
+        predictions.append(_belief_record(
+            sample_index=sample["sample_index"],
+            results=results,
+            covariance_diagonal=payload_covariance + goal_covariance,
+            tolerances=tolerances,
+            tracker=tracker,
+            normalized_std_floor=normalized_std_floor,
+        ))
+    return predictions
+
+
+def _export_beliefs(
+    corpus_root: Path,
+    *,
+    estimator: str,
+    partitions: Sequence[str] = ("validation", "test"),
+    normalized_std_floor: float = 0.05,
+    process_noise_std_m: float = 0.0005,
+) -> list[dict]:
+    """Pair frozen estimator predictions with labels only after inference."""
 
     root = Path(corpus_root).expanduser().resolve()
     errors = audit_estimator_corpus(root)
@@ -212,9 +301,17 @@ def export_point_state_beliefs(
         observation = _json(root / item["observation_path"])
         scene = _scene(_json(root / item["scene_path"]), program)
         # Prediction is fully computed before the evaluation-only label file is opened.
-        predictions = predict_point_state_sequence(
-            observation, program, scene,
-            normalized_std_floor=normalized_std_floor)
+        if estimator == "point_state":
+            predictions = predict_point_state_sequence(
+                observation, program, scene,
+                normalized_std_floor=normalized_std_floor)
+        elif estimator == "pose_gaussian":
+            predictions = predict_pose_gaussian_sequence(
+                observation, program, scene,
+                process_noise_std_m=process_noise_std_m,
+                normalized_std_floor=normalized_std_floor)
+        else:
+            raise ValueError(f"unsupported estimator: {estimator}")
         labels = _json(root / item["privileged_labels_path"])
         waypoints = labels.get("waypoints")
         if not isinstance(waypoints, list) or len(waypoints) != len(predictions):
@@ -248,3 +345,33 @@ def export_point_state_beliefs(
     if not exported:
         raise ValueError("no samples matched requested partitions")
     return exported
+
+
+def export_point_state_beliefs(
+    corpus_root: Path,
+    *,
+    partitions: Sequence[str] = ("validation", "test"),
+    normalized_std_floor: float = 0.05,
+) -> list[dict]:
+    return _export_beliefs(
+        corpus_root,
+        estimator="point_state",
+        partitions=partitions,
+        normalized_std_floor=normalized_std_floor,
+    )
+
+
+def export_pose_gaussian_beliefs(
+    corpus_root: Path,
+    *,
+    partitions: Sequence[str] = ("validation", "test"),
+    process_noise_std_m: float = 0.0005,
+    normalized_std_floor: float = 0.05,
+) -> list[dict]:
+    return _export_beliefs(
+        corpus_root,
+        estimator="pose_gaussian",
+        partitions=partitions,
+        process_noise_std_m=process_noise_std_m,
+        normalized_std_floor=normalized_std_floor,
+    )

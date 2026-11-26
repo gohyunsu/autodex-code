@@ -384,3 +384,11 @@ graph without a task state machine. It has no learned history state. Its
 translation-only R1-alpha implementation is a plumbing baseline; the final
 comparison must consume full symmetry-aware SE(3) estimates and the same
 observation histories as the proposed belief.
+
+The same module also provides `pose_gaussian`, a classical diagonal Gaussian
+state-space baseline. It propagates the payload point state with the nominal
+action and performs a covariance-weighted update from current multi-view pose
+hypotheses. This separates the value of ordinary temporal pose filtering from
+the proposed variable-size belief over margins, activation and contact
+identity. Process noise is frozen on development/validation data and cannot be
+tuned on held-out test manifestations.

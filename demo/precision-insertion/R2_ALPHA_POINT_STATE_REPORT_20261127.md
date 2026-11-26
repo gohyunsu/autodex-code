@@ -28,6 +28,13 @@ python scripts/precision_layer/export_point_state_beliefs.py \
 
 python scripts/precision_layer/score_active_constraint_beliefs.py \
   /tmp/point_state.jsonl --output /tmp/point_state_metrics.json
+
+python scripts/precision_layer/export_pose_gaussian_beliefs.py \
+  /tmp/precision_obs_smoke /tmp/pose_gaussian.jsonl \
+  --process-noise-mm 0.5
+
+python scripts/precision_layer/score_active_constraint_beliefs.py \
+  /tmp/pose_gaussian.jsonl --output /tmp/pose_gaussian_metrics.json
 ```
 
 The evaluation contains 82 validation/test waypoints and 328 predicate
@@ -37,22 +44,28 @@ and synthetic for a generalization claim.
 
 ## 3. Diagnostic result
 
-| Metric | Training-only primitive prior | Geometry point state |
-| --- | ---: | ---: |
-| normalized-margin MAE | 79.1601 | 2.3822 |
-| normalized-margin Gaussian NLL | 5327.7174 | 3.5865 |
-| violation Brier | 0.1841 | 0.1074 |
-| violation ECE | 0.1585 | 0.1009 |
-| false-safe rate at 0.5 | 0.4203 | 0.2899 |
-| false-alarm rate at 0.5 | 0.0105 | 0.1263 |
-| 95% interval coverage | 0.5640 | 0.9116 |
-| active-constraint Brier | 0.00595 | 0.00610 |
+| Metric | Primitive prior | Current point state | Gaussian pose belief |
+| --- | ---: | ---: | ---: |
+| normalized-margin MAE | 79.1601 | 2.3822 | **2.0197** |
+| normalized-margin Gaussian NLL | 5327.7174 | **3.5865** | 4.2017 |
+| violation Brier | 0.1841 | 0.1074 | **0.0965** |
+| violation ECE | 0.1585 | **0.1009** | 0.1191 |
+| false-safe rate at 0.5 | 0.4203 | **0.2899** | 0.2971 |
+| false-alarm rate at 0.5 | **0.0105** | 0.1263 | **0.0105** |
+| 95% interval coverage | 0.5640 | **0.9116** | 0.9024 |
+| active-constraint Brier | 0.00595 | 0.00610 | **0.00305** |
 
 The point-state baseline sharply improves metric margin prediction and reduces
 false-safe errors, so a proposed belief cannot claim novelty by merely
-recomputing geometry from a tracked pose. Its larger false-alarm rate and
-remaining false-safe rate leave a testable role for calibrated temporal and
-physical evidence.
+recomputing geometry from a tracked pose. Ordinary action propagation and a
+diagonal Gaussian update improve margin MAE, violation Brier and false alarms
+again. Therefore temporal pose filtering is also a required baseline, not a
+component that can be counted as the proposed contribution.
+
+The Gaussian baseline's NLL and calibration do not uniformly improve and its
+false-safe rate is slightly worse than the current point estimate. This is the
+remaining measurable target for richer uncertainty and physical evidence, not
+evidence that the proposed belief already succeeds.
 
 The near-perfect active-state scores are not informative: this alpha corpus
 has a simple declarative stage progression and no ambiguous contact identity.

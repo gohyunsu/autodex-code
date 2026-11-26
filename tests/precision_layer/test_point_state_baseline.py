@@ -8,6 +8,7 @@ from precision_layer.observation_generator import (
 )
 from precision_layer.point_state_baseline import (
     _scene,
+    predict_pose_gaussian_sequence,
     predict_point_state_sequence,
 )
 
@@ -74,3 +75,37 @@ def test_prediction_is_independent_of_any_truth_object():
     second = predict_point_state_sequence(
         copy.deepcopy(observation), case["program"], scene)
     assert first == second
+
+
+def test_pose_gaussian_baseline_is_temporal_and_deterministic():
+    case, scene_value, observation = _fixture()
+    scene = _scene(scene_value, case["program"])
+    first = predict_pose_gaussian_sequence(
+        observation, case["program"], scene,
+        process_noise_std_m=0.0005)
+    second = predict_pose_gaussian_sequence(
+        copy.deepcopy(observation), case["program"], scene,
+        process_noise_std_m=0.0005)
+    point = predict_point_state_sequence(
+        observation, case["program"], scene)
+
+    assert first == second
+    assert first != point
+    assert len(first) == len(observation["samples"])
+    assert all(
+        0.0 <= belief["probability_violation"] <= 1.0
+        for prediction in first
+        for belief in prediction["predicate_beliefs"])
+
+
+def test_pose_gaussian_baseline_rejects_nonpositive_process_noise():
+    case, scene_value, observation = _fixture()
+    scene = _scene(scene_value, case["program"])
+    try:
+        predict_pose_gaussian_sequence(
+            observation, case["program"], scene,
+            process_noise_std_m=0.0)
+    except ValueError as error:
+        assert "process_noise_std_m" in str(error)
+    else:
+        raise AssertionError("non-positive process noise was accepted")
