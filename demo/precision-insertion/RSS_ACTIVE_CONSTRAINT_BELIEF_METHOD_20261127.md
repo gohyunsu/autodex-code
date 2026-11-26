@@ -101,6 +101,10 @@ b_k = [
 ].
 ```
 
+For evaluation and control, an execution violation is the joint event
+`a_k = 1 AND rho_k < 0`. A negative margin for an inactive future predicate
+is retained for margin calibration but is not counted as a task violation.
+
 An unconstrained recurrent feature is allowed inside the observation encoder,
 but it is not itself the claimed belief and cannot replace these calibrated
 outputs.
@@ -345,3 +349,10 @@ stores programs, scenes, MuJoCo worlds, trajectories and labels separately.
 This establishes an executable supervision contract, not the final RSS data:
 mesh-family diversity, realistic visual/proprioceptive observations and
 multiple independently implemented base policies are still required.
+
+`precision_layer.belief_baselines` supplies two estimator sanity checks over
+that corpus. `primitive_prior` is fitted only on training-partition labels and
+tests whether an estimator beats predicate/evaluator base rates without any
+observations. `privileged_oracle` copies evaluation-only simulator state and
+is explicitly an unattainable ceiling, not a deployable baseline. Both export
+the same belief-sample schema and are scored by the common calibration tool.

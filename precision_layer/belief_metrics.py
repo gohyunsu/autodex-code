@@ -76,6 +76,9 @@ def validate_sample(sample: Mapping) -> None:
             raise ValueError(f"{predicate_id}.active must be boolean")
         if type(item.get("violated")) is not bool:
             raise ValueError(f"{predicate_id}.violated must be boolean")
+        if item["violated"] and not item["active"]:
+            raise ValueError(
+                f"{predicate_id}.violated cannot be true while inactive")
         _finite(item.get("normalized_margin"),
                 f"{predicate_id}.normalized_margin")
     contact_probabilities = prediction.get("contact_identity_probabilities")

@@ -68,6 +68,11 @@ def test_rejects_missing_predicate_and_degenerate_uncertainty():
     with pytest.raises(ValueError, match="must be positive"):
         validate_sample(sample)
 
+    sample = _sample()
+    sample["truth"]["predicates"][0]["active"] = False
+    with pytest.raises(ValueError, match="cannot be true while inactive"):
+        validate_sample(sample)
+
 
 def test_active_set_metric_handles_multiple_active_constraints():
     metrics = score_samples([

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://snuvclab.org/schemas/active-constraint-belief-sample-v1.json",
   "title": "Paired active-constraint belief prediction and label",
-  "description": "Task-name-free estimator evidence. Ground truth is evaluation-only and must never be fed to the estimator.",
+  "description": "Task-name-free estimator evidence. Ground truth is evaluation-only and must never be fed to the estimator. violated means active AND normalized_margin < 0; negative margins of inactive predicates are not execution violations.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "sample_id", "program_id", "stage_id", "prediction", "truth"],
@@ -38,7 +38,7 @@
       "properties": {
         "predicate_id": {"type": "string", "minLength": 1},
         "probability_active": {"type": "number", "minimum": 0, "maximum": 1},
-        "probability_violation": {"type": "number", "minimum": 0, "maximum": 1},
+        "probability_violation": {"type": "number", "minimum": 0, "maximum": 1, "description": "P(active AND normalized_margin < 0)"},
         "normalized_margin_mean": {"type": "number"},
         "normalized_margin_std": {"type": "number", "exclusiveMinimum": 0}
       }
