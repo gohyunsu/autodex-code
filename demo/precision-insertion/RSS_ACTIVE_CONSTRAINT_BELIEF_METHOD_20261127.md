@@ -525,6 +525,12 @@ is intentionally independent of insertion, cylinders and named skills:
   pairing skew is reported and never used as a hidden acceptance threshold;
 - absent actions, proprioception, tracking error and pose covariance remain
   `null` rather than being fabricated;
+- recorded `joint_delta` remains a seven-dimensional joint-space action.  It
+  is never truncated to three values and relabelled as Cartesian payload
+  translation.  Until FK or a Cartesian controller trace is available, a
+  current tracker pose supports an explicit measurement-only state update;
+  a timestep with neither Cartesian displacement nor a current visual pose is
+  reported as unidentifiable;
 - the native CAD-frame pose is preserved. Symmetry equivalence belongs to the
   known geometry/constraint evaluator, so the exporter does not create
   duplicate cylinder modes or erase orientation for non-symmetric objects.
@@ -533,3 +539,11 @@ The bridge manifest is an audit artifact, not evidence of tracking accuracy,
 continuity or task success. A real R2 result additionally requires calibrated
 pose uncertainty, synchronized observations, phase-complete controller state,
 evaluation-only metrology labels and matched held-out manifestations.
+
+`precision_layer.physical_admission` and
+`scripts/precision_layer/audit_physical_observation.py` now report, without
+adding a runtime gate, pose/covariance coverage, action semantics,
+measurement-only updates, unidentifiable propagation intervals,
+proprioception/wrench coverage and compatibility with the existing baselines.
+This audit deliberately cannot turn a tracker point estimate into calibrated
+uncertainty or physical ground truth.

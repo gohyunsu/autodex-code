@@ -24,8 +24,8 @@ from .estimator_corpus import audit_estimator_corpus, validate_observation_seque
 from .point_state_baseline import (
     _fuse_entity,
     _json,
+    _optional_translation_action,
     _scene,
-    _translation_action,
     predict_pose_gaussian_sequence,
 )
 from .procedural_mujoco import ContactDistanceEvaluator, ProceduralScene
@@ -92,12 +92,21 @@ def contact_history_features(
     previous_time = None
     rows = []
     for sample in observation["samples"]:
-        action = _translation_action(sample)
-        payload_mean = payload_mean + action
-        payload_covariance = payload_covariance + process_variance
         payload_measurement = _fuse_entity(
             sample.get("vision") or {}, "payload")
-        if payload_measurement is not None:
+        action = _optional_translation_action(sample)
+        if action is None:
+            if payload_measurement is None:
+                raise ValueError(
+                    "contact history is unidentifiable: the sample has "
+                    "neither a Cartesian delta nor a payload pose")
+            payload_mean, payload_covariance = payload_measurement
+            action_features = np.zeros(3, dtype=float)
+        else:
+            payload_mean = payload_mean + action
+            payload_covariance = payload_covariance + process_variance
+            action_features = action
+        if action is not None and payload_measurement is not None:
             measured_mean, measured_covariance = payload_measurement
             denominator = payload_covariance + measured_covariance
             gain = np.divide(
@@ -145,7 +154,7 @@ def contact_history_features(
         delta_time = 0.0 if previous_time is None else timestamp - previous_time
         previous_time = timestamp
         rows.append([
-            *action.tolist(), float(np.linalg.norm(action)),
+            *action_features.tolist(), float(np.linalg.norm(action_features)),
             *payload_mean.tolist(), *np.sqrt(payload_covariance).tolist(),
             *goal_mean.tolist(), *np.sqrt(goal_covariance).tolist(),
             distances["goal"], distances["boundary"],

@@ -101,7 +101,9 @@ def contact_token_features(
         delta_time = 0.0 if previous_time is None else timestamp - previous_time
         previous_time = timestamp
         shared = (
-            float(np.linalg.norm(action_values[:3])),
+            # Cartesian actions contain XYZ; joint actions remain useful as a
+            # context magnitude but are never interpreted as translation.
+            float(np.linalg.norm(action_values)),
             math.log1p(float(np.linalg.norm(wrench[:3]))),
             math.log1p(float(np.linalg.norm(wrench[3:]))),
             wrench_present,

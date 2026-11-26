@@ -130,14 +130,35 @@ def _normal_probability_negative(mean: float, standard_deviation: float) -> floa
 
 
 def _translation_action(sample: Mapping) -> np.ndarray:
-    if sample.get("base_action") is None:
+    action = sample.get("base_action")
+    if action is None:
         raise ValueError(
-            "point-state baselines require recorded base actions; this "
-            "observation sequence contains an unknown action")
-    values = np.asarray(sample["base_action"]["values"], dtype=float)
+            "point-state propagation requires a recorded Cartesian delta; "
+            "this observation sequence contains an unknown action")
+    if action.get("kind") != "cartesian_delta":
+        raise ValueError(
+            "point-state propagation requires base_action.kind="
+            "cartesian_delta; joint-space actions must be converted through "
+            "measured kinematics or paired with a current visual pose")
+    values = np.asarray(action["values"], dtype=float)
     if values.size < 3:
         raise ValueError("point-state baseline requires at least 3 action values")
     return values[:3]
+
+
+def _optional_translation_action(sample: Mapping) -> np.ndarray | None:
+    """Return an executed Cartesian displacement only when it is recorded.
+
+    A joint delta is useful proprioceptive context, but its first three values
+    are joint angles rather than an XYZ displacement.  Callers may use an
+    absolute visual measurement instead; they must not silently reinterpret a
+    non-Cartesian action as translation.
+    """
+
+    action = sample.get("base_action")
+    if action is None or action.get("kind") != "cartesian_delta":
+        return None
+    return _translation_action(sample)
 
 
 def _belief_record(
@@ -253,11 +274,21 @@ def predict_pose_gaussian_sequence(
     process_variance = process_noise_std_m ** 2
     predictions = []
     for sample in observation["samples"]:
-        payload_mean = payload_mean + _translation_action(sample)
-        payload_covariance = payload_covariance + process_variance
         vision = sample.get("vision") or {}
         payload_measurement = _fuse_entity(vision, "payload")
-        if payload_measurement is not None:
+        action = _optional_translation_action(sample)
+        if action is None:
+            if payload_measurement is None:
+                raise ValueError(
+                    "pose Gaussian propagation is unidentifiable: the sample "
+                    "has neither a Cartesian delta nor a payload pose")
+            # A current absolute pose is an honest measurement-only update.
+            # Do not blend it with a stale prior whose motion is unknown.
+            payload_mean, payload_covariance = payload_measurement
+        else:
+            payload_mean = payload_mean + action
+            payload_covariance = payload_covariance + process_variance
+        if action is not None and payload_measurement is not None:
             measured_mean, measured_covariance = payload_measurement
             denominator = payload_covariance + measured_covariance
             gain = np.divide(
@@ -358,13 +389,18 @@ def predict_constraint_ensemble_sequence(
     ]
     predictions = []
     for sample in observation["samples"]:
-        action = _translation_action(sample)
-        particles = particles + action
-        if process_noise_std_m > 0:
-            particles = particles + rng.normal(
-                scale=process_noise_std_m, size=particles.shape)
         vision = sample.get("vision") or {}
         payload_distribution = _pose_mixture(vision, "payload")
+        action = _optional_translation_action(sample)
+        if action is None and payload_distribution is None:
+            raise ValueError(
+                "constraint-ensemble propagation is unidentifiable: the "
+                "sample has neither a Cartesian delta nor a payload pose")
+        if action is not None:
+            particles = particles + action
+            if process_noise_std_m > 0:
+                particles = particles + rng.normal(
+                    scale=process_noise_std_m, size=particles.shape)
         if payload_distribution is not None:
             particles = _draw_mixture(
                 payload_distribution, rng, particle_count)

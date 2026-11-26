@@ -52,7 +52,7 @@ cross-manifestation real evidence.
 | U5: undergraduate final study | frozen randomized `O/V/P/VP` matrix | preregistered trial count, paired evidence, Wilson intervals and declared contrasts | missing |
 | R0: task-agnostic program contract | constraint-program schema and split audit | structural tests plus rejection of Z1--Z4 leakage | implemented and unit-tested; no generated benchmark corpus yet |
 | R1: procedural constraint world | generator for geometry, layouts, graph compositions and corrupted nominal trajectories | train/validation/test index whose joint hold-out passes the leakage audit | beta primitive MuJoCo corpus now provides native goal/boundary/movable-neighbour contact in every split while preserving the joint holdout; validated mesh generators, calibrated observation corruption and independent policies remain missing |
-| R2: active-constraint identifiability | point-state, raw-history and explicit-belief estimators | calibrated margin/contact predictions on held-out graph compositions | observation/label separation, point/Gaussian/ensemble/shared-GRU baselines, beta pose+wrench histories, privileged contact truth, a geometry-conditioned contact floor, five-seed wrench and learned-factor ablations, identity-specific and candidate-shared contact-HMM/activation-DAG diagnostics, and a real MV-GoTrack/Franka exporter are implemented; candidate-shared explicit state improves held-out macro and minority-contact recognition while a learned residual does not, so calibrated tracker/model uncertainty and the proposed geometry-conditioned joint graph belief remain missing |
+| R2: active-constraint identifiability | point-state, raw-history and explicit-belief estimators | calibrated margin/contact predictions on held-out graph compositions | observation/label separation, point/Gaussian/ensemble/shared-GRU baselines, beta pose+wrench histories, privileged contact truth, a geometry-conditioned contact floor, five-seed wrench and learned-factor ablations, identity-specific and candidate-shared contact-HMM/activation-DAG diagnostics, and a real MV-GoTrack/Franka exporter are implemented; physical action semantics are now audited so joint deltas cannot be mistaken for XYZ and measurement-only/unidentifiable intervals are explicit; candidate-shared explicit state improves held-out macro and minority-contact recognition while a learned residual does not, so a same-episode tracker journal, calibrated tracker/model uncertainty and the proposed geometry-conditioned joint graph belief remain missing |
 | R3: decision value of belief | matched controllers and action/time budgets | posterior-aware controller beats point-state MPC and implicit recurrent residual | missing |
 | R4: policy-agnostic zero-shot transfer | at least three upstream interfaces with one policy class held out | the same frozen layer improves planner, imitation/diffusion and held-out VLA/policy class | missing |
 | R5: real modular benchmark | reproducible manifestations spanning at least four constraint motifs | tolerance sweeps, violation metrology and complete episode evidence without test-task updates | missing |
@@ -154,6 +154,31 @@ pairing skew. No pose covariance is invented when MV-GoTrack does not publish
 one. When a controller trace exists its measured arm state and six-axis wrench
 are preserved; no controller trace is required merely to inspect the tracker
 stream.
+
+Audit the exported sequence before fitting or scoring an estimator:
+
+```bash
+PYTHONPATH=. /path/to/python \
+  scripts/precision_layer/audit_physical_observation.py \
+  EXPORT_DIR/observation.json PROGRAM.json \
+  --entity-id payload \
+  --export-manifest EXPORT_DIR/physical_export_manifest.json \
+  --output EXPORT_DIR/admission_audit.json
+```
+
+This is an evidence-availability report, not an execution blocker.  In
+particular, the existing Franka traces expose joint state and wrench but not a
+Cartesian payload delta.  The estimator can use a current tracker pose as a
+measurement-only update, but must not treat the first three joint deltas as
+XYZ.  If both Cartesian propagation and the current visual pose are absent,
+that interval is scientifically unidentifiable until FK or another measured
+motion source is supplied.
+
+The latest accessible AutoDex controller record
+`20261022_105828_126084` contains two measured lift/transfer traces with 466
+deduplicated samples and 466/466 six-axis wrench samples over 64.51 s.  It has
+no MV-GoTrack pose journal, so it demonstrates controller/wrench availability
+only and cannot be scored as a physical active-constraint belief episode.
 
 ### RSS track
 

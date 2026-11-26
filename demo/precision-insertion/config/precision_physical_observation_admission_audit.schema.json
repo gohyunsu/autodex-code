@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://snuvclab.org/schemas/precision-physical-observation-admission-audit-v1.json",
+  "title": "Offline physical observation admission audit",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "case_id", "program_id", "entity_id", "sample_count",
+    "duration_s",
+    "coverage", "estimator_compatibility", "time_alignment", "limitations",
+    "claim_scope"
+  ],
+  "properties": {
+    "schema": {"const": "precision_physical_observation_admission_audit_v1"},
+    "case_id": {"type": "string", "minLength": 1},
+    "program_id": {"type": "string", "minLength": 1},
+    "entity_id": {"type": "string", "minLength": 1},
+    "sample_count": {"type": "integer", "minimum": 1},
+    "duration_s": {"type": "number", "minimum": 0},
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action_kind_counts", "tracked_entity_pose_samples",
+        "tracked_entity_hypotheses", "numeric_pose_covariance_hypotheses",
+        "measurement_only_samples",
+        "unidentifiable_process_samples", "proprioception_samples",
+        "wrench_samples"
+      ],
+      "properties": {
+        "action_kind_counts": {
+          "type": "object",
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        },
+        "tracked_entity_pose_samples": {"type": "integer", "minimum": 0},
+        "tracked_entity_hypotheses": {"type": "integer", "minimum": 0},
+        "numeric_pose_covariance_hypotheses": {"type": "integer", "minimum": 0},
+        "measurement_only_samples": {"type": "integer", "minimum": 0},
+        "unidentifiable_process_samples": {"type": "integer", "minimum": 0},
+        "proprioception_samples": {"type": "integer", "minimum": 0},
+        "wrench_samples": {"type": "integer", "minimum": 0}
+      }
+    },
+    "estimator_compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "point_or_gaussian_geometry_baselines",
+        "geometry_contact_baselines", "reasoning"
+      ],
+      "properties": {
+        "point_or_gaussian_geometry_baselines": {"type": "boolean"},
+        "geometry_contact_baselines": {"type": "boolean"},
+        "reasoning": {"type": "string", "minLength": 1}
+      }
+    },
+    "time_alignment": {"type": ["object", "null"]},
+    "limitations": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "claim_scope": {
+      "const": "offline_observation_admission_only_not_tracker_accuracy_or_belief_quality_or_robot_success_evidence"
+    }
+  }
+}

@@ -19,8 +19,8 @@ from .estimator_corpus import audit_estimator_corpus, validate_observation_seque
 from .point_state_baseline import (
     _fuse_entity,
     _json,
+    _optional_translation_action,
     _scene,
-    _translation_action,
     predict_pose_gaussian_sequence,
 )
 from .procedural_mujoco import ContactDistanceEvaluator, ProceduralScene
@@ -63,10 +63,18 @@ def predict_geometry_contact_sequence(
     process_variance = process_noise_std_m ** 2
     predictions = []
     for sample in observation["samples"]:
-        payload_mean = payload_mean + _translation_action(sample)
-        payload_covariance = payload_covariance + process_variance
         measurement = _fuse_entity(sample.get("vision") or {}, "payload")
-        if measurement is not None:
+        action = _optional_translation_action(sample)
+        if action is None:
+            if measurement is None:
+                raise ValueError(
+                    "contact association is unidentifiable: the sample has "
+                    "neither a Cartesian delta nor a payload pose")
+            payload_mean, payload_covariance = measurement
+        else:
+            payload_mean = payload_mean + action
+            payload_covariance = payload_covariance + process_variance
+        if action is not None and measurement is not None:
             measured_mean, measured_covariance = measurement
             denominator = payload_covariance + measured_covariance
             gain = np.divide(

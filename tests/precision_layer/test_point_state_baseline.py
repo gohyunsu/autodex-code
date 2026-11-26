@@ -1,5 +1,7 @@
 import copy
 
+import pytest
+
 from precision_layer.belief_metrics import score_samples
 from precision_layer.generator import GeneratorConfig, generate_cases
 from precision_layer.observation_generator import (
@@ -7,6 +9,7 @@ from precision_layer.observation_generator import (
     build_observation_sequence,
 )
 from precision_layer.point_state_baseline import (
+    _translation_action,
     _scene,
     predict_constraint_ensemble_sequence,
     predict_pose_gaussian_sequence,
@@ -146,3 +149,42 @@ def test_constraint_ensemble_rejects_unknown_pose_covariance():
         assert "calibrated numeric pose covariance" in str(error)
     else:
         raise AssertionError("unknown covariance was silently invented")
+
+
+def test_joint_delta_is_never_interpreted_as_cartesian_translation():
+    with pytest.raises(ValueError, match="joint-space actions"):
+        _translation_action({
+            "base_action": {
+                "kind": "joint_delta",
+                "values": [0.01] * 7,
+            },
+        })
+
+
+def test_pose_gaussian_uses_visual_measurement_when_joint_motion_is_recorded():
+    case, scene_value, observation = _fixture()
+    for index, sample in enumerate(observation["samples"]):
+        sample["base_action"] = (
+            None if index == 0 else
+            {"kind": "joint_delta", "values": [0.01] * 7})
+
+    predictions = predict_pose_gaussian_sequence(
+        observation, case["program"], _scene(scene_value, case["program"]))
+
+    assert len(predictions) == len(observation["samples"])
+
+
+def test_pose_gaussian_rejects_joint_motion_when_visual_pose_is_missing():
+    case, scene_value, observation = _fixture()
+    observation["samples"][1]["base_action"] = {
+        "kind": "joint_delta", "values": [0.01] * 7}
+    observation["samples"][1]["vision"]["entity_hypotheses"] = [
+        item for item in observation["samples"][1]["vision"][
+            "entity_hypotheses"]
+        if item["entity_id"] != "payload"
+    ]
+
+    with pytest.raises(ValueError, match="unidentifiable"):
+        predict_pose_gaussian_sequence(
+            observation, case["program"],
+            _scene(scene_value, case["program"]))
