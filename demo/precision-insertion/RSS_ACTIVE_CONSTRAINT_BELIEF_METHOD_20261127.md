@@ -261,6 +261,13 @@ point-state baselines.
 
 The estimator evidence contract is executable rather than rhetorical:
 
+- `config/precision_estimator_observation_sequence.schema.json` contains only
+  deployment-visible multi-view frames/pose hypotheses, nominal actions and
+  proprioception; it cannot contain privileged margins, active flags or
+  outcome labels;
+- `config/precision_estimator_corpus_manifest.schema.json` keeps those
+  observations physically separate from evaluation-only labels, and
+  `scripts/precision_layer/audit_estimator_corpus.py` checks that separation;
 - `config/active_constraint_belief_sample.schema.json` pairs each exported
   predicate belief with evaluation-only active, violation and normalized
   signed-margin labels;
@@ -356,3 +363,8 @@ tests whether an estimator beats predicate/evaluator base rates without any
 observations. `privileged_oracle` copies evaluation-only simulator state and
 is explicitly an unattainable ceiling, not a deployable baseline. Both export
 the same belief-sample schema and are scored by the common calibration tool.
+The current procedural corpus does not yet include valid estimator observation
+sequences and therefore cannot support an R2 model claim. Privileged MuJoCo
+margins must not be reused as model inputs. The observation schema is designed
+to accept both simulated streams and the real MV-GoTrack/Franka logger without
+changing estimator semantics.
