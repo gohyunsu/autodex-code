@@ -89,6 +89,34 @@ three geometry baselines under the same observations.
 The near-perfect active-state scores are not informative: this alpha corpus
 has a simple declarative stage progression and no ambiguous contact identity.
 
+### 3.1 Larger deterministic repetition
+
+To check that the five-case smoke result was not only a small-sample accident,
+the same code was rerun with seeds 29/31, 30 train cases, 10 validation cases,
+12 joint-held-out test cases, four pose sources, 1.5 mm observation noise and
+15% source dropout. Validation plus test contains 902 waypoints and 3,567
+predicate predictions. The ensemble uses 256 particles and seed 23.
+
+| Metric | Primitive prior | Current point state | Gaussian pose belief | Constraint ensemble |
+| --- | ---: | ---: | ---: | ---: |
+| normalized-margin MAE | 69.6841 | 2.1620 | **1.7229** | 2.2307 |
+| normalized-margin Gaussian NLL | **6.0228** | 9.0391 | 9.6994 | 1426.7073 |
+| violation Brier | 0.1605 | 0.1016 | **0.0926** | 0.1711 |
+| violation ECE | 0.1132 | 0.0673 | **0.0672** | 0.1820 |
+| false-safe rate at 0.5 | 0.4352 | 0.1855 | 0.1797 | **0.1662** |
+| false-alarm rate at 0.5 | **0.0110** | 0.1274 | 0.0423 | 0.2255 |
+| 95% interval coverage | 0.7639 | **0.9392** | 0.9333 | 0.8623 |
+| active-constraint Brier | 0.00438 | 0.00336 | **0.00308** | 0.00393 |
+
+The ordering is stable: the temporal Gaussian pose baseline is strongest on
+margin MAE and violation Brier, while the ensemble trades a small false-safe
+gain for severe false alarms and miscalibration. The primitive prior's lower
+NLL is not useful precision—it predicts extremely broad margins and has about
+40 times the Gaussian baseline's MAE. These diagnostics establish three
+separate targets for the proposed model: preserve the Gaussian baseline's
+accuracy, reduce false-safe errors without the ensemble's false alarms, and
+calibrate interval width rather than winning NLL by becoming uninformative.
+
 ## 4. Evidence boundary
 
 This run does **not** pass R2 because:
