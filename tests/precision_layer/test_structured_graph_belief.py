@@ -6,10 +6,12 @@ import numpy as np
 from precision_layer.generator import GeneratorConfig, generate_cases
 from precision_layer.structured_graph_belief import (
     ProbabilisticActivationGraph,
+    apply_logit_calibration,
     contact_semantic_satisfaction,
     filter_contact_sequence,
     fit_contact_dynamics,
     fit_disturbance_contact_dynamics,
+    fit_logit_calibration,
     propagate_disturbance_probability,
 )
 
@@ -237,3 +239,19 @@ def test_disturbance_dynamics_learn_contact_trigger_and_persistence():
     assert triggered > untriggered
     assert persisted > untriggered
     assert parameters["task_case_stage_or_predicate_ids_as_features"] is False
+
+
+def test_shared_logit_calibration_uses_both_validation_labels():
+    probabilities = [0.1, 0.2, 0.3, 0.7, 0.8, 0.9]
+    labels = [0, 0, 1, 0, 1, 1]
+
+    parameters = fit_logit_calibration(probabilities, labels)
+    calibrated = [
+        apply_logit_calibration(value, parameters)
+        for value in probabilities]
+
+    assert parameters["selected_on_partition"] == "validation"
+    assert parameters["positive_count"] == 3
+    assert parameters["validation_after"]["brier"] <= (
+        parameters["validation_before"]["brier"])
+    assert all(0.0 < value < 1.0 for value in calibrated)

@@ -565,9 +565,10 @@ policy.
 The R2-gamma diagnostic adds the first explicit cross-factor transition rather
 than concatenating independent states. A shared two-state disturbance model
 uses posterior contact with the entity bound by a `disturbance_budget`
-predicate to update persistent violation risk. It reduces synthetic
-false-safe decisions substantially, but its worsened ECE and binary state are
-insufficient for the proposed method. The required successor is a continuous
+predicate to update persistent violation risk. Validation-only shared logit
+calibration improves synthetic aggregate Brier, ECE and false-safe rate over
+the independent baseline, but the remaining threshold recall trade-off and
+binary state are insufficient for the proposed method. The required successor is a continuous
 relative-SE(3) distribution for every affected entity, with contact identity
 as one transition/likelihood factor and validation-only calibration. See
 `R2_GAMMA_JOINT_BELIEF_DIAGNOSTIC_20261127.md`.

@@ -28,6 +28,17 @@
     "violation_brier": 0.060402158428690345,
     "violation_ece": 0.09098439037050365
   },
+  "joint_validation_calibrated": {
+    "calibration_logit_bias": -0.5499999999999998,
+    "calibration_logit_scale": 3.3499999999999996,
+    "false_alarm_rate": 0.04995836802664446,
+    "false_safe_rate": 0.057188244638602066,
+    "report_sha256": "7acc88d023be964aa307b3b63da2fe5e1cd827b63f2f10dfa160587c87fa4dd7",
+    "validation_positive_count": 48,
+    "validation_sample_count": 123,
+    "violation_brier": 0.053326727393577064,
+    "violation_ece": 0.04962385976575235
+  },
   "predicate_effects": {
     "disturbance_budget": {
       "independent_false_safe": 1.0,

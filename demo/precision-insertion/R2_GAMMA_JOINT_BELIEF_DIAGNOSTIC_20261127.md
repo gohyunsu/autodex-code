@@ -60,6 +60,9 @@ shared-contact HMM, action history and selected emission power (`0.5`).
    posterior contact with the entity bound by the disturbance predicate. One
    transition model is shared across programs; task/case/stage/predicate IDs
    are not features.
+4. **Validation calibrated joint:** method 3 plus one shared scalar logit map.
+   Its scale and bias minimize NLL over active disturbance predicates in the
+   validation split, then remain frozen for test.
 
 The third model makes the physical chain explicit:
 
@@ -75,14 +78,14 @@ test labels are opened.
 
 ## Test result
 
-| Metric | Independent | Contact semantic | Joint contact/disturbance |
-| --- | ---: | ---: | ---: |
-| violation Brier (lower) | 0.09464 | 0.09395 | **0.06040** |
-| violation ECE (lower) | **0.07968** | 0.07791 | 0.09098 |
-| false-safe rate (lower) | 16.84% | 16.76% | **4.05%** |
-| false-alarm rate (lower) | **3.50%** | 3.50% | 5.08% |
-| contact macro recall | 91.67% | 91.67% | 91.67% |
-| contact top-1 | 94.51% | 94.51% | 94.51% |
+| Metric | Independent | Contact semantic | Joint | Calibrated joint |
+| --- | ---: | ---: | ---: | ---: |
+| violation Brier (lower) | 0.09464 | 0.09395 | 0.06040 | **0.05333** |
+| violation ECE (lower) | 0.07968 | 0.07791 | 0.09098 | **0.04962** |
+| false-safe rate (lower) | 16.84% | 16.76% | **4.05%** | 5.72% |
+| false-alarm rate (lower) | **3.50%** | 3.50% | 5.08% | 5.00% |
+| contact macro recall | 91.67% | 91.67% | 91.67% | 91.67% |
+| contact top-1 | 94.51% | 94.51% | 94.51% | 94.51% |
 
 Predicate-specific effects:
 
@@ -98,6 +101,14 @@ Pose equality, path manifold and signed clearance are unchanged, as required:
 the added transition has no task-name or global calibration side channel with
 which to change unrelated predicates.
 
+The validation calibrator selects logit scale `3.35` and bias `-0.55` from 123
+active disturbance samples (48 violated). On validation it lowers disturbance
+Brier `0.12151 -> 0.08974` and ECE `0.20426 -> 0.09175`. On test it lowers
+disturbance Brier `0.12923 -> 0.09386` and ECE `0.21583 -> 0.13112`; however,
+disturbance false-safe increases `16.23% -> 27.23%`. Calibration therefore
+improves probabilistic quality but does not dominate the uncalibrated detector
+at the fixed `0.5` alert threshold.
+
 ## Interpretation
 
 The result supports one limited mechanistic claim: contact identity must be
@@ -107,7 +118,8 @@ for persistent neighbour disturbance.
 
 It does **not** yet support the RSS belief claim:
 
-- ECE and false alarms worsen, so the posterior is not calibrated;
+- validation calibration improves aggregate ECE, but thresholded disturbance
+  detection still exposes a calibration/recall trade-off;
 - the disturbance HMM predicts a binary state but does not yet maintain a
   distribution over displacement magnitude;
 - contact identity support is fixed to the primitive synthetic entities;
@@ -151,6 +163,12 @@ PYTHONPATH=. "$PY" scripts/precision_layer/export_structured_graph_beliefs.py \
   /tmp/r2_gamma_contact_disturbance_coupled_test_20261127 \
   --partition test --transition-tying shared_contact \
   --couple-contact-semantics
+
+PYTHONPATH=. "$PY" scripts/precision_layer/export_structured_graph_beliefs.py \
+  /tmp/precision_obs_gamma_20261127 \
+  /tmp/r2_gamma_joint_calibrated_test_20261127 \
+  --partition test --transition-tying shared_contact \
+  --couple-contact-semantics --calibrate-disturbance-on-validation
 ```
 
 SHA-256 anchors:
@@ -159,3 +177,4 @@ SHA-256 anchors:
 - support report: `8c2af3c3686128b6b30e643c7917ff43c048bf1f54233d892c140dae69049ba9`
 - independent report: `4a9977030dcf94fe213ee52463fccdfa2133e69edd7400816c19b0ef1a3e59b4`
 - joint report: `64923eef405725999ebd6d2f00809ff137f05edcc72608f8276ad7db49f56a91`
+- calibrated joint report: `7acc88d023be964aa307b3b63da2fe5e1cd827b63f2f10dfa160587c87fa4dd7`

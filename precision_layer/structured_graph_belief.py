@@ -330,6 +330,107 @@ def propagate_disturbance_probability(
     return (1.0 - contact) * no_contact + contact * with_contact
 
 
+def apply_logit_calibration(probability: float, parameters: Mapping) -> float:
+    """Apply one frozen scalar logit calibration map."""
+
+    value = float(probability)
+    scale = float(parameters["logit_scale"])
+    bias = float(parameters["logit_bias"])
+    if (not math.isfinite(value) or not 0 <= value <= 1 or
+            not math.isfinite(scale) or scale <= 0 or
+            not math.isfinite(bias)):
+        raise ValueError("calibration values must be finite and valid")
+    clipped = min(max(value, 1e-9), 1.0 - 1e-9)
+    logit = math.log(clipped / (1.0 - clipped))
+    transformed = scale * logit + bias
+    if transformed >= 0:
+        return 1.0 / (1.0 + math.exp(-transformed))
+    exponential = math.exp(transformed)
+    return exponential / (1.0 + exponential)
+
+
+def _binary_ece(
+    probabilities: Sequence[float],
+    labels: Sequence[int],
+    *,
+    bins: int = 10,
+) -> float:
+    result = 0.0
+    for index in range(bins):
+        lower = index / bins
+        upper = (index + 1) / bins
+        members = [
+            item for item, value in enumerate(probabilities)
+            if lower <= value < upper or
+            (index == bins - 1 and value == 1.0)]
+        if members:
+            confidence = sum(
+                probabilities[item] for item in members) / len(members)
+            frequency = sum(labels[item] for item in members) / len(members)
+            result += len(members) / len(probabilities) * abs(
+                confidence - frequency)
+    return result
+
+
+def fit_logit_calibration(
+    probabilities: Sequence[float],
+    labels: Sequence[int],
+) -> dict:
+    """Select one shared calibration map by validation NLL only."""
+
+    if len(probabilities) != len(labels) or not probabilities:
+        raise ValueError("calibration probabilities and labels must align")
+    values = np.asarray(probabilities, dtype=np.float64)
+    truth = np.asarray(labels, dtype=np.float64)
+    if (not np.isfinite(values).all() or np.any(values < 0) or
+            np.any(values > 1) or not set(truth.tolist()) <= {0.0, 1.0} or
+            len(set(truth.tolist())) != 2):
+        raise ValueError(
+            "calibration requires finite probabilities and both labels")
+    clipped = np.clip(values, 1e-9, 1.0 - 1e-9)
+    logits = np.log(clipped / (1.0 - clipped))
+    best = None
+    # The shared two-parameter map is deliberately lower-capacity than an
+    # entity-, case-, stage- or predicate-specific calibrator.
+    for scale in np.linspace(0.1, 4.0, 79):
+        for bias in np.linspace(-3.0, 3.0, 121):
+            transformed = scale * logits + bias
+            predicted = np.where(
+                transformed >= 0,
+                1.0 / (1.0 + np.exp(-transformed)),
+                np.exp(transformed) / (1.0 + np.exp(transformed)))
+            nll = float(np.mean(
+                -truth * np.log(np.clip(predicted, 1e-12, 1.0))
+                -(1.0 - truth) * np.log(
+                    np.clip(1.0 - predicted, 1e-12, 1.0))))
+            candidate = (nll, abs(scale - 1.0), abs(bias), scale, bias)
+            if best is None or candidate < best:
+                best = candidate
+    _, _, _, scale, bias = best
+    parameters = {
+        "schema": "precision_shared_logit_calibration_v1",
+        "logit_scale": float(scale),
+        "logit_bias": float(bias),
+        "selected_on_partition": "validation",
+        "selection_objective": "binary_nll",
+        "sample_count": len(labels),
+        "positive_count": int(np.sum(truth)),
+        "task_case_stage_or_predicate_ids_as_features": False,
+    }
+    calibrated = [
+        apply_logit_calibration(value, parameters) for value in probabilities]
+    parameters["validation_before"] = {
+        "brier": float(np.mean((values - truth) ** 2)),
+        "ece": _binary_ece(probabilities, labels),
+    }
+    parameters["validation_after"] = {
+        "brier": float(np.mean(
+            (np.asarray(calibrated) - truth) ** 2)),
+        "ece": _binary_ece(calibrated, labels),
+    }
+    return parameters
+
+
 def filter_contact_sequence(
     emissions: Sequence[Mapping[str, float]],
     parameters: Mapping,
@@ -565,6 +666,7 @@ def predict_contact_coupled_sequence(
     contact_parameters: Mapping,
     *,
     disturbance_parameters: Mapping | None = None,
+    disturbance_calibration: Mapping | None = None,
     process_noise_std_m: float = 0.0005,
     normalized_std_floor: float = 0.05,
 ) -> list[dict]:
@@ -604,11 +706,15 @@ def predict_contact_coupled_sequence(
     for pose, contact in zip(pose_predictions, contact_beliefs):
         contact_satisfaction = contact_semantic_satisfaction(program, contact)
         for predicate_id, counterpart in disturbance_counterparts.items():
-            probability = propagate_disturbance_probability(
+            raw_probability = propagate_disturbance_probability(
                 disturbance_violation[predicate_id],
                 float(contact[counterpart]),
                 disturbance_parameters)
-            disturbance_violation[predicate_id] = probability
+            disturbance_violation[predicate_id] = raw_probability
+            probability = (
+                apply_logit_calibration(
+                    raw_probability, disturbance_calibration)
+                if disturbance_calibration is not None else raw_probability)
             contact_satisfaction[predicate_id] = 1.0 - probability
         active, stage_active = graph.step(
             pose["predicate_beliefs"],
@@ -618,8 +724,16 @@ def predict_contact_coupled_sequence(
             predicate_id = item["predicate_id"]
             probability_active = active[predicate_id]
             if predicate_id in disturbance_violation:
-                probability_negative = disturbance_violation[predicate_id]
-                probability_source = "contact_conditioned_disturbance_hmm"
+                raw_probability_negative = disturbance_violation[predicate_id]
+                probability_negative = (
+                    apply_logit_calibration(
+                        raw_probability_negative, disturbance_calibration)
+                    if disturbance_calibration is not None else
+                    raw_probability_negative)
+                probability_source = (
+                    "validation_calibrated_contact_conditioned_disturbance_hmm"
+                    if disturbance_calibration is not None else
+                    "contact_conditioned_disturbance_hmm")
             elif predicate_id in contact_satisfaction:
                 probability_negative = 1.0 - contact_satisfaction[predicate_id]
                 probability_source = "contact_identity_posterior"
@@ -638,6 +752,10 @@ def predict_contact_coupled_sequence(
                 "normalized_margin_std": float(
                     item["normalized_margin_std"]),
                 "probability_satisfied_from": probability_source,
+                **({
+                    "raw_disturbance_violation_probability":
+                        raw_probability_negative,
+                } if predicate_id in disturbance_violation else {}),
             })
         predictions.append({
             "sample_index": pose["sample_index"],
@@ -662,6 +780,7 @@ def train_and_export_structured_belief(
     process_noise_std_m: float = 0.0005,
     normalized_std_floor: float = 0.05,
     couple_contact_semantics: bool = False,
+    calibrate_disturbance_on_validation: bool = False,
 ) -> tuple[list[dict], dict]:
     """Fit on train, freeze, then export held-out structured beliefs."""
 
@@ -675,6 +794,12 @@ def train_and_export_structured_belief(
     requested = set(partitions)
     if not requested or not requested <= {"validation", "test"}:
         raise ValueError("evaluation partitions must be validation/test")
+    if calibrate_disturbance_on_validation and not couple_contact_semantics:
+        raise ValueError(
+            "disturbance calibration requires contact-semantic coupling")
+    if calibrate_disturbance_on_validation and "validation" in requested:
+        raise ValueError(
+            "validation cannot be both calibration and evaluation partition")
     manifest = _json(root / "estimator_manifest.json")
     train_items = [
         item for item in manifest["cases"] if item["partition"] == "train"]
@@ -708,6 +833,44 @@ def train_and_export_structured_belief(
             dirichlet_alpha=dirichlet_alpha)
         if couple_contact_semantics else None)
 
+    disturbance_calibration = None
+    if calibrate_disturbance_on_validation:
+        validation_items = [
+            item for item in manifest["cases"]
+            if item["partition"] == "validation"]
+        if not validation_items:
+            raise ValueError("disturbance calibration requires validation cases")
+        probabilities = []
+        labels = []
+        for item in validation_items:
+            program = _json(root / item["program_path"])
+            observation = _json(root / item["observation_path"])
+            scene = _scene(_json(root / item["scene_path"]), program)
+            predictions = predict_contact_coupled_sequence(
+                observation, program, scene, contact_parameters,
+                disturbance_parameters=disturbance_parameters,
+                process_noise_std_m=process_noise_std_m,
+                normalized_std_floor=normalized_std_floor)
+            # Freeze this sequence before opening its validation labels.
+            truth = _json(
+                root / item["privileged_labels_path"])["waypoints"]
+            predicate_types = {
+                predicate["predicate_id"]: predicate["type"]
+                for stage in program["stages"]
+                for predicate in stage["predicates"]}
+            for prediction, waypoint in zip(predictions, truth):
+                for belief in prediction["predicate_beliefs"]:
+                    predicate_id = belief["predicate_id"]
+                    margin = waypoint["margins"][predicate_id]
+                    if (predicate_types[predicate_id] ==
+                            "disturbance_budget" and margin["active"]):
+                        probabilities.append(float(belief[
+                            "raw_disturbance_violation_probability"]))
+                        labels.append(int(
+                            float(margin["normalized_margin"]) < 0.0))
+        disturbance_calibration = fit_logit_calibration(
+            probabilities, labels)
+
     artifact = {
         **contact_parameters,
         "process_noise_std_m": process_noise_std_m,
@@ -716,6 +879,7 @@ def train_and_export_structured_belief(
         "fitted_from_partition": "train",
         "couple_contact_semantics": bool(couple_contact_semantics),
         "disturbance_contact_dynamics": disturbance_parameters,
+        "disturbance_validation_calibration": disturbance_calibration,
     }
     artifact_path.parent.mkdir(parents=True, exist_ok=True)
     artifact_path.write_text(
@@ -738,6 +902,8 @@ def train_and_export_structured_belief(
         if couple_contact_semantics:
             predictor_kwargs["disturbance_parameters"] = (
                 disturbance_parameters)
+            predictor_kwargs["disturbance_calibration"] = (
+                disturbance_calibration)
         predicted[item["case_id"]] = {
             "program": program,
             "predictions": predictor(
@@ -797,6 +963,9 @@ def train_and_export_structured_belief(
             "explicit_contact_hmm_and_probabilistic_activation_graph"),
         "contact_semantics_coupled_into_stage_transition": bool(
             couple_contact_semantics),
+        "disturbance_calibrated_on_validation": bool(
+            disturbance_calibration is not None),
+        "disturbance_validation_calibration": disturbance_calibration,
         "task_case_stage_or_predicate_ids_as_features": False,
         "prediction_before_evaluation_label_read": True,
         "emission_power_selection": selection,

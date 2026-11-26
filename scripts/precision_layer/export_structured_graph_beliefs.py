@@ -37,6 +37,10 @@ def main() -> int:
         "--couple-contact-semantics", action="store_true",
         help=("Use contact posterior probabilities for required/forbidden "
               "contact satisfaction and graph transitions."))
+    parser.add_argument(
+        "--calibrate-disturbance-on-validation", action="store_true",
+        help=("Fit one shared disturbance logit calibrator on validation, "
+              "freeze it, and evaluate only on test."))
     args = parser.parse_args()
     output = args.output_directory.expanduser().resolve()
     if output.exists() and any(output.iterdir()):
@@ -52,7 +56,9 @@ def main() -> int:
             args.emission_powers or (0.5, 1.0, 2.0, 4.0)),
         process_noise_std_m=args.process_noise_mm / 1000.0,
         normalized_std_floor=args.normalized_std_floor,
-        couple_contact_semantics=args.couple_contact_semantics)
+        couple_contact_semantics=args.couple_contact_semantics,
+        calibrate_disturbance_on_validation=(
+            args.calibrate_disturbance_on_validation))
     samples_path = output / "belief_samples.jsonl"
     samples_path.write_text(
         "".join(json.dumps(sample, sort_keys=True) + "\n"
