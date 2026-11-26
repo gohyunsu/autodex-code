@@ -46,12 +46,13 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["path", "sha256", "schema", "accepted_samples"],
+        "required": ["path", "sha256", "schema", "accepted_samples", "wrench_samples"],
         "properties": {
           "path": {"type": "string", "minLength": 1},
           "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
           "schema": {"type": ["string", "null"]},
-          "accepted_samples": {"type": "integer", "minimum": 0}
+          "accepted_samples": {"type": "integer", "minimum": 0},
+          "wrench_samples": {"type": "integer", "minimum": 0}
         }
       }
     },

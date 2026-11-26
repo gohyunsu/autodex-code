@@ -97,7 +97,7 @@ def feature_names() -> list[str]:
         "action_present", "payload_hypothesis_count", "goal_hypothesis_count",
         "vision_synchronized", "proprioception_present", "q_norm", "dq_norm",
         "tracking_error_norm", "tracking_error_present", "torque_norm",
-        "torque_present", "delta_time_s",
+        "torque_present", "wrench_norm", "wrench_present", "delta_time_s",
     ]
     return names
 
@@ -153,7 +153,7 @@ def _dynamic(sample: Mapping, point_belief: Mapping, previous_time: float | None
             counts[entity["entity_id"]] = len(entity.get("hypotheses", ()))
     proprioception = sample.get("proprioception")
     if proprioception is None:
-        proprio_features = [0.0] * 7
+        proprio_features = [0.0] * 9
     else:
         q_norm, _ = _norm(proprioception.get("q"))
         dq_norm, _ = _norm(proprioception.get("dq"))
@@ -161,9 +161,10 @@ def _dynamic(sample: Mapping, point_belief: Mapping, previous_time: float | None
             proprioception.get("tracking_error"))
         torque_norm, torque_present = _norm(
             proprioception.get("joint_torque"))
+        wrench_norm, wrench_present = _norm(proprioception.get("wrench"))
         proprio_features = [
             1.0, q_norm, dq_norm, tracking_norm, tracking_present,
-            torque_norm, torque_present,
+            torque_norm, torque_present, wrench_norm, wrench_present,
         ]
     timestamp = float(sample["timestamp_s"])
     delta_time = 0.0 if previous_time is None else timestamp - previous_time

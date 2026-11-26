@@ -142,6 +142,9 @@ def validate_observation_sequence(sequence: Mapping, program: Mapping) -> None:
             torque = proprioception.get("joint_torque")
             if torque is not None and len(_finite_sequence(torque, "joint_torque")) != len(q):
                 raise ValueError("joint_torque and q dimensions differ")
+            wrench = proprioception.get("wrench")
+            if wrench is not None and len(_finite_sequence(wrench, "wrench")) != 6:
+                raise ValueError("wrench must have six force/torque values")
 
 
 def audit_estimator_corpus(root: Path) -> list[str]:

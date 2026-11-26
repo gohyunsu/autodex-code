@@ -73,5 +73,5 @@ def test_missing_action_and_proprioception_are_explicit_features():
     }, previous_time=None)
 
     assert np.isfinite(dynamic).all()
-    assert dynamic[-8] == 0.0  # proprioception_present
+    assert dynamic[-10] == 0.0  # proprioception_present
     assert dynamic[-1] == 0.0  # first-sample delta time

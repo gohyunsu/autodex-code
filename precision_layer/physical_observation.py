@@ -179,6 +179,7 @@ def _controller_samples(paths: Iterable[Path]) -> tuple[list[dict], list[dict]]:
         if not isinstance(rows, list):
             raise ValueError(f"controller trace has no samples: {path}")
         accepted = 0
+        wrench_samples = 0
         for row in rows:
             if not isinstance(row, dict):
                 continue
@@ -188,20 +189,26 @@ def _controller_samples(paths: Iterable[Path]) -> tuple[list[dict], list[dict]]:
             timestamp = float(timestamp)
             q = _finite_vector(row.get("arm_q"), 7, "controller arm_q")
             dq = _finite_vector(row.get("arm_qvel"), 7, "controller arm_qvel")
+            wrench_raw = row.get("wrench")
+            wrench = (None if wrench_raw is None else
+                      _finite_vector(wrench_raw, 6, "controller wrench"))
             if not math.isfinite(timestamp) or timestamp <= 0.0:
                 raise ValueError("controller receipt_time_s must be positive")
             samples.append({
                 "timestamp_s": timestamp,
                 "q": q,
                 "dq": dq,
+                "wrench": wrench,
                 "source": str(path),
             })
             accepted += 1
+            wrench_samples += int(wrench is not None)
         sources.append({
             "path": str(path),
             "sha256": _sha256(path),
             "schema": value.get("schema"),
             "accepted_samples": accepted,
+            "wrench_samples": wrench_samples,
         })
     samples.sort(key=lambda item: item["timestamp_s"])
     deduplicated = []
@@ -264,6 +271,8 @@ def build_physical_observation(
                 "dq": state["dq"].tolist(),
                 "tracking_error": None,
                 "joint_torque": None,
+                "wrench": (None if state["wrench"] is None else
+                            state["wrench"].tolist()),
             }
             if previous_q is not None:
                 base_action = {
@@ -313,6 +322,8 @@ def build_physical_observation(
     missing = ["pose_covariance"]
     if not controller:
         missing.extend(["base_action", "proprioception"])
+    elif not any(sample["wrench"] is not None for sample in controller):
+        missing.append("wrench")
     manifest = {
         "schema": "precision_physical_observation_export_v1",
         "created_at": datetime.now(timezone.utc).isoformat(),

@@ -151,7 +151,9 @@ PYTHONPATH=. /path/to/python \
 The resulting `observation.json` contains deployment-visible inputs only;
 `physical_export_manifest.json` records hashes, missing modalities and clock
 pairing skew. No pose covariance is invented when MV-GoTrack does not publish
-one, and no controller trace is required merely to inspect the tracker stream.
+one. When a controller trace exists its measured arm state and six-axis wrench
+are preserved; no controller trace is required merely to inspect the tracker
+stream.
 
 ### RSS track
 

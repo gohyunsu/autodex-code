@@ -114,6 +114,7 @@ def test_tracker_and_controller_export_preserves_unknown_measurements(tmp_path):
     assert hypothesis["source_ids"] == ["cam_a:frame:10", "cam_b:frame:11"]
     assert first["base_action"] is None
     assert first["proprioception"]["tracking_error"] is None
+    assert first["proprioception"]["wrench"] == [0.0] * 6
     assert second["base_action"]["kind"] == "joint_delta"
     assert second["base_action"]["values"] == pytest.approx([0.2] * 7)
     assert result.manifest["tracker_source"]["counts"] == {

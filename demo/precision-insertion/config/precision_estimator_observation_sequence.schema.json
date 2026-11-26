@@ -94,6 +94,13 @@
             {"type": "null"},
             {"type": "array", "minItems": 1, "items": {"type": "number"}}
           ]
+        },
+        "wrench": {
+          "description": "Measured Cartesian force/torque [Fx,Fy,Fz,Tx,Ty,Tz] when recorded; null or absent when unavailable.",
+          "oneOf": [
+            {"type": "null"},
+            {"type": "array", "minItems": 6, "maxItems": 6, "items": {"type": "number"}}
+          ]
         }
       }
     },

@@ -102,6 +102,14 @@ def test_non_monotonic_sequence_is_rejected():
         validate_observation_sequence(sequence, program)
 
 
+def test_cartesian_wrench_must_have_six_values():
+    program = _program()
+    sequence = _sequence(program)
+    sequence["samples"][0]["proprioception"]["wrench"] = [0.0] * 5
+    with pytest.raises(ValueError, match="wrench must have six"):
+        validate_observation_sequence(sequence, program)
+
+
 def test_manifest_audit_separates_observation_and_truth(tmp_path):
     program = _program()
     sequence = _sequence(program)
