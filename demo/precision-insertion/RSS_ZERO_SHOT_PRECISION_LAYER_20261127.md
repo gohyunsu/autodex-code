@@ -15,6 +15,15 @@ This document corrects an overly narrow framing around insertion or a fixed
 pair of task families.  Insertion, dense extraction, gap placement and other
 examples are evaluation instances, not the method definition.
 
+The scientific target is therefore **manipulation accuracy as an execution
+property**, not a generalist policy trained on a longer list of task labels.
+The method should be invariant to the human name of the task: if two scenes
+induce the same local constraint graph and physical evidence, they must induce
+the same belief update and residual decision.  Conversely, two stages of one
+named task may require different updates when their active constraints differ.
+This is the operational test for whether the work has escaped a task-family
+framing rather than merely renaming one.
+
 ## 1. Recommended research question
 
 > Can one policy-agnostic execution layer improve the precision of unseen
@@ -301,6 +310,15 @@ success / violation magnitude = f(clearance, pose tolerance,
 
 Named physical setups are retained only so readers can reproduce the
 manifestations and inspect failure videos.
+
+The strongest cross-task experiment withholds an entire **constraint
+composition**, not only an object or scene.  For example, the model can see
+clearance, terminal-pose and disturbance predicates during training without
+ever seeing the held-out combination of clearance plus movable-neighbour
+disturbance plus a terminal goal.  At test time that combination can appear as
+dense-object extraction, narrow-gap placement or another geometry.  The
+physical name is irrelevant; transfer is credited only when the frozen model
+handles the withheld graph.
 
 The preregistered split, leakage audit, base-policy interface, metrics and
 machine-readable evidence contract are specified in

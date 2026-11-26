@@ -30,8 +30,14 @@ learning of an undefined new physical relation.
 | [Generalizable Robotic Insertion with World Models](https://arxiv.org/abs/2609.28258) | one visual-proprioceptive world model trained across many insertion geometries; zero-shot unseen-object insertion | transfer across constraint motifs and graph compositions rather than only object geometry inside insertion; explicit auditable constraint belief; heterogeneous frozen base policies |
 | [BEACON](https://arxiv.org/abs/2609.22730) | Bayesian belief conditioning outperforms raw observation history under manipulation state aliasing | a task-program-indexed, variable-size belief shared across manifestations; calibrated signed margins and contact entities; analytical policy-agnostic residual layer rather than a belief-conditioned task policy |
 | [BayesContact](https://arxiv.org/abs/2607.16123) | multimodal visuo-contact pose belief and information-gain probing across insertion geometries | belief over active task constraints rather than only object pose; non-insertion manifestations; residual execution across base-policy classes |
+| [Blind Precise Assembly](https://arxiv.org/abs/2610.23849) | proprioceptive sim-to-real precision and strong transfer across insertion geometry without vision | vision/proprioception are fused according to decision-relevant constraint uncertainty; transfer is across non-assembly constraint compositions and base policies rather than a local contact-start assembly policy |
 | [CaPTURe](https://proceedings.mlr.press/v329/marques26a.html) | contact-aware conformal calibration of multimodal future configuration sets | program-conditioned constraint violation belief and its value for correcting arbitrary nominal manipulation policies |
 | [ResiP](https://arxiv.org/abs/2407.16677) | closed-loop residual RL improves frozen chunked BC on precise assembly | no task-specific residual training at deployment; held-out constraint composition and base-policy class; explicit calibrated belief versus implicit residual state |
+| [Object-Centric Residual RL](https://arxiv.org/abs/2606.18953) and [VLaRL](https://arxiv.org/abs/2609.30868) | simulation-trained residual policies improve frozen VLAs zero-shot on several real tasks using object pose or VLA latents | no claim that residual wrapping itself is novel; the proposed residual is derived from a calibrated, auditable constraint posterior and must transfer to withheld constraint graphs and non-VLA base policies |
+| [AnchorRefine](https://arxiv.org/abs/2604.17787) | coarse trajectory anchors plus learned local residual refinement improve VLA precision | execution-time physical belief, not action-scale factorization; frozen cross-policy correction without retraining the base action model |
+| [RAG-Diff](https://roboticsproceedings.org/rss22/p011.html) | frozen diffusion policies can be steered at runtime by retrieved dynamic-constraint examples and predictive guidance | no retrieval of task examples; physical constraint margins and contact modes are inferred online and evaluated under unseen graph composition |
+| [Force Policy](https://roboticsproceedings.org/rss22/p128.html) and [FACE](https://arxiv.org/abs/2610.09533) | contact-relative frames, force/motion decomposition and online physical-factor estimation improve transfer under new contact conditions | multiple simultaneously active geometric/contact/disturbance constraints, explicit posterior calibration and free-space-to-contact continuity rather than one local interaction frame |
+| [Contact-Anchored Policies](https://roboticsproceedings.org/rss22/p141.html) | contact-conditioned utility policies transfer across environments, embodiments and fundamental skills | contact is one latent variable inside a broader variable-size constraint belief; the method must diagnose which entity/constraint is active and preserve an arbitrary nominal policy |
 | [OmniTacTune](https://arxiv.org/abs/2607.03723) | policy-agnostic tactile residual adaptation improves several visual policies and contact-rich tasks | zero-test-learning primary claim; constraint-program transfer; calibrated belief and point-state/raw-history comparisons instead of per-task online RL |
 | [ARC](https://arxiv.org/abs/2610.37547) | sparse human correction localizes when and where residual exploration is needed | no test-task human corrections; constraint-derived intervention and residual subspace; compositional zero-shot evaluation |
 
@@ -56,6 +62,12 @@ Do not submit the following as novelty:
    result is a stronger direct comparison.
 6. **The same network runs on several demos.** Shared weights are not evidence
    of geometry, composition or policy-class zero-shot transfer.
+7. **A frozen VLA plus a residual policy is a general precision layer.** That
+   space is already occupied by object-centric residual RL, VLA-latent
+   residual RL and anchor/refine architectures.
+8. **The controller switches from vision to force near contact.** Global/local
+   visual-force decomposition and contact-frame control are already explicit
+   contributions in Force Policy and FACE.
 
 ## 4. Central scientific hypothesis
 
@@ -77,6 +89,13 @@ This produces three linked tests:
 
 If any test fails, the paper claim must narrow. A larger end-to-end controller
 must not be used to hide a failed representation hypothesis.
+
+The belief is valuable only if it resolves a genuine cross-task ambiguity:
+the same pose error may be harmless in one constraint graph and catastrophic
+in another, while the same joint response may indicate desired contact,
+forbidden neighbour contact or a benign fixture interaction.  A global pose
+covariance, task-success classifier or monolithic recurrent latent does not
+identify that distinction.  The proposed posterior must.
 
 ## 5. Clean experimental separation
 
