@@ -231,3 +231,24 @@ def test_slow_interlock_does_not_invalidate_unchanged_measured_start(
     execute_bound_pickup(**kwargs)
     assert kwargs["executor"].calls
     assert (attempt_dir / "pickup_execution.json").exists()
+
+
+def test_fresh_start_may_precede_attempt_record_timestamp(
+        tmp_path, monkeypatch):
+    kwargs, _archive, attempt_dir = _case(tmp_path, monkeypatch)
+    kwargs["runner"]._attempt.started_at_s = 101.01
+    report = execute_bound_pickup(**kwargs)
+    assert report["status"] == "squeeze_command_and_feedback_complete"
+    assert kwargs["executor"].calls
+    assert (attempt_dir / "pickup_execution.json").exists()
+
+
+def test_stale_matching_start_is_rejected_by_configured_age(
+        tmp_path, monkeypatch):
+    kwargs, _archive, attempt_dir = _case(tmp_path, monkeypatch)
+    planned = kwargs["runner"]._preflight.live_start_q
+    kwargs["pre_state"] = _state(100.59, planned[:7], 500.)
+    with pytest.raises(ValueError, match="sample_age_s=0.510000"):
+        execute_bound_pickup(**kwargs)
+    assert not kwargs["executor"].calls
+    assert not (attempt_dir / "pickup_started.json").exists()

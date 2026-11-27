@@ -173,12 +173,20 @@ def execute_bound_pickup(
         max_hand_command_error_raw=limits.max_hand_command_error_raw,
         max_arm_velocity_rad_s=limits.max_arm_velocity_rad_s)
     now = _wall_time()
+    start_age_s = now - pre_state.sample_timestamp_s
+    start_joint_error_rad = float(np.max(np.abs(
+        pre_state.full_q - planned[0])))
     if (not math.isfinite(now) or
-            pre_state.sample_timestamp_s <= attempt.started_at_s or
             pre_state.sample_timestamp_s > now or
-            float(np.max(np.abs(pre_state.full_q - planned[0]))) >
-            limits.max_start_joint_error_rad):
-        raise ValueError("fresh measured start does not match v8 approach")
+            start_age_s > limits.max_start_age_s or
+            start_joint_error_rad > limits.max_start_joint_error_rad):
+        raise ValueError(
+            "fresh measured start does not match v8 approach: "
+            f"sample_age_s={start_age_s:.6f}, "
+            f"max_sample_age_s={limits.max_start_age_s:.6f}, "
+            f"joint_error_rad={start_joint_error_rad:.6f}, "
+            "max_joint_error_rad="
+            f"{limits.max_start_joint_error_rad:.6f}")
     # Validate all read-only evidence before touching the interlock/motors.
     if enable_robot_motion is not True or motion_interlock() is not True:
         raise PermissionError("pickup motion needs explicit live interlock")
