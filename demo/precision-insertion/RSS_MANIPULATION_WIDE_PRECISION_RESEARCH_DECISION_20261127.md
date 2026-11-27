@@ -46,23 +46,36 @@ rho_k(x, G, C) < 0  violated
 ```
 
 for geometric/contact predicate `k`, geometry `G` and constraint program `C`.
-The method maintains
+The method first maintains a task-independent physical posterior
 
 ```text
-b_t = p({rho_k, a_k, m_k, e_k}_k | vision_0:t,
-                                         proprioception_0:t,
-                                         action_0:t-1,
-                                         G, C),
+B_world,t = p(S_t, H_t, Theta | vision_0:t,
+                                 proprioception_0:t,
+                                 action_0:t-1,
+                                 G),
 ```
 
-where `a_k` is activation, `m_k` is contact mode and `e_k` is the contacted
-entity.
+where `H_t` is a variable-size set of sparse geometry-conditioned
+proximity/contact-patch hypotheses.  The task-relative belief is then the
+push-forward of that posterior through the supplied constraint program:
+
+```text
+B_C,t = (rho_C)_# B_world,t
+      = p({rho_k, dot_rho_k, a_k, J_k}_k | B_world,t, G, C).
+```
+
+The task program changes the query and decision objective, not the estimate of
+what is physically happening.  Contact topology is a discrete latent event,
+but `sticking`, `sliding`, `transfer` and `jam` are derived from patch gap,
+relative velocity, wrench and task progress rather than used as the primary
+state vocabulary.
 
 The falsifiable hypothesis is:
 
-> A calibrated posterior over task-specified constraint margins, activation
-> and contact identity is a smaller and more transferable decision state for
-> local precision correction than a visual point pose, global pose
+> A calibrated sparse hybrid posterior over object-centric interaction
+> patches, continuous physical state and task-relative constraint margins is
+> a smaller and more transferable decision state for local precision
+> correction than a visual point pose, categorical contact modes, global pose
 > covariance, or matched-capacity raw observation history.
 
 The novelty is not “using belief.”  It is the combination of:
@@ -121,6 +134,24 @@ manifestations of shared margin and contact-state estimation problems.  A new
 manifestation counts as zero-shot evidence only when it can be expressed with
 the frozen predicate vocabulary and is executed without a task-specific head,
 controller branch or test-instance update.
+
+### 3.3 Representation richness is not the contribution
+
+A denser state is not automatically a better belief.  Exact pointwise contact
+pressure is not identifiable from ordinary multi-view vision and robot
+proprioception, and a full surface field can be unnecessary for rigid-body
+control.  The primary representation therefore uses sparse interaction-patch
+hypotheses with distributions over object-local position, normal, signed gap,
+relative motion and observable integrated wrench.  A dense contact field is a
+matched upper bound or ablation, not the default method.
+
+The scientific criterion is decision sufficiency.  The benchmark must include
+paired histories with the same current pose, nominal action and categorical
+contact label but opposite optimal corrections due to contact side, normal,
+counterpart identity or active constraint.  If the proposed belief cannot
+separate those pairs and lower oracle action regret relative to categorical
+and raw-history baselines, no controller result supports the representation
+claim.
 
 ## 4. Why this is manipulation-wide without being vague
 

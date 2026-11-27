@@ -136,29 +136,61 @@ Positive means satisfied, zero is the boundary and negative is violated.
 
 ## 3. Latent state and belief
 
-The latent state contains only variables that can change a constraint decision:
+The method separates a task-independent physical posterior from the
+task-program query.  Otherwise changing the requested goal could incorrectly
+change the model's estimate of what is physically happening.
+
+The world posterior is
 
 ```text
-y_t = {
-  task-relevant relative transforms,
-  signed margins rho_1:K,
-  active flags a_1:K,
-  contact entity and mode m_1:K,
-  relevant environment displacement,
-  nuisance contact parameters eta
-}.
+B_world,t = p(S_t, H_t, Theta | z_vision,0:t,
+                                     z_prop,0:t,
+                                     u_0:t-1, G),
 ```
 
-The filter maintains
+where `S_t` contains object-relative SE(3) poses and twists, `Theta` contains
+uncertain nuisance physics, and `H_t` is a variable-size set of sparse
+proximity/contact-patch hypotheses.  A patch hypothesis contains
 
 ```text
-b_t = p(y_t | z_vision,0:t, z_prop,0:t, u_0:t-1, G, C).
+h_l = [
+  ordered entity pair,
+  object-local surface coordinates and covariance,
+  contact normal,
+  signed gap,
+  normal and tangential relative velocity,
+  integrated normal/tangential impulse or wrench distribution
+].
 ```
 
-Continuous transforms and margins use particles or a mixture distribution;
-activation and contact modes are categorical. Symmetry is represented by
-equivalence classes in the geometry contract rather than duplicated as
-conflicting pose modes.
+The task-relative precision belief is the push-forward of that same physical
+posterior through the supplied predicates:
+
+```text
+B_C,t = (rho_C)_# B_world,t
+      = p({rho_k, dot_rho_k, a_k, J_k}_k | B_world,t, G, C).
+```
+
+The constraint program therefore selects which physical quantities matter to
+the next decision; it does not define a new physics estimator.  Continuous
+state and patch variables use particles or a mixture distribution.  Contact
+topology remains an inherently discrete latent event because contacts appear
+and disappear, but `sticking`, `sliding`, `transfer` and `jam` are derived
+summaries rather than primitive state labels:
+
+```text
+P(mode_l | B_world,t) = derive(g_l, v_l, lambda_l, Theta).
+```
+
+This is not a dense pressure-field claim.  Without tactile sensing, multiple
+contact-force distributions can explain the same camera, joint and wrist
+signals.  The posterior must preserve that ambiguity; it must not report a
+pointwise force map as measured ground truth.  Dense surface fields are an
+ablation or upper bound.  Sparse patch moments are the primary representation
+for rigid-body precision control.
+
+Symmetry is represented by equivalence classes in the geometry contract
+rather than duplicated as conflicting pose modes.
 
 For continuous axial symmetry, pose equality compares the task-relevant axis
 and translation while quotienting axial yaw. If the two object ends are also
@@ -171,8 +203,8 @@ The exported belief token for constraint `k` is
 ```text
 b_k = [
   E[rho_k], Var[rho_k], quantiles(rho_k),
-  P(rho_k < 0), P(a_k = 1), P(m_k),
-  contact-entity probabilities,
+  P(rho_k < 0), P(a_k = 1),
+  relevant patch/entity probabilities and derived P(mode_l),
   local sensitivity E[J_k]
 ].
 ```
@@ -208,7 +240,8 @@ tracking error, measured/estimated joint torque when available.
 ```
 
 The history encoder is conditioned on candidate geometry, the commanded local
-motion and candidate contact state. It estimates a likelihood ratio
+motion and candidate sparse interaction patches. It estimates a likelihood
+ratio
 
 ```text
 r_phi(H_t, y, U, G) ~= p(H_t | y, U, G) / p(H_t | U, G).
@@ -239,14 +272,27 @@ low-level precision failures.
 
 At every synchronized control step:
 
-1. propagate continuous hypotheses through measured robot motion and nuisance
-   dynamics;
-2. evaluate every program margin and local Jacobian for each hypothesis;
+1. generate or retain only geometry-proximal sparse interaction hypotheses;
+2. propagate scene, patch and nuisance-physics hypotheses with the commanded
+   action through an implicit contact model plus a learned constitutive
+   residual;
 3. apply the multi-view pose/environment likelihood;
-4. apply the proprioceptive likelihood ratio for candidate contact modes;
-5. normalize, resample or merge equivalent hypotheses;
-6. calibrate exported violation probabilities using a frozen validation-only
+4. apply the proprioceptive likelihood ratio to the candidate interaction
+   hypotheses;
+5. normalize, resample or merge physically and symmetry-equivalent
+   hypotheses;
+6. push the world posterior through every program margin and local Jacobian;
+7. calibrate exported violation probabilities using a frozen validation-only
    mapping.
+
+The transition must be action-conditioned.  A belief that only smooths the
+current contact category cannot predict whether two candidate corrections
+will create different future constraints and is not sufficient for control.
+Known SE(3) kinematics, unilateral contact, non-penetration and force
+aggregation are not learned.  Unknown friction, compliance, hysteresis,
+geometry completion and small model residuals may be learned.  A smoothed
+differentiable contact model is not assumed to be exact; contact-topology
+mixtures are retained across discontinuities.
 
 The estimator processes variable-size entity and predicate graphs. Task name,
 human description and benchmark archetype are unavailable model inputs.
@@ -260,18 +306,24 @@ receives privileged labels.
 Use a composite objective:
 
 ```text
-L = lambda_pose    * NLL(relative transform)
-  + lambda_margin  * NLL(signed constraint margins)
-  + lambda_mode    * CE(active/contact identity and mode)
-  + lambda_ratio   * binary ratio-estimation loss
-  + lambda_cal     * calibration loss
-  + lambda_cons    * graph/geometry consistency loss.
+L = lambda_pose     * NLL(relative transform and twist)
+  + lambda_patch    * patch association/localization NLL
+  + lambda_physics  * NLL(gap, relative motion and observable wrench moments)
+  + lambda_margin   * NLL(signed constraint margins)
+  + lambda_topology * CE(active contact topology)
+  + lambda_ratio    * binary ratio-estimation loss
+  + lambda_cal      * calibration loss
+  + lambda_cons     * graph/geometry/mechanics consistency loss.
 ```
 
-Hard negatives must share the same nominal action and similar current image or
-joint response while differing in the decision-relevant contact identity or
-margin sign. Otherwise a large encoder can solve the dataset from task or
-layout shortcuts.
+Mode labels may be scored as derived diagnostics, but they are not required as
+the primary supervision target.  Unobservable pointwise force is masked rather
+than filled with simulator truth and presented as a deployable estimate.
+
+Hard negatives must share the same nominal action, categorical interaction
+summary and similar current image or joint response while differing in the
+decision-relevant patch geometry, constraint gradient or margin sign.
+Otherwise a large encoder can solve the dataset from task or layout shortcuts.
 
 Calibration is selected on validation families only. Test geometry,
 constraint graphs and policy rollouts are never used for temperature scaling,
@@ -317,19 +369,46 @@ Compare under exactly the same generated histories:
 1. vision point state;
 2. geometry-conditioned point state;
 3. raw-history recurrent state;
-4. task-specific belief upper bound;
-5. proposed shared active-constraint belief;
-6. privileged state oracle.
+4. categorical interaction-mode belief;
+5. object pose plus contact centroid/normal;
+6. proposed sparse hybrid interaction belief;
+7. dense surface-field or privileged-physics upper bound;
+8. task-specific belief upper bound; and
+9. privileged state oracle.
 
 Report:
 
 - normalized signed-margin `(rho/tau)` MAE and NLL;
+- sparse contact-patch localization and association NLL;
+- action-conditioned multi-step predictive NLL;
 - active predicate/contact identity accuracy;
 - Brier score and expected calibration error;
 - credible-set coverage;
 - false-safe rate `P(predicted safe | physically violated)`;
 - inference latency;
 - gaps for Z1 geometry, Z2 layout and Z4 composition.
+
+### 8.1 Mandatory action-aliasing gate
+
+Before aggregate controller training, construct paired histories whose
+categorical interaction labels, current object pose and nominal action match,
+but whose contact patch, normal or active constraint requires an opposite
+correction.  Examples include left-versus-right boundary contact, different
+neighbour identities under the same minimum clearance, and multimodal contact
+topologies with the same posterior mean.
+
+For each pair report:
+
+- whether the representation distinguishes the two states;
+- optimal residual-action top-1 and regret relative to a privileged oracle;
+- predicted violation probability for every shared candidate action; and
+- calibration and latency under a matched particle/action budget.
+
+The categorical belief is expected to fail this gate by construction.  The
+proposed belief must beat both it and a matched raw-history model.  A trivial
+analytical patch oracle is an upper bound, not method evidence.  Failure here
+halts R3: a longer horizon or larger residual network cannot recover physical
+variables that the belief has discarded.
 
 Do not proceed to a learned residual controller if the proposed belief is not
 better calibrated or more decision-useful than the matched raw-history and
@@ -404,13 +483,16 @@ evidence.
 ## 12. Implementation order
 
 1. physics-backed generic constraint evaluator and trajectory generator;
-2. point-state and privileged-oracle baselines;
-3. visual/proprioceptive likelihood modules and calibrated belief export;
-4. estimator-only held-out evaluation;
-5. analytical posterior-aware controller;
-6. held-out base-policy adapter;
-7. modular real benchmark;
-8. VLA compiler and end-to-end semantic evaluation.
+2. sparse patch/topology state and privileged-physics oracle;
+3. point-state, categorical, raw-history and dense-field upper-bound
+   baselines;
+4. visual/proprioceptive likelihood modules and calibrated world-belief
+   export;
+5. held-out estimator and mandatory action-aliasing evaluation;
+6. analytical posterior-aware controller with action-conditioned transitions;
+7. held-out base-policy adapter;
+8. modular real benchmark;
+9. VLA compiler and end-to-end semantic evaluation.
 
 The current `precision_layer.evaluator` implements the backend-independent
 signed-margin vocabulary. It consumes metric evidence supplied by a simulator,

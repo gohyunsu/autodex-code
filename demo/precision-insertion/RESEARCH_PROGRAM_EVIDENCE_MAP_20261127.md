@@ -62,7 +62,7 @@ cross-manifestation real evidence.
 | R0: task-agnostic program contract | constraint-program schema and split audit | structural tests plus rejection of Z1--Z4 leakage | passed structurally: v3 generates 48/12/24 train/validation/test programs with 4--8 entities, six frozen predicate primitives, 28 train and 12 test non-isomorphic graph classes, and zero split-audit violations; it emits no task/archetype label |
 | R1: procedural constraint world | generator for geometry, layouts, graph compositions and corrupted nominal trajectories | train/validation/test index whose joint hold-out passes the leakage audit | not passed: structural-v3 is now bound to 84 variable-entity MuJoCo worlds with SE(3) trajectories, train/test-disjoint physical primitive kinds, exact evidence bindings, native contact for every counterpart index and satisfied/violated support for every predicate type. Physics revision v3 adds matched fixed-contact dwell/slide, shallow movable touch/no-transfer and deeper movable push/transfer segments. The interaction sidecar now defines both relative motion and movable response as task-relative contact-interval states normalized by the smallest declared metric tolerance and latched until release. Fresh seeds 251 and 263 have non-zero interval-level sticking, sliding, no-transfer and transfer support in train and test. Validated mesh families, calibrated observations/dynamics, independently implemented upstream policies and real cross-manifestation sequences remain missing. |
 | R2: active-constraint identifiability | point-state, raw-history and explicit-belief estimators | calibrated margin/contact predictions on held-out graph compositions | synthetic identifiability gate passed; full R2 remains open. Seed-211 validation freezes the model weighting and transitions before fresh seeds 251 and 263. With oracle contact, the two-seed structured phase/relative/response macro-F1 means are 85.68/72.91/88.27%, versus point 52.03/39.08/61.06% and causal history 52.03/56.00/59.55%. Structured phase and relative ECE are 7.05/8.44%, versus history 12.92/19.74%. Point response ECE is lower (2.86% versus 7.07%) only because it recalls zero transfer on both final seeds; structured transfer recall is 66.67/60.00% while preserving no-transfer recall 91.95/100.00%. This passes the synthetic interaction-state representation gate, not real R2: observations/dynamics remain synthetic, policy diversity is procedural and synchronized real cross-manifestation histories are missing. |
-| R3: decision value of belief | matched controllers and action/time budgets | posterior-aware controller beats point-state MPC and implicit recurrent residual | analytical one-step and three-step MuJoCo diagnostics are implemented; R3-gamma validation selects `alpha=0.50`, but every controller still has 0/12 strict successes and 12/12 episodes with a hard failure on the joint-held-out test; with the same eight-particle/action budget, the posterior horizon improves terminal completion and final goal error over its one-step ablation but worsens violation-step rate, costs roughly four times the decision latency and does not beat the point horizon on normalized violation, so R3 remains failed while joint SE(3)/contact/activation belief transitions and a matched recurrent controller are missing |
+| R3: decision value of belief | matched controllers and action/time budgets | posterior-aware controller beats point-state MPC and implicit recurrent residual | analytical one-step and three-step MuJoCo diagnostics are implemented; R3-gamma validation selects `alpha=0.50`, but every controller still has 0/12 strict successes and 12/12 episodes with a hard failure on the joint-held-out test; with the same eight-particle/action budget, the posterior horizon improves terminal completion and final goal error over its one-step ablation but worsens violation-step rate, costs roughly four times the decision latency and does not beat the point horizon on normalized violation. R3 remains failed. The next gate is not a longer pose-only horizon: the estimator must first pass paired action-alias cases with joint SE(3), sparse patch/contact topology, activation and nuisance-physics transitions, against categorical and matched recurrent baselines. |
 | R4: policy-agnostic zero-shot transfer | at least three upstream interfaces with one policy class held out | the same frozen layer improves planner, imitation/diffusion and held-out VLA/policy class | missing |
 | R5: real modular benchmark | reproducible manifestations spanning at least four constraint motifs | tolerance sweeps, violation metrology and complete episode evidence without test-task updates | missing |
 | R6: semantic compiler | language/scene to constraint-program model | graph-generation error separated from execution error; frozen executor unchanged | evaluation schema, frozen vocabulary validation and graph/entity scorer implemented; model outputs, direct-VLA baseline and physical compiled-program execution missing |
@@ -197,15 +197,20 @@ only and cannot be scored as a physical active-constraint belief episode.
    the executable binding target rather than the legacy fixed-entity world;
 2. generate each candidate joint Z1--Z4 split and run `python3 -m
    precision_layer.audit INDEX.json`;
-3. train no controller yet: transition-derived phase is stable across three
-   fresh final seeds, but per-sample movable response is not.  The declared
-   100 ms displacement and class-balanced loss both fail.  Redefine response
-   as an interval-level state with accumulated, uncertainty-normalized
-   displacement and an explicit unknown state; retain the validated phase and
-   one-step relative channels, then require another development/final seed
-   pair before control;
-4. proceed to analytical posterior-aware constrained control only after the
-   identifiability and calibration gate passes.
+3. extend the privileged world state with variable-size sparse interaction
+   patches: object-local coordinates, covariance, normal, signed gap, relative
+   motion, contact topology and observable integrated wrench;
+4. construct paired action-alias histories with the same pose, nominal action
+   and categorical phase/relative/response state but opposite oracle
+   corrections due to patch side, normal, counterpart identity or active
+   constraint;
+5. compare point state, pose Gaussian, the frozen categorical interval belief,
+   matched raw history, pose-plus-contact-centroid, sparse hybrid belief and a
+   dense/privileged upper bound under matched action and compute budgets;
+6. require the sparse hybrid belief to improve margin/contact predictive NLL,
+   calibration and oracle residual-action regret on fresh held-out generators;
+   only then resume R3 controller training with action-conditioned joint
+   SE(3)/patch/topology/activation transitions.
 
 The current MuJoCo adapter can be checked against the independent cylinder
 environment with `scripts/precision_layer/validate_blind_assembly_adapter.py`.
