@@ -1,0 +1,2033 @@
+{
+  "cases": [
+    {
+      "case_id": "hidden_axis_0_sign_-1",
+      "current_categorical_interaction": {
+        "contact_entity_role": "none",
+        "phase": "separated",
+        "relative_motion": "static"
+      },
+      "current_measured_wrench_world": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "current_payload_pose_world": {
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "translation_m": [
+          0.0,
+          0.0,
+          0.1
+        ]
+      },
+      "deployment_visible_probe_history": [
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.0
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            -0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.02
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": true,
+          "measured_wrench_world": [
+            0.007948525312750181,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            -0.0062,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.04
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            -0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.06
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.08
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.1
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0062,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.12
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.14
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.16
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            -0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.18
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            -0.0062,
+            0.1
+          ],
+          "timestamp_s": 0.2
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            -0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.22
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.24
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.26
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0062,
+            0.1
+          ],
+          "timestamp_s": 0.28
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.3
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.32
+        }
+      ],
+      "generator_revision": "partial_observation_alias_microbenchmark_v1",
+      "oracle_candidate_id": "plus_x",
+      "oracle_definition": "candidate maximizing displacement along the strongest historical contact normal on the payload",
+      "privileged_contact_patch_memory": {
+        "centroid_world_m": [
+          -0.026099999999999998,
+          0.0,
+          0.1
+        ],
+        "counterpart_entity_id": "hidden_boundary",
+        "counterpart_local_centroid_m": [
+          0.009899999999999999,
+          0.0,
+          0.0
+        ],
+        "event_count": 1,
+        "force_weighted_signed_gap_m": -0.00020000000000000226,
+        "integrated_force_on_payload_world_n": [
+          0.007948525312750181,
+          0.0,
+          0.0
+        ],
+        "integrated_torque_about_payload_center_world_nm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "minimum_signed_gap_m": -0.00020000000000000226,
+        "normal_on_payload_world": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "payload_local_centroid_m": [
+          -0.019899999999999998,
+          0.0,
+          0.0
+        ],
+        "payload_local_covariance_m2": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ]
+      },
+      "privileged_hidden_boundary_position_world_m": [
+        -0.036,
+        0.0,
+        0.1
+      ],
+      "residual_candidates": {
+        "minus_x": [
+          -0.002,
+          0.0,
+          0.0
+        ],
+        "minus_y": [
+          0.0,
+          -0.002,
+          0.0
+        ],
+        "plus_x": [
+          0.002,
+          0.0,
+          0.0
+        ],
+        "plus_y": [
+          0.0,
+          0.002,
+          0.0
+        ],
+        "zero": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "schema": "precision_partial_observation_alias_case_v1"
+    },
+    {
+      "case_id": "hidden_axis_0_sign_+1",
+      "current_categorical_interaction": {
+        "contact_entity_role": "none",
+        "phase": "separated",
+        "relative_motion": "static"
+      },
+      "current_measured_wrench_world": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "current_payload_pose_world": {
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "translation_m": [
+          0.0,
+          0.0,
+          0.1
+        ]
+      },
+      "deployment_visible_probe_history": [
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.0
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            -0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.02
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            -0.0062,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.04
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            -0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.06
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.08
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.1
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": true,
+          "measured_wrench_world": [
+            -0.007948525312750181,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0062,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.12
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.14
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.16
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            -0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.18
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            -0.0062,
+            0.1
+          ],
+          "timestamp_s": 0.2
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            -0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.22
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.24
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.26
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0062,
+            0.1
+          ],
+          "timestamp_s": 0.28
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.3
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.32
+        }
+      ],
+      "generator_revision": "partial_observation_alias_microbenchmark_v1",
+      "oracle_candidate_id": "minus_x",
+      "oracle_definition": "candidate maximizing displacement along the strongest historical contact normal on the payload",
+      "privileged_contact_patch_memory": {
+        "centroid_world_m": [
+          0.026099999999999998,
+          0.0,
+          0.1
+        ],
+        "counterpart_entity_id": "hidden_boundary",
+        "counterpart_local_centroid_m": [
+          -0.009899999999999999,
+          0.0,
+          0.0
+        ],
+        "event_count": 1,
+        "force_weighted_signed_gap_m": -0.00020000000000000226,
+        "integrated_force_on_payload_world_n": [
+          -0.007948525312750181,
+          0.0,
+          0.0
+        ],
+        "integrated_torque_about_payload_center_world_nm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "minimum_signed_gap_m": -0.00020000000000000226,
+        "normal_on_payload_world": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "payload_local_centroid_m": [
+          0.019899999999999998,
+          0.0,
+          0.0
+        ],
+        "payload_local_covariance_m2": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ]
+      },
+      "privileged_hidden_boundary_position_world_m": [
+        0.036,
+        0.0,
+        0.1
+      ],
+      "residual_candidates": {
+        "minus_x": [
+          -0.002,
+          0.0,
+          0.0
+        ],
+        "minus_y": [
+          0.0,
+          -0.002,
+          0.0
+        ],
+        "plus_x": [
+          0.002,
+          0.0,
+          0.0
+        ],
+        "plus_y": [
+          0.0,
+          0.002,
+          0.0
+        ],
+        "zero": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "schema": "precision_partial_observation_alias_case_v1"
+    },
+    {
+      "case_id": "hidden_axis_1_sign_-1",
+      "current_categorical_interaction": {
+        "contact_entity_role": "none",
+        "phase": "separated",
+        "relative_motion": "static"
+      },
+      "current_measured_wrench_world": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "current_payload_pose_world": {
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "translation_m": [
+          0.0,
+          0.0,
+          0.1
+        ]
+      },
+      "deployment_visible_probe_history": [
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.0
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            -0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.02
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            -0.0062,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.04
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            -0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.06
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.08
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.1
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0062,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.12
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.14
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.16
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            -0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.18
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": true,
+          "measured_wrench_world": [
+            0.0,
+            0.007948525312750181,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            -0.0062,
+            0.1
+          ],
+          "timestamp_s": 0.2
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            -0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.22
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.24
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.26
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0062,
+            0.1
+          ],
+          "timestamp_s": 0.28
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.3
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.32
+        }
+      ],
+      "generator_revision": "partial_observation_alias_microbenchmark_v1",
+      "oracle_candidate_id": "plus_y",
+      "oracle_definition": "candidate maximizing displacement along the strongest historical contact normal on the payload",
+      "privileged_contact_patch_memory": {
+        "centroid_world_m": [
+          0.0,
+          -0.026099999999999998,
+          0.1
+        ],
+        "counterpart_entity_id": "hidden_boundary",
+        "counterpart_local_centroid_m": [
+          0.0,
+          0.009899999999999999,
+          0.0
+        ],
+        "event_count": 1,
+        "force_weighted_signed_gap_m": -0.00020000000000000226,
+        "integrated_force_on_payload_world_n": [
+          0.0,
+          0.007948525312750181,
+          0.0
+        ],
+        "integrated_torque_about_payload_center_world_nm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "minimum_signed_gap_m": -0.00020000000000000226,
+        "normal_on_payload_world": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "payload_local_centroid_m": [
+          0.0,
+          -0.019899999999999998,
+          0.0
+        ],
+        "payload_local_covariance_m2": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ]
+      },
+      "privileged_hidden_boundary_position_world_m": [
+        0.0,
+        -0.036,
+        0.1
+      ],
+      "residual_candidates": {
+        "minus_x": [
+          -0.002,
+          0.0,
+          0.0
+        ],
+        "minus_y": [
+          0.0,
+          -0.002,
+          0.0
+        ],
+        "plus_x": [
+          0.002,
+          0.0,
+          0.0
+        ],
+        "plus_y": [
+          0.0,
+          0.002,
+          0.0
+        ],
+        "zero": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "schema": "precision_partial_observation_alias_case_v1"
+    },
+    {
+      "case_id": "hidden_axis_1_sign_+1",
+      "current_categorical_interaction": {
+        "contact_entity_role": "none",
+        "phase": "separated",
+        "relative_motion": "static"
+      },
+      "current_measured_wrench_world": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "current_payload_pose_world": {
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "translation_m": [
+          0.0,
+          0.0,
+          0.1
+        ]
+      },
+      "deployment_visible_probe_history": [
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.0
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            -0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.02
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            -0.0062,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.04
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            -0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.06
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.08
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.1
+        },
+        {
+          "commanded_delta_m": [
+            0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0062,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.12
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0031,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.14
+        },
+        {
+          "commanded_delta_m": [
+            -0.0031,
+            0.0,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.16
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            -0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.18
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            -0.0062,
+            0.1
+          ],
+          "timestamp_s": 0.2
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            -0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.22
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.24
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.26
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            0.0031,
+            0.0
+          ],
+          "contact_event": true,
+          "measured_wrench_world": [
+            0.0,
+            -0.007948525312750181,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0062,
+            0.1
+          ],
+          "timestamp_s": 0.28
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0031,
+            0.1
+          ],
+          "timestamp_s": 0.3
+        },
+        {
+          "commanded_delta_m": [
+            0.0,
+            -0.0031,
+            0.0
+          ],
+          "contact_event": false,
+          "measured_wrench_world": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_position_world_m": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "timestamp_s": 0.32
+        }
+      ],
+      "generator_revision": "partial_observation_alias_microbenchmark_v1",
+      "oracle_candidate_id": "minus_y",
+      "oracle_definition": "candidate maximizing displacement along the strongest historical contact normal on the payload",
+      "privileged_contact_patch_memory": {
+        "centroid_world_m": [
+          0.0,
+          0.026099999999999998,
+          0.1
+        ],
+        "counterpart_entity_id": "hidden_boundary",
+        "counterpart_local_centroid_m": [
+          0.0,
+          -0.009899999999999999,
+          0.0
+        ],
+        "event_count": 1,
+        "force_weighted_signed_gap_m": -0.00020000000000000226,
+        "integrated_force_on_payload_world_n": [
+          0.0,
+          -0.007948525312750181,
+          0.0
+        ],
+        "integrated_torque_about_payload_center_world_nm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "minimum_signed_gap_m": -0.00020000000000000226,
+        "normal_on_payload_world": [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        "payload_local_centroid_m": [
+          0.0,
+          0.019899999999999998,
+          0.0
+        ],
+        "payload_local_covariance_m2": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ]
+      },
+      "privileged_hidden_boundary_position_world_m": [
+        0.0,
+        0.036,
+        0.1
+      ],
+      "residual_candidates": {
+        "minus_x": [
+          -0.002,
+          0.0,
+          0.0
+        ],
+        "minus_y": [
+          0.0,
+          -0.002,
+          0.0
+        ],
+        "plus_x": [
+          0.002,
+          0.0,
+          0.0
+        ],
+        "plus_y": [
+          0.0,
+          0.002,
+          0.0
+        ],
+        "zero": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "schema": "precision_partial_observation_alias_case_v1"
+    }
+  ],
+  "claim_scope": "privileged_history_information_contract_only_not_learned_estimator_not_R2_not_R3_not_real_robot_evidence",
+  "generator_revision": "partial_observation_alias_microbenchmark_v1",
+  "representations": {
+    "action_history": {
+      "best_deterministic_action_accuracy_ceiling": 0.25,
+      "case_count": 4,
+      "conflicting_state_count": 1,
+      "oracle_action_conditional_entropy_bits": 2.0,
+      "representation": "action_history",
+      "unique_representation_states": 1
+    },
+    "contact_event_history": {
+      "best_deterministic_action_accuracy_ceiling": 1.0,
+      "case_count": 4,
+      "conflicting_state_count": 0,
+      "oracle_action_conditional_entropy_bits": 0.0,
+      "representation": "contact_event_history",
+      "unique_representation_states": 4
+    },
+    "current_state": {
+      "best_deterministic_action_accuracy_ceiling": 0.25,
+      "case_count": 4,
+      "conflicting_state_count": 1,
+      "oracle_action_conditional_entropy_bits": 2.0,
+      "representation": "current_state",
+      "unique_representation_states": 1
+    },
+    "privileged_hidden_geometry": {
+      "best_deterministic_action_accuracy_ceiling": 1.0,
+      "case_count": 4,
+      "conflicting_state_count": 0,
+      "oracle_action_conditional_entropy_bits": 0.0,
+      "representation": "privileged_hidden_geometry",
+      "unique_representation_states": 4
+    },
+    "privileged_patch_memory": {
+      "best_deterministic_action_accuracy_ceiling": 1.0,
+      "case_count": 4,
+      "conflicting_state_count": 0,
+      "oracle_action_conditional_entropy_bits": 0.0,
+      "representation": "privileged_patch_memory",
+      "unique_representation_states": 4
+    },
+    "wrench_history": {
+      "best_deterministic_action_accuracy_ceiling": 1.0,
+      "case_count": 4,
+      "conflicting_state_count": 0,
+      "oracle_action_conditional_entropy_bits": 0.0,
+      "representation": "wrench_history",
+      "unique_representation_states": 4
+    }
+  },
+  "schema": "precision_partial_observation_alias_audit_v1"
+}

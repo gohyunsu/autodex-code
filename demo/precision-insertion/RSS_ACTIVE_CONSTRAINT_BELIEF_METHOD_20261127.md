@@ -699,6 +699,19 @@ the proposed method or R2 evidence. It establishes a useful structured floor:
 the learned model must condition transitions and emissions on geometry,
 motion and contact response while calibrating their joint uncertainty.
 
+Two action-alias information contracts now prevent overclaiming this
+structure.  The clean same-pose contact contract shows that categorical state
+has a 25% deterministic action ceiling, but known geometry, instantaneous
+privileged wrench and privileged patch each solve all four directions.  The
+partial-observation contract then uses one shared cross probe and returns to
+the same pose, zero wrench and no-contact state.  Current state and action
+history remain at 25%, while wrench history and even binary contact-event
+timing reach 100%.  Thus history is necessary in the second construction, but
+a rich sparse belief is still not.  Both reports are explicitly marked
+`not_R2`: the learned experiment must add noise, occlusion, multi-contact
+ambiguity and held-out mechanism generators, then beat event/wrench-history
+and matched recurrent baselines in decision regret or calibration.
+
 A stricter test-only ablation ties the three contact-candidate transition rows
 and still reaches 96.75% all-waypoint accuracy, 94.23% macro recall and 93.75%
 movable-neighbour recall. Thus the gain is not due to memorizing role-specific
