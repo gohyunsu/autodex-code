@@ -212,6 +212,18 @@ def test_transfer_accepts_stationary_endpoint_sampled_just_before_completion(
     assert record["post_state"]["sample_timestamp_s"] == 102.49
 
 
+def test_transfer_accepts_small_distributed_clock_lead_at_start_and_endpoint(
+        tmp_path, monkeypatch):
+    kwargs = _setup(tmp_path, monkeypatch)
+    start = kwargs["pre_state"]
+    kwargs["pre_state"] = _state(102.303, start.full_q[:7])
+    kwargs["read_post_state"] = lambda: _state(
+        102.703, np.array([.13, .03, .03, .03, .03, .03, .03]))
+    record = execute_bound_held_transfer(**kwargs, enable_robot_motion=True)
+    assert record["measurement"]["trajectory_complete"] is True
+    assert record["post_state"]["sample_timestamp_s"] == 102.703
+
+
 def test_transfer_accepts_stock_follower_completion_residual(
         tmp_path, monkeypatch):
     """A 0.028 rad L2 residual passed the real follower on 2026-10-22."""

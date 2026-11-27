@@ -180,12 +180,19 @@ def execute_bound_held_transfer(
         max_hand_command_error_raw=limits.max_hand_command_error_raw,
         max_arm_velocity_rad_s=limits.max_arm_velocity_rad_s)
     now = _wall_time()
-    if (pre_state.sample_timestamp_s <= max(plan.joint_timestamp_s,
-                                            plan.key_capture_timestamp_s) or
-            pre_state.sample_timestamp_s > now or
-            float(np.max(np.abs(pre_state.full_q[:7] - transfer[0, :7]))) >
-            limits.max_start_joint_error_rad):
-        raise ValueError("live held start differs from the post-lift transfer")
+    start_age_s = now - pre_state.sample_timestamp_s
+    start_joint_error_rad = float(np.max(np.abs(
+        pre_state.full_q[:7] - transfer[0, :7])))
+    if (start_age_s < -limits.max_arm_hand_skew_s or
+            start_age_s > limits.max_start_age_s or
+            start_joint_error_rad > limits.max_start_joint_error_rad):
+        raise ValueError(
+            "live held start differs from the post-lift transfer: "
+            f"sample_age_s={start_age_s:.6f}, "
+            f"max_sample_age_s={limits.max_start_age_s:.6f}, "
+            f"joint_error_rad={start_joint_error_rad:.6f}, "
+            "max_joint_error_rad="
+            f"{limits.max_start_joint_error_rad:.6f}")
     if enable_robot_motion is not True:
         raise PermissionError("held transfer needs explicit live motion interlock")
     commissioning = _verify_noncontact_controller(
@@ -233,13 +240,22 @@ def execute_bound_held_transfer(
         # The first-party follower already checked a stopped FR3 endpoint.
         # A second, tighter Python threshold produced a false failure after
         # the real 2026-10-22 transfer; external adapters still need it.
+        end_age_s = now - post.sample_timestamp_s
+        end_joint_error_rad = float(np.max(np.abs(
+            post.full_q[:7] - transfer[-1, :7])))
         if (post.sample_timestamp_s < begun or
-                post.sample_timestamp_s > now or
-                now - post.sample_timestamp_s > limits.max_end_state_age_s or
+                end_age_s < -limits.max_arm_hand_skew_s or
+                end_age_s > limits.max_end_state_age_s or
                 (type(adapter) is not FrankaMeasuredLiftAdapter and
-                 float(np.max(np.abs(post.full_q[:7] - transfer[-1, :7]))) >
+                 end_joint_error_rad >
                  limits.max_end_joint_error_rad)):
-            raise RuntimeError("measured transfer hold differs from plan")
+            raise RuntimeError(
+                "measured transfer hold differs from plan: "
+                f"sample_age_s={end_age_s:.6f}, "
+                f"max_sample_age_s={limits.max_end_state_age_s:.6f}, "
+                f"joint_error_rad={end_joint_error_rad:.6f}, "
+                "max_joint_error_rad="
+                f"{limits.max_end_joint_error_rad:.6f}")
         record = {
             **base, "started_at_s": begun, "completed_at_s": completed,
             "measurement": {"trajectory_complete": True,
