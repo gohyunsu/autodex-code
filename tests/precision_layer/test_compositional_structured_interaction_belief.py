@@ -143,6 +143,8 @@ def test_end_to_end_structured_runner_opens_labels_after_predictions(tmp_path):
     assert report["fixed_movable_response_compatibility_enforced"] is True
     assert report[
         "counterpart_response_transition_latched_within_contact"] is True
+    assert report[
+        "relative_motion_transition_latched_within_contact"] is True
     for system in ("point_state", "structured_belief"):
         metrics = report[system]["metrics"]
         assert 0.0 <= metrics["contact_identity_top1"] <= 1.0

@@ -1,0 +1,52 @@
+{
+  "claim_scope": "synthetic_interaction_state_identifiability_not_real_or_downstream_control_evidence",
+  "development": {
+    "baseline_report_sha256": "7f344925202730241a589147dfd2779721989688fcddf51f5b73b1016aca9935",
+    "corpus_seed": 211,
+    "interaction_mode_manifest_sha256": "77d658fe3f3ca9baaa03f032db414012eb4617720397b87e64c20d4e4c51815b",
+    "response_class_weight_exponent": 1.0,
+    "selection_report_sha256": "f6e1555c5df9996923a9353a758bce74496df25c66c798339967c36ff5a9f7bb",
+    "structured_config_sha256": "b0874c2709b6be3339afa37fb01672ac30a188eb1546cd5c68bb856fd5409220"
+  },
+  "final_evidence": {
+    "251": {
+      "baseline_report_sha256": "efb4a4e77e440a637aa83e7436a31132f081e8d28887bddfccde3d7e7b96148f",
+      "interaction_mode_manifest_sha256": "ee02d9af3d51dac75d964f02e5b12b547ad381071a4e1dd696c120b8a947169e",
+      "observation_manifest_sha256": "0837bc42c43079beb786eb50a69a37676ee3e1de47197a4da6cd443f89da1854",
+      "structured_report_sha256": "1c49960015ab595aa1a4d921af7725bc7b462781c37149af90cdc4c85c67b2b8"
+    },
+    "263": {
+      "baseline_report_sha256": "35147c845bfadb6053932fa00ce488f8a07ced69a29b9142a21074e769522ffb",
+      "interaction_mode_manifest_sha256": "0b476e79ee1a858ab1025b5a9b508b57ae7e2ae0bb2de3e332c30bc47a666374",
+      "observation_manifest_sha256": "7d4dca557e419d84ef9c47366b67445ff9ad377f1e87a7a90724c0b49272754d",
+      "structured_report_sha256": "52169994138f12e0f935eca3d957639d5d4ae6063d34fa80b2fcfda7e10fdede"
+    }
+  },
+  "oracle_contact_two_seed_mean": {
+    "causal_history": {
+      "phase_ece": 0.12918951061984574,
+      "phase_macro_f1": 0.5203267891142679,
+      "relative_ece": 0.19741761378651215,
+      "relative_macro_f1": 0.5599595154474517,
+      "response_ece": 0.08395092228079228,
+      "response_macro_f1": 0.5954821288580471
+    },
+    "point_state": {
+      "phase_ece": 0.1369731655760441,
+      "phase_macro_f1": 0.5203267891142679,
+      "relative_ece": 0.15156444194331914,
+      "relative_macro_f1": 0.39076616923807705,
+      "response_ece": 0.028631224085285747,
+      "response_macro_f1": 0.6105790415553817
+    },
+    "structured_belief": {
+      "phase_ece": 0.07053196972238975,
+      "phase_macro_f1": 0.8568061157768196,
+      "relative_ece": 0.08440470701413869,
+      "relative_macro_f1": 0.7290915755782902,
+      "response_ece": 0.07066489105943909,
+      "response_macro_f1": 0.8826539081833852
+    }
+  },
+  "schema": "precision_r2_task_relative_interval_belief_summary_v1"
+}

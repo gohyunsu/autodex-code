@@ -5,7 +5,6 @@ from dataclasses import asdict
 import pytest
 
 from precision_layer.compositional_interaction_modes import (
-    InteractionModeThresholds,
     derive_interaction_mode_sequence,
     export_interaction_mode_sidecars,
     validate_interaction_mode_sidecar,
@@ -60,10 +59,7 @@ def test_factored_modes_separate_onset_slip_and_transfer():
         _waypoint(6, 0.06, "movable_0", 0.115),
     ]
 
-    result = derive_interaction_mode_sequence(
-        scene, program, labels,
-        thresholds=InteractionModeThresholds(
-            relative_motion_epsilon_m=1e-6))
+    result = derive_interaction_mode_sequence(scene, program, labels)
 
     assert result[0]["contact_phase"] == "separation"
     assert result[0]["counterpart_response"] == "not_applicable"
@@ -72,6 +68,10 @@ def test_factored_modes_separate_onset_slip_and_transfer():
     assert result[2]["relative_motion_mode"] == "sticking"
     assert result[2]["counterpart_response"] == "transfer"
     assert result[3]["relative_motion_mode"] == "sliding"
+    assert result[4]["relative_motion_mode"] == "sliding"
+    assert result[4]["relative_motion_threshold_m"] == 0.001
+    assert result[4][
+        "relative_motion_normalized_displacement"] > 1.0
     assert result[4]["counterpart_response"] == "transfer"
     assert result[4]["privileged_motion_m"]["counterpart"] == 0.0
     assert result[4]["privileged_motion_m"][
@@ -81,6 +81,8 @@ def test_factored_modes_separate_onset_slip_and_transfer():
         "counterpart_response_normalized_displacement"] > 1.0
     assert result[5]["counterpart_response"] == "not_applicable"
     assert result[6]["counterpart_response"] == "no_transfer"
+    assert result[6]["relative_motion_mode"] == "sticking"
+    assert result[6]["relative_motion_normalized_displacement"] == 0.0
     assert not validate_interaction_mode_sidecar({"waypoints": result})
 
 
@@ -109,6 +111,8 @@ def test_export_preserves_privileged_label_separation_and_support(tmp_path):
     assert manifest["train_support_sufficient_for_all_declared_factors"] is True
     assert manifest["response_episode_support_sufficient"] is False
     assert manifest["insufficient_response_episode_support"]
+    assert manifest["relative_episode_support_sufficient"] is False
+    assert manifest["insufficient_relative_episode_support"]
     assert manifest["support_counts"]["train"]["relative_motion_mode"][
         "sticking"] > 0
     assert manifest["support_counts"]["train"]["counterpart_response"][

@@ -172,11 +172,11 @@ def structure_point_prediction(
     movable = np.asarray(values["candidate_movable"], dtype=bool)
 
     contact_transition = _contact_transition(candidate_count, config)
-    relative_transition = _binary_transition(
+    relative_transition = _latched_response_transition(
         config.relative_stay_probability)
     response_transition = _latched_response_transition(
         config.response_stay_probability)
-    initial_binary = np.asarray([0.5, 0.5], dtype=float)
+    relative_initial = np.asarray([1.0, 0.0], dtype=float)
     response_initial = np.asarray([1.0, 0.0], dtype=float)
 
     contact = np.zeros_like(contact_emission)
@@ -192,7 +192,7 @@ def structure_point_prediction(
     # contract, not a task identity or a privileged label.
     contact_previous = np.zeros(candidate_count, dtype=float)
     contact_previous[0] = 1.0
-    relative_previous = np.tile(initial_binary, (candidate_count, 1))
+    relative_previous = np.tile(relative_initial, (candidate_count, 1))
     response_previous = np.tile(response_initial, (candidate_count, 1))
 
     for index in range(sample_count):
@@ -223,11 +223,11 @@ def structure_point_prediction(
             relative_prior = (
                 sustained_mass
                 * (relative_previous[candidate] @ relative_transition)
-                + onset_mass * initial_binary)
+                + onset_mass * relative_initial)
             if denominator > 1e-15:
                 relative_prior /= denominator
             else:
-                relative_prior = initial_binary
+                relative_prior = relative_initial
             relative_likelihood = np.clip(
                 relative_emission[index, candidate], 1e-12, 1.0
             ) ** config.factor_emission_power
@@ -389,6 +389,7 @@ def run_structured_interaction_belief(
         "no_contact_factor_compatibility_enforced": True,
         "fixed_movable_response_compatibility_enforced": True,
         "counterpart_response_transition_latched_within_contact": True,
+        "relative_motion_transition_latched_within_contact": True,
         "config": asdict(config),
         "point_state": {
             "sample_path": str(point_sample_path),
