@@ -55,6 +55,24 @@ HAND_IMAGE_SIZE = 640
 HAND_FOCUS = np.array([0., .07, -.08, 1.])
 
 
+def _hand_geometry_links(name: str) -> tuple[str, tuple[str, ...]]:
+    """Return the palm and opposing fingertip links for each saved URDF."""
+    return {
+        "inspire": (
+            "base_link",
+            ("right_thumb_4", "right_index_2", "right_middle_2"),
+        ),
+        "franka_gripper": (
+            "fr3_hand", ("fr3_leftfinger", "fr3_rightfinger"),
+        ),
+        "robotiq_2f85": (
+            "robotiq_85_base_link",
+            ("robotiq_85_left_finger_tip_link",
+             "robotiq_85_right_finger_tip_link"),
+        ),
+    }[name]
+
+
 def _digest(value: object) -> str:
     return hashlib.sha256(json.dumps(
         value, sort_keys=True, separators=(",", ":"),
@@ -117,7 +135,7 @@ def _robot_at_q(joint_q: Sequence[float], robot_urdf: Path, robot=None):
 def _hand_transform(joint_q: Sequence[float], robot_urdf: Path) -> np.ndarray:
     robot = _robot_at_q(joint_q, robot_urdf)
     spec = full_dof_end_effector_spec(np.asarray(joint_q).size)
-    hand_link = "base_link" if spec.name == "inspire" else "fr3_hand"
+    hand_link, _ = _hand_geometry_links(spec.name)
     return np.asarray(robot.get_transform(hand_link, robot.base_link),
                       dtype=float)
 
@@ -128,12 +146,9 @@ def _hand_and_finger_focus(
     """Project the measured thumb/index/middle contact region, not the wrist."""
     robot = _robot_at_q(joint_q, robot_urdf, robot)
     spec = full_dof_end_effector_spec(np.asarray(joint_q).size)
-    hand_link = "base_link" if spec.name == "inspire" else "fr3_hand"
+    hand_link, tip_links = _hand_geometry_links(spec.name)
     base = np.asarray(robot.get_transform(hand_link, robot.base_link),
                       dtype=float).copy()
-    tip_links = (("right_thumb_4", "right_index_2", "right_middle_2")
-                 if spec.name == "inspire" else
-                 ("fr3_leftfinger", "fr3_rightfinger"))
     tips = np.stack([
         np.asarray(robot.get_transform(name, robot.base_link),
                    dtype=float)[:3, 3]

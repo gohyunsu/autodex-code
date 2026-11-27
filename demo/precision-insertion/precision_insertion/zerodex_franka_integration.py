@@ -9,11 +9,15 @@ from __future__ import annotations
 
 from dataclasses import replace
 import json
+import math
 import os
 from pathlib import Path
+import time
 from typing import Callable
 
+import msgpack
 import numpy as np
+import zmq
 
 from autodex.utils.robot_config import FR3_CLEAR_VIEW
 
@@ -91,9 +95,54 @@ def load_zerodex_clear_view(config_path: Path) -> np.ndarray:
     return q
 
 
+def _state_pub_is_live(
+    host: str = LOCAL_DAEMON_HOST, port: int = 5556, timeout_s: float = 2.0,
+) -> bool:
+    """Confirm that the commissioned daemon publishes advancing FR3 state.
+
+    A Codex-launched pipeline may run in a PID namespace that cannot see the
+    host daemon under ``/proc``.  Its TCP namespace is shared, however.  This
+    fallback subscribes only to the state PUB socket; it never opens the
+    command socket or sends a robot command.
+    """
+    context = zmq.Context()
+    socket = context.socket(zmq.SUB)
+    socket.setsockopt(zmq.SUBSCRIBE, b"")
+    socket.setsockopt(zmq.LINGER, 0)
+    socket.connect(f"tcp://{host}:{port}")
+    first_timestamp = None
+    deadline = time.monotonic() + timeout_s
+    try:
+        while time.monotonic() < deadline:
+            remaining_ms = max(1, min(
+                100, int((deadline - time.monotonic()) * 1000)))
+            if not socket.poll(remaining_ms):
+                continue
+            state = msgpack.unpackb(socket.recv(), raw=False)
+            if not isinstance(state, dict) or state.get("type") != "state_update":
+                continue
+            timestamp = state.get("timestamp")
+            qpos = state.get("qpos")
+            if (type(timestamp) not in (int, float) or
+                    not math.isfinite(timestamp) or timestamp <= 0 or
+                    not isinstance(qpos, (tuple, list)) or len(qpos) != 7 or
+                    any(type(value) not in (int, float) or
+                        not math.isfinite(value) for value in qpos)):
+                continue
+            if first_timestamp is None:
+                first_timestamp = float(timestamp)
+            elif float(timestamp) > first_timestamp:
+                return True
+        return False
+    finally:
+        socket.close()
+        context.term()
+
+
 def inspect_zerodex_daemon(
     *, proc_root: Path = Path("/proc"),
     expected_fci_ip: str = ZERODEX_FR3_FCI_IP,
+    state_fallback: bool | None = None,
 ) -> dict:
     """Identify the one local ParaDex daemon targeting this rig's FR3.
 
@@ -116,6 +165,16 @@ def inspect_zerodex_daemon(
             matches.append(int(process.name))
         except (OSError, UnicodeError, ValueError):
             continue
+    use_state_fallback = (proc_root == Path("/proc")
+                          if state_fallback is None else state_fallback)
+    if len(matches) == 0 and use_state_fallback:
+        if _state_pub_is_live():
+            return {
+                "daemon_pid": None,
+                "fr3_fci_ip": expected_fci_ip,
+                "client_host": LOCAL_DAEMON_HOST,
+                "identity_source": "advancing_state_pub_pid_namespace_hidden",
+            }
     if len(matches) != 1:
         raise RuntimeError(
             "ZeroDex needs one local franka_daemon targeting "

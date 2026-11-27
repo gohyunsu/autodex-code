@@ -60,6 +60,19 @@ def test_inspect_zerodex_daemon_requires_exact_robot_and_ports(tmp_path):
         route.inspect_zerodex_daemon(proc_root=tmp_path)
 
 
+def test_inspect_zerodex_daemon_uses_read_only_state_when_pid_is_hidden(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(route, "_state_pub_is_live", lambda: True)
+    result = route.inspect_zerodex_daemon(
+        proc_root=tmp_path, state_fallback=True)
+    assert result == {
+        "daemon_pid": None,
+        "fr3_fci_ip": "172.16.1.11",
+        "client_host": "127.0.0.1",
+        "identity_source": "advancing_state_pub_pid_namespace_hidden",
+    }
+
+
 def _options(tmp_path: Path) -> RunLiveOptions:
     (tmp_path / "clear_view_arm_q.json").write_text(json.dumps({
         "schema": "precision_insertion_zerodex_clear_view_v1",
