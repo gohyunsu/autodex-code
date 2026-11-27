@@ -270,3 +270,12 @@ def test_lift_accepts_endpoint_sampled_just_before_completion(
         102.49, np.array([.13, .03, .03, .03, .03, .03, .03]))
     result = execute_bound_measured_lift(**kwargs, enable_robot_motion=True)
     assert result["post_state"]["sample_timestamp_s"] == 102.49
+
+
+def test_lift_accepts_small_distributed_clock_lead_at_endpoint(
+        tmp_path, monkeypatch):
+    kwargs = _setup(tmp_path, monkeypatch)
+    kwargs["read_post_state"] = lambda: _state(
+        102.703, np.array([.13, .03, .03, .03, .03, .03, .03]))
+    result = execute_bound_measured_lift(**kwargs, enable_robot_motion=True)
+    assert result["post_state"]["sample_timestamp_s"] == 102.703

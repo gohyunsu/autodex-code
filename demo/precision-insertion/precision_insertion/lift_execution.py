@@ -266,17 +266,26 @@ def execute_bound_measured_lift(
             max_hand_command_error_raw=limits.max_hand_command_error_raw,
             max_arm_velocity_rad_s=limits.max_arm_velocity_rad_s)
         now = _wall_time()
+        end_age_s = now - post.sample_timestamp_s
+        end_joint_error_rad = float(np.max(np.abs(
+            post.full_q[:7] - lift[-1, :7])))
         # The first-party follower already checked a stopped FR3 endpoint
         # against its own 0.04 rad L2 tolerance. Rechecking it here with a
         # separate threshold can reject a completed move after the hand has
         # closed; retain the endpoint check for external adapters only.
         if (post.sample_timestamp_s < begun or
-                post.sample_timestamp_s > now or
-                now - post.sample_timestamp_s > limits.max_end_state_age_s or
+                end_age_s < -limits.max_arm_hand_skew_s or
+                end_age_s > limits.max_end_state_age_s or
                 (type(adapter) is not FrankaMeasuredLiftAdapter and
-                 float(np.max(np.abs(post.full_q[:7] - lift[-1, :7]))) >
+                 end_joint_error_rad >
                  limits.max_end_joint_error_rad)):
-            raise RuntimeError("measured held lift endpoint differs from plan")
+            raise RuntimeError(
+                "measured held lift endpoint differs from plan: "
+                f"sample_age_s={end_age_s:.6f}, "
+                f"max_sample_age_s={limits.max_end_state_age_s:.6f}, "
+                f"joint_error_rad={end_joint_error_rad:.6f}, "
+                "max_joint_error_rad="
+                f"{limits.max_end_joint_error_rad:.6f}")
         record = {
             **base, "trajectory_complete": True, "force_abort": False,
             "started_at_s": begun, "completed_at_s": completed,
