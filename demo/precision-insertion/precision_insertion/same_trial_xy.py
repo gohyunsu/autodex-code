@@ -25,6 +25,7 @@ from .axis_jacobian import (
     plan_jacobian_linear_stroke, plan_jacobian_tip_axis_alignment,
 )
 from .endpoint import screen_grasp_endpoint
+from .end_effector import end_effector_spec
 from .frame_provenance import verify_frame_metadata
 from .geometry import validate_se3
 from .grounded_alignment import AlignmentLimits
@@ -991,7 +992,12 @@ def verify_same_trial_axial_handoff(path: Path) -> dict:
             raise ValueError(
                 "same-trial axial handoff has inconsistent target depth")
     hand_dof = len(record["measured_start"]["full_q"]) - 7
-    if (hand_dof not in {2, 6} or
+    end_effector = record.get("end_effector")
+    expected_hand_dof = (
+        end_effector_spec(end_effector).hand_dof
+        if isinstance(end_effector, str)
+        else hand_dof if hand_dof in {2, 6} else -1)
+    if (hand_dof != expected_hand_dof or
             axial.shape != (record["axial_sample_count"], 7 + hand_dof) or
             not np.array_equal(axial[0], record["axial_start_q"]) or
             not np.array_equal(axial[-1], record["axial_end_q"]) or
