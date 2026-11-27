@@ -18,6 +18,7 @@ Authoritative specifications:
   `RSS_ACTIVE_CONSTRAINT_BELIEF_METHOD_20261127.md`;
 - RSS novelty stress test: `RSS_NOVELTY_STRESS_TEST_20261127.md`;
 - RSS benchmark: `RSS_ZERO_SHOT_PRECISION_BENCHMARK_20261127.md`;
+- semantic compiler protocol: `VLA_CONSTRAINT_COMPILER_PROTOCOL_20261127.md`;
 - sparse interaction/action-alias contract:
   `R2_ACTION_ALIASING_CONTRACT_20261127.md`.
 
@@ -67,7 +68,7 @@ cross-manifestation real evidence.
 | R3: decision value of belief | matched controllers and action/time budgets | posterior-aware controller beats point-state MPC and implicit recurrent residual | analytical one-step and three-step MuJoCo diagnostics are implemented; R3-gamma validation selects `alpha=0.50`, but every controller still has 0/12 strict successes and 12/12 episodes with a hard failure on the joint-held-out test; with the same eight-particle/action budget, the posterior horizon improves terminal completion and final goal error over its one-step ablation but worsens violation-step rate, costs roughly four times the decision latency and does not beat the point horizon on normalized violation. R3 remains failed. The next gate is not a longer pose-only horizon: the estimator must first pass paired action-alias cases with joint SE(3), sparse patch/contact topology, activation and nuisance-physics transitions, against categorical and matched recurrent baselines. |
 | R4: policy-agnostic zero-shot transfer | at least three upstream interfaces with one policy class held out | the same frozen layer improves planner, imitation/diffusion and held-out VLA/policy class | missing |
 | R5: real modular benchmark | reproducible manifestations spanning at least four constraint motifs | tolerance sweeps, violation metrology and complete episode evidence without test-task updates | missing |
-| R6: semantic compiler | language/scene to constraint-program model | graph-generation error separated from execution error; frozen executor unchanged | evaluation schema, frozen vocabulary validation and graph/entity scorer implemented; model outputs, direct-VLA baseline and physical compiled-program execution missing |
+| R6: semantic compiler | language/scene to constraint-program model | graph-generation error separated from execution error; frozen executor unchanged | deterministic provider-independent request builder, hashed frozen prompt, strict no-repair response parser, evaluation schemas, vocabulary/grounding validator and graph/entity scorer are implemented and tested; model benchmark outputs, direct-VLA baseline and physical compiled-program execution remain missing |
 
 ## 3. Dependency order
 

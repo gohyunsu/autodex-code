@@ -25,7 +25,8 @@ be presented as direct VLA control results.
 Every compiler call receives only:
 
 1. one concise English instruction;
-2. a scene inventory with immutable entity IDs and roles;
+2. a scene inventory with immutable entity IDs, roles, geometry references and
+   state sources;
 3. geometry references or geometric descriptors available to the method;
 4. the frozen primitive/evaluator vocabulary;
 5. the output JSON schema.
@@ -41,18 +42,18 @@ Example input fragment:
 {
   "instruction": "Move payload_0 to goal_0 through the opening without touching boundary_0 or moving neighbour_0.",
   "scene_entities": [
-    {"entity_id": "payload_0", "role": "manipulated"},
-    {"entity_id": "goal_0", "role": "target"},
-    {"entity_id": "boundary_0", "role": "environment"},
-    {"entity_id": "neighbour_0", "role": "environment"}
+    {"entity_id": "payload_0", "role": "manipulated", "geometry": null, "state_source": "online_estimate"},
+    {"entity_id": "goal_0", "role": "target", "geometry": null, "state_source": "fixed_calibration"},
+    {"entity_id": "boundary_0", "role": "environment", "geometry": null, "state_source": "fixed_calibration"},
+    {"entity_id": "neighbour_0", "role": "environment", "geometry": null, "state_source": "online_estimate"}
   ],
   "available_primitives": [
-    ["pose_equality", "relative_pose_residual"],
-    ["signed_clearance", "mesh_signed_distance"],
-    ["required_contact", "pair_contact_state"],
-    ["forbidden_contact", "pair_contact_state"],
-    ["disturbance_budget", "entity_pose_displacement"],
-    ["path_manifold", "manifold_distance"]
+    {"type": "pose_equality", "evaluator": "relative_pose_residual"},
+    {"type": "signed_clearance", "evaluator": "mesh_signed_distance"},
+    {"type": "required_contact", "evaluator": "pair_contact_state"},
+    {"type": "forbidden_contact", "evaluator": "pair_contact_state"},
+    {"type": "disturbance_budget", "evaluator": "entity_pose_displacement"},
+    {"type": "path_manifold", "evaluator": "manifold_distance"}
   ],
   "output_schema": "precision_constraint_program_v1"
 }
@@ -75,17 +76,14 @@ underspecified, encode only the constraints explicitly supported by the input.
 User prompt:
 
 ```text
-Instruction:
-{instruction}
-
-Scene entities and geometry:
-{scene_json}
-
-Frozen primitives:
-{primitive_json}
-
-Output schema:
-{schema_json}
+One canonical JSON object containing:
+{
+  "instruction": ...,
+  "scene_entities": ...,
+  "scene_geometry": ...,
+  "frozen_primitives": ...,
+  "output_schema": ...
+}
 ```
 
 The same prompt is used for every physical manifestation.  Prompt tuning on
@@ -98,16 +96,38 @@ The compiler output is accepted for evaluation only when it:
 - conforms to `precision_constraint_program_v1`;
 - has a valid acyclic stage graph and valid references;
 - reuses supplied entity IDs without inventing entities;
-- uses vocabulary version `v1` and a frozen `(predicate, evaluator)` pair.
+- preserves each supplied entity role, geometry reference and state source;
+- uses vocabulary version `v1` and a frozen `(predicate, evaluator)` pair;
+- emits no non-empty `available_action_primitives`; that optional field remains
+  in the general program schema for hand-authored/oracle executor programs, but
+  it is outside the semantic compiler role.
 
 Invalid programs are recorded as compiler failures.  They are not repaired by
 a task-specific parser or silently replaced with an oracle program.
 
 The implementation is:
 
+- `precision_layer/compiler_prompt.py` for deterministic request construction,
+  request hashing and strict JSON response parsing;
 - `precision_layer/compiler_metrics.py`;
+- `scripts/precision_layer/build_constraint_compiler_request.py`;
 - `scripts/precision_layer/score_constraint_compiler.py`;
+- `config/precision_constraint_compiler_request.schema.json`;
 - `config/constraint_compiler_sample.schema.json`.
+
+The request builder embeds the exact frozen system prompt, canonicalized scene
+input, primitive vocabulary and complete output schema.  It is provider
+independent: Gemini, a local VLM/VLA or another model receives the same two
+messages.  A SHA-256 digest detects prompt or input drift.  The response parser
+accepts one strict JSON object only.  Markdown fences, prose, non-standard JSON,
+invented entities, changed scene metadata, unsupported predicates and action
+outputs are failures rather than silently repaired outputs.
+
+This interface does not ask the semantic model to estimate pose, velocity,
+contact, force or millimetre corrections.  Those quantities belong to the
+continuous mechanics belief and deterministic metric execution layer.  The
+compiler specifies only *which supplied entities and constraints matter, and
+in what stage order*.
 
 ## 5. Independent compiler metrics
 
@@ -157,7 +177,7 @@ separate adaptation conditions.
 
 ## 8. Current evidence boundary
 
-The schema, validator and offline scoring protocol are implemented and tested.
-No language/VLA model has yet generated a benchmark corpus, no direct VLA
-action baseline is connected, and no compiled program has yet driven a real
-robot.  Therefore R6 remains incomplete.
+The schema, frozen request/response interface, validator and offline scoring
+protocol are implemented and tested.  No language/VLA model has yet generated
+a benchmark corpus, no direct VLA action baseline is connected, and no
+compiled program has yet driven a real robot.  Therefore R6 remains incomplete.

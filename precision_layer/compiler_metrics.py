@@ -101,7 +101,18 @@ def _used_entities(program: Mapping) -> set[str]:
     }
 
 
-def _valid_prediction(program: Mapping, scene_entity_roles: Mapping[str, str]) -> None:
+def validate_compiled_program(
+    program: Mapping,
+    scene_entity_roles: Mapping[str, str],
+) -> None:
+    """Validate a compiler output against the frozen scene/vocabulary contract.
+
+    This is intentionally public so the online request/response boundary and
+    the offline scorer apply the same semantic checks.  JSON-Schema validation
+    remains the caller's responsibility; this function enforces graph,
+    grounding and frozen-vocabulary invariants that the schema cannot express.
+    """
+
     validate_program(program)
     if program.get("vocabulary_version") != "v1":
         raise ProgramValidationError("compiler must use frozen vocabulary v1")
@@ -151,10 +162,10 @@ def score_compiler_samples(samples: Sequence[Mapping]) -> dict:
         if any(not isinstance(role, str) or not role for role in scene_roles.values()):
             raise ValueError("scene entity roles must be non-empty strings")
         oracle = _json(Path(sample["oracle_program_path"]))
-        _valid_prediction(oracle, scene_roles)
+        validate_compiled_program(oracle, scene_roles)
         try:
             predicted = _json(Path(sample["predicted_program_path"]))
-            _valid_prediction(predicted, scene_roles)
+            validate_compiled_program(predicted, scene_roles)
         except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
             errors[type(error).__name__] += 1
             actual_signatures = _predicate_signatures(oracle)

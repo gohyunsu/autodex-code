@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://snuvclab.org/schemas/precision-constraint-compiler-request-v1.json",
+  "title": "Frozen language-to-constraint compiler request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "prompt_revision",
+    "input",
+    "output_schema",
+    "messages",
+    "request_sha256"
+  ],
+  "properties": {
+    "schema": {"const": "precision_constraint_compiler_request_v1"},
+    "prompt_revision": {"const": "constraint_compiler_prompt_v1"},
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "instruction",
+        "scene_entities",
+        "scene_geometry",
+        "available_primitives"
+      ],
+      "properties": {
+        "instruction": {"type": "string", "minLength": 1},
+        "scene_entities": {
+          "type": "array",
+          "minItems": 2,
+          "items": {"$ref": "#/$defs/sceneEntity"}
+        },
+        "scene_geometry": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/sceneGeometry"}
+        },
+        "available_primitives": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/primitive"}
+        }
+      }
+    },
+    "output_schema": {"type": "object"},
+    "messages": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "prefixItems": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["role", "content"],
+          "properties": {
+            "role": {"const": "system"},
+            "content": {"type": "string", "minLength": 1}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["role", "content"],
+          "properties": {
+            "role": {"const": "user"},
+            "content": {"type": "string", "minLength": 1}
+          }
+        }
+      ],
+      "items": false
+    },
+    "request_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "$defs": {
+    "fileRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "sceneEntity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity_id", "role", "geometry", "state_source"],
+      "properties": {
+        "entity_id": {"type": "string", "minLength": 1},
+        "role": {
+          "enum": ["manipulated", "target", "environment", "robot", "tool", "other"]
+        },
+        "geometry": {
+          "oneOf": [
+            {"type": "null"},
+            {"$ref": "#/$defs/fileRef"}
+          ]
+        },
+        "state_source": {
+          "enum": ["fixed_calibration", "online_estimate", "robot_kinematics"]
+        }
+      }
+    },
+    "sceneGeometry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity_id", "descriptor"],
+      "properties": {
+        "entity_id": {"type": "string", "minLength": 1},
+        "descriptor": {"type": "object"}
+      }
+    },
+    "primitive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "evaluator"],
+      "properties": {
+        "type": {"type": "string", "minLength": 1},
+        "evaluator": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}
