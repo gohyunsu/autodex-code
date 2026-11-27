@@ -226,6 +226,7 @@ def plan_held_transfer_and_axial(
     prior_query_records: tuple[dict[str, Any], ...] = (),
     start_at_preinsert: bool = False,
     exact_distances: bool = True,
+    preferred_transfer_goal_q: np.ndarray | None = None,
 ) -> InsertionPreflight:
     """Plan from a measured held state to preinsert and nominal 20 mm pose.
 
@@ -286,12 +287,28 @@ def plan_held_transfer_and_axial(
             "executable_transfer": False,
         })
     else:
+        preferred_goal = None
+        if preferred_transfer_goal_q is not None:
+            preferred_goal = np.asarray(
+                preferred_transfer_goal_q, dtype=np.float64)
+            if (preferred_goal.shape != (spec.full_dof,) or
+                    not np.all(np.isfinite(preferred_goal)) or
+                    not np.allclose(preferred_goal[7:], held,
+                                    atol=1e-4, rtol=0)):
+                raise ValueError(
+                    "preferred transfer endpoint must preserve the measured hold")
+        transfer_kwargs = {
+            "scene_cfg": trial_scene,
+            "include_obj_obstacle": False,
+            "return_result": True,
+            "lock_hand": True,
+            "timing_phase": "precision_insertion_preflight",
+        }
+        if preferred_goal is not None:
+            transfer_kwargs["preferred_goal_full_qpos"] = preferred_goal
         with timed("planning.held_transfer", phase="planning", kind="planning"):
             transfer_result = planner.plan_cartesian_pose(
-                start, targets.T_robot_hand_preinsert,
-                scene_cfg=trial_scene, include_obj_obstacle=False,
-                return_result=True, lock_hand=True,
-                timing_phase="precision_insertion_preflight")
+                start, targets.T_robot_hand_preinsert, **transfer_kwargs)
         query_records.append({
             "stage": "transfer", "success": bool(transfer_result.success),
             "planner_api": "plan_cartesian_pose",
@@ -299,6 +316,9 @@ def plan_held_transfer_and_axial(
             "failure_stage": getattr(transfer_result, "failure_stage", None),
             "planner_timing": dict(getattr(transfer_result, "timing", {}) or {}),
             "hand_lock": dict(getattr(transfer_result, "hand_lock", {}) or {}),
+            "endpoint_seed_source": (
+                None if preferred_goal is None else
+                "initial_sampled_axial_feasible_transfer_endpoint"),
         })
         if not transfer_result.success or transfer_result.trajectory is None:
             return result("transfer_unreachable")

@@ -306,3 +306,37 @@ def test_fresh_arrival_plans_axial_without_another_transfer(monkeypatch):
         **{**arguments, "start_q": displaced})
     assert rejected.status == "arrival_hold_goal_residual"
     assert len(planner.calls) == 0  # a shifted hold never reaches cuRobo
+
+
+def test_measured_replan_can_seed_the_axially_feasible_transfer_branch(
+        monkeypatch):
+    pickup, scene, calibration, targets, limits = _fixture()
+    planner = _Planner()
+    monkeypatch.setattr(
+        "precision_insertion.preflight.audit_held_joint_paths",
+        lambda **_: {"sampled_clear": True, "failures": []})
+    start = np.zeros(13)
+    start[7:] = .2
+    preferred = start.copy()
+    preferred[:7] = np.linspace(.1, .7, 7)
+    result = plan_held_transfer_and_axial(
+        planner=planner, trial_scene=scene, shared_root=Path("/tmp"),
+        calibration=calibration, targets=targets, start_q=start,
+        held_hand_q=start[7:], held_hand_source="measured", limits=limits,
+        axial_waypoint_step_m=.005,
+        preferred_transfer_goal_q=preferred)
+    assert result.status == "sampled_planning_pass"
+    np.testing.assert_array_equal(
+        planner.calls[0][2]["preferred_goal_full_qpos"], preferred)
+    assert result.planner_query_records[0]["endpoint_seed_source"] == (
+        "initial_sampled_axial_feasible_transfer_endpoint")
+
+    changed_hold = preferred.copy()
+    changed_hold[7] += .01
+    with pytest.raises(ValueError, match="preserve the measured hold"):
+        plan_held_transfer_and_axial(
+            planner=planner, trial_scene=scene, shared_root=Path("/tmp"),
+            calibration=calibration, targets=targets, start_q=start,
+            held_hand_q=start[7:], held_hand_source="measured", limits=limits,
+            axial_waypoint_step_m=.005,
+            preferred_transfer_goal_q=changed_hold)

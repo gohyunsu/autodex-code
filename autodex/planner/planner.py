@@ -1578,6 +1578,7 @@ class GraspPlanner:
         timing_parent_id: Optional[str] = None,
         timing_phase: str = "planning",
         lock_hand: bool = True,
+        preferred_goal_full_qpos: Optional[np.ndarray] = None,
     ) -> Optional[np.ndarray] | ConstrainedPlanResult:
         """Plan an exact Cartesian endpoint without a path pose metric."""
         if not self._native_pose_constraints_enabled:
@@ -1586,7 +1587,12 @@ class GraspPlanner:
                 scene_cfg=scene_cfg, include_obj_obstacle=include_obj_obstacle,
                 debug_dump_dir=debug_dump_dir, return_result=return_result,
                 timing_parent_id=timing_parent_id, timing_phase=timing_phase,
+                preferred_goal_full_qpos=preferred_goal_full_qpos,
             )
+        if preferred_goal_full_qpos is not None:
+            raise ValueError(
+                "preferred Cartesian endpoint is supported by the production "
+                "endpoint-approximation planner only")
         return self._plan_native_cartesian(
             start_full_qpos, target_wrist_pose, None,
             scene_cfg=scene_cfg, include_obj_obstacle=include_obj_obstacle,
@@ -1773,6 +1779,7 @@ class GraspPlanner:
         return_result: bool,
         timing_parent_id: Optional[str],
         timing_phase: str,
+        preferred_goal_full_qpos: Optional[np.ndarray] = None,
     ) -> Optional[np.ndarray] | ConstrainedPlanResult:
         """Previous production implementation of Cartesian pose planning.
 
@@ -1805,6 +1812,19 @@ class GraspPlanner:
             if (mask.shape != (6,) or not np.isfinite(mask).all()
                     or not np.all((mask == 0.0) | (mask == 1.0))):
                 raise ValueError("hold_vec_weight must be a float 0/1 vector of length 6")
+            preferred_goal = None
+            if preferred_goal_full_qpos is not None:
+                preferred_goal = np.asarray(
+                    preferred_goal_full_qpos, dtype=np.float32).reshape(-1)
+                if (preferred_goal.shape != self._init_state.shape or
+                        not np.isfinite(preferred_goal).all()):
+                    raise ValueError(
+                        "preferred_goal_full_qpos must be finite and match planner DOF")
+                if not np.allclose(
+                        preferred_goal[self._n_arm:],
+                        start_full[self._n_arm:], atol=1e-4, rtol=0):
+                    raise ValueError(
+                        "preferred Cartesian endpoint must preserve held hand joints")
 
             if debug_dump_dir is not None:
                 import json as _json
@@ -1817,6 +1837,9 @@ class GraspPlanner:
                     hold_vec_weight=mask,
                     include_obj_obstacle=include_obj_obstacle,
                     constraint_mode=np.asarray("endpoint_approximation"),
+                    preferred_goal_full_qpos=(
+                        np.empty(0, dtype=np.float32)
+                        if preferred_goal is None else preferred_goal),
                 )
                 if scene_cfg is not None:
                     with open(os.path.join(debug_dump_dir, f"{stem}_scene.json"), "w") as stream:
@@ -1859,9 +1882,14 @@ class GraspPlanner:
                     [quat_xyzw[3], quat_xyzw[0], quat_xyzw[1], quat_xyzw[2]],
                     dtype=torch.float32, device=device).unsqueeze(0).repeat(self.BATCH_SIZE, 1),
             )
-            retract = torch.tensor(start_full, dtype=torch.float32, device=device).unsqueeze(0)
+            endpoint_reference = (
+                start_full if preferred_goal is None else preferred_goal)
+            retract = torch.tensor(
+                endpoint_reference, dtype=torch.float32,
+                device=device).unsqueeze(0)
             retract = retract.repeat(self.BATCH_SIZE, 1)
-            seed = torch.tensor(start_full, dtype=torch.float32, device=device)
+            seed = torch.tensor(
+                endpoint_reference, dtype=torch.float32, device=device)
             seed = seed.unsqueeze(0).unsqueeze(0).repeat(self.BATCH_SIZE, 1, 1)
             result = self._ik_solver.solve_batch(
                 goal, retract_config=retract, seed_config=seed)
@@ -1873,19 +1901,22 @@ class GraspPlanner:
                 q_sol = result.solution.detach().cpu().numpy()
                 if q_sol.ndim == 3:
                     q_sol = q_sol[:, 0, :]
-                start_arm = start_full[:self._n_arm]
+                endpoint_reference_arm = endpoint_reference[:self._n_arm]
                 candidates = []
                 for index, is_success in enumerate(success_mask):
                     if not is_success:
                         continue
                     candidate = q_sol[index, :self._n_arm].copy()
-                    self._snap_arm(candidate, start_arm)
+                    self._snap_arm(candidate, endpoint_reference_arm)
                     candidates.append(candidate)
                 if not candidates:
                     failure_stage = "endpoint_ik"
                     solver_reported["status"] = "IK_FAIL"
                 else:
-                    target_arm = min(candidates, key=lambda arm: float(np.linalg.norm(arm - start_arm)))
+                    target_arm = min(
+                        candidates,
+                        key=lambda arm: float(np.linalg.norm(
+                            arm - endpoint_reference_arm)))
                     target_full = np.concatenate([target_arm.astype(np.float32), start_full[self._n_arm:]])
                     ok, trajectory = self._refine_fingers(start_full, target_full)
                     success = bool(ok)

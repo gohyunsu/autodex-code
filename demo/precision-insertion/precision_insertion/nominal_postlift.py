@@ -298,6 +298,19 @@ def plan_nominal_postlift_transfer(
         mode=mode, shared_root=root, calibration=calibration,
         T_key_hand=command,
         cylinder_yaw_gauge_socket_rad=yaw_gauge)
+    preferred_transfer_goal = None
+    if (spec.is_parallel_gripper and
+            trial.insertion_plan.transfer_trajectory is not None):
+        preferred_transfer_goal = np.asarray(
+            trial.insertion_plan.transfer_trajectory[-1],
+            dtype=np.float64).copy()
+        if preferred_transfer_goal.shape != joint_sample.full_q.shape:
+            raise ValueError(
+                "initial feasible transfer endpoint differs from live robot DOF")
+        # Keep the measured squeeze width while retaining the Franka
+        # redundancy branch that already completed the full axial stroke in
+        # this trial's initial preflight.
+        preferred_transfer_goal[7:] = joint_sample.full_q[7:]
     planning = plan_held_transfer_and_axial(
         planner=planner, trial_scene=trial.trial_scene,
         shared_root=root, calibration=calibration,
@@ -305,7 +318,8 @@ def plan_nominal_postlift_transfer(
         held_hand_q=joint_sample.full_q[7:],
         held_hand_source="measured", limits=limits,
         axial_waypoint_step_m=axial_waypoint_step_m,
-        exact_distances=False)
+        exact_distances=False,
+        preferred_transfer_goal_q=preferred_transfer_goal)
     return result(
         "sampled_postlift_preflight_pass" if planning.sampled_planning_pass
         else planning.status, targets=targets, planning=planning)

@@ -195,12 +195,17 @@ def test_parallel_nominal_route_preserves_selected_insertion_yaw(
         T_key_hand=insertion_gauge,
         wrist_correction_socket_m=correction,
         cylinder_yaw_gauge_socket_rad=yaw)
+    initial_transfer = np.stack([args["joint_sample"].full_q] * 2)
+    initial_transfer[-1, :7] += np.linspace(.01, .07, 7)
     args["trial"] = replace(
         args["trial"], nominal_insertion_T_key_hand=insertion_gauge,
         selected_insertion_T_key_hand=command,
         cylinder_yaw_gauge_socket_rad=yaw,
         wrist_correction_socket_m=correction,
-        pickup_plan=SimpleNamespace(wrist_se3=pickup_hand))
+        pickup_plan=SimpleNamespace(wrist_se3=pickup_hand),
+        insertion_plan=replace(
+            args["trial"].insertion_plan,
+            transfer_trajectory=initial_transfer))
     args["attempt"].wrist_correction_socket_m = correction
     monkeypatch.setattr(
         nominal_module, "end_effector_spec",
@@ -222,12 +227,18 @@ def test_parallel_nominal_route_preserves_selected_insertion_yaw(
 
     monkeypatch.setattr(nominal_module, "build_rigid_insertion_targets", targets)
     path = np.stack([args["joint_sample"].full_q] * 2)
-    monkeypatch.setattr(
-        nominal_module, "plan_held_transfer_and_axial",
-        lambda **kwargs: InsertionPreflight(
+    planning_calls = []
+
+    def plan(**kwargs):
+        planning_calls.append(kwargs)
+        return InsertionPreflight(
             "sampled_planning_pass", None, path, path,
             {"sampled_clear": True}, 1, kwargs["held_hand_q"],
-            "measured", ()))
+            "measured", ())
+
+    monkeypatch.setattr(
+        nominal_module, "plan_held_transfer_and_axial",
+        plan)
     result = plan_nominal_postlift_transfer(**args)
     assert result.status == "sampled_postlift_preflight_pass"
     np.testing.assert_allclose(result.relation.T_key_hand, physical)
@@ -238,6 +249,12 @@ def test_parallel_nominal_route_preserves_selected_insertion_yaw(
     assert calls[0]["cylinder_yaw_gauge_socket_rad"] == pytest.approx(yaw)
     assert target_calls[0]["cylinder_yaw_gauge_socket_rad"] == pytest.approx(yaw)
     assert result.targets.cylinder_yaw_gauge_socket_rad == pytest.approx(yaw)
+    np.testing.assert_allclose(
+        planning_calls[0]["preferred_transfer_goal_q"][:7],
+        initial_transfer[-1, :7])
+    np.testing.assert_allclose(
+        planning_calls[0]["preferred_transfer_goal_q"][7:],
+        args["joint_sample"].full_q[7:])
 
     output = write_nominal_postlift_preflight(
         result, tmp_path / "parallel_nominal")
