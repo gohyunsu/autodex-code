@@ -7,12 +7,17 @@ for the lift-only config. It shares the exact
 completion-checked Franka/Inspire executor used for pickup. During the stock
 joint-path follower, every state read on that motion thread also reads actual
 FR3 joints, velocity and wrist wrench plus Inspire measured/commanded motor
-positions. A stale state stream, FR3 reflex, motion timeout, insufficient
+positions. The arm proxy also intercepts the exact joint-velocity command
+successfully sent to the daemon. Each feedback sample records the most recent
+command as `base_action`; the first sample remains `null` because no command
+has preceded it. Measured joint displacement is never substituted for that
+command. A stale state stream, FR3 reflex, motion timeout, insufficient
 samples or unacknowledged terminal stop aborts
 without producing a positive lift controller result. It writes an exclusive
 controller trace even on an observed abort. Successful transfer/lateral
 calls also write three distinct SHA256-bound source records: sampled FR3 joint
-feedback, sampled wrist wrench, and sampled Inspire motor hold. The
+feedback with causal command, sampled wrist wrench, and sampled Inspire motor
+hold. The
 `grasp_held` field in those controller results means **motor hold only**; it
 does not prove that the key is physically present. The subsequent raw
 multi-view checkpoint decides that separately.

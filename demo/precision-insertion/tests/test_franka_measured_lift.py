@@ -30,6 +30,11 @@ class _Arm:
     def is_error(self):
         return False
 
+    def set_joint_velocity(self, velocity, *, duration_ms):
+        self.last_command = np.asarray(velocity, dtype=float)
+        self.last_duration_ms = duration_ms
+        return {"type": "success"}
+
 
 class _Hand:
     def __init__(self):
@@ -52,8 +57,10 @@ class _Executor:
     def follow_joint_trajectory(self, path, raw_hold):
         assert path.shape == (3, 13)
         assert raw_hold.shape == (3, 6)
-        for _ in range(self.sample_count):
+        for index in range(self.sample_count):
             self.arm.get_data()
+            self.arm.set_joint_velocity(
+                np.full(7, index + 1., dtype=float), duration_ms=50)
 
     def stop_and_acknowledge(self):
         self.stop_calls += 1
@@ -92,6 +99,9 @@ def test_lift_adapter_records_actual_arm_and_hand_samples(tmp_path, monkeypatch)
     assert len(trace["samples"]) == 3
     assert trace["samples"][0]["force_norm_n"] == 1.
     assert trace["samples"][0]["hand_raw_measured"] == [500.] * 6
+    assert trace["samples"][0]["base_action"] is None
+    assert trace["samples"][1]["base_action"] == {
+        "kind": "joint_velocity", "values": [1.] * 7}
 
 
 def test_one_missing_modbus_reply_does_not_abort_held_motion(tmp_path, monkeypatch):
@@ -215,6 +225,12 @@ def test_held_motion_writes_three_measured_source_records(
     assert json.loads(
         Path(result["source_records"]["trajectory_feedback"]["path"])
         .read_text())["samples"][0]["arm_q"] == [0.] * 7
+    trajectory_feedback = json.loads(
+        Path(result["source_records"]["trajectory_feedback"]["path"])
+        .read_text())
+    assert trajectory_feedback["samples"][0]["base_action"] is None
+    assert trajectory_feedback["samples"][1]["base_action"] == {
+        "kind": "joint_velocity", "values": [1.] * 7}
     assert json.loads(
         Path(result["source_records"]["safety"]["path"])
         .read_text())["samples"][0]["force_norm_n"] == 1.

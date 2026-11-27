@@ -61,12 +61,33 @@ class _ObservedArm:
         self.spec = end_effector_spec(end_effector)
         self.owner_ident = threading.get_ident()
         self.samples: list[dict] = []
+        self._last_base_action: dict | None = None
         self._last_uptime: float | None = None
         self._last_advance_monotonic = time.monotonic()
         self._last_hand_sample_monotonic = self._last_advance_monotonic
 
     def __getattr__(self, name):
         return getattr(self.arm, name)
+
+    def set_joint_velocity(self, velocity, *, duration_ms):
+        """Forward one actual daemon command and retain its causal value.
+
+        The next state sample is the response to this most recently issued
+        command.  The first sample therefore carries ``base_action=None``;
+        measured joint displacement is never substituted for the command.
+        """
+
+        command = _vector(velocity, 7, "commanded FR3 joint velocity")
+        if (type(duration_ms) not in (int, float) or
+                not math.isfinite(duration_ms) or duration_ms <= 0):
+            raise ValueError("FR3 command duration must be positive")
+        result = self.arm.set_joint_velocity(
+            command, duration_ms=duration_ms)
+        self._last_base_action = {
+            "kind": "joint_velocity",
+            "values": command.tolist(),
+        }
+        return result
 
     def get_data(self):
         state = self.arm.get_data()
@@ -137,6 +158,8 @@ class _ObservedArm:
             "receipt_time_s": time.time(), "robot_uptime_s": uptime,
             "hand_receipt_time_s": hand_time,
             "arm_q": qpos.tolist(), "arm_qvel": qvel.tolist(),
+            "base_action": (None if self._last_base_action is None else
+                            dict(self._last_base_action)),
             "wrench": wrench.tolist(),
             "hand_raw_measured": measured.tolist(),
             "hand_raw_commanded": commanded.tolist(),
@@ -229,7 +252,8 @@ class FrankaMeasuredLiftAdapter:
         }
         fields = {
             "trajectory_feedback": (
-                "robot_uptime_s", "receipt_time_s", "arm_q", "arm_qvel"),
+                "robot_uptime_s", "receipt_time_s", "arm_q", "arm_qvel",
+                "base_action"),
             "safety": (
                 "robot_uptime_s", "receipt_time_s", "wrench",
                 "force_norm_n", "torque_norm_nm"),
