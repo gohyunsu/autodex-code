@@ -158,6 +158,75 @@ def _relative_pose_features(
     ]
 
 
+def _pose_increment(
+    current_translation: Sequence[float],
+    current_quaternion: Sequence[float],
+    previous_translation: Sequence[float],
+    previous_quaternion: Sequence[float],
+) -> tuple[np.ndarray, np.ndarray]:
+    translation = (
+        np.asarray(current_translation, dtype=float)
+        - np.asarray(previous_translation, dtype=float))
+    rotation = _quaternion_to_rotation_vector(_quaternion_multiply(
+        current_quaternion, _quaternion_inverse(previous_quaternion)))
+    return translation, rotation
+
+
+def _candidate_motion_features(
+    entity_id: str,
+    states: Mapping[str, PoseEstimate],
+    previous_states: Mapping[str, PoseEstimate] | None,
+    delta_time_s: float,
+) -> list[float]:
+    """Deployment-visible causal relative and counterpart increments."""
+
+    # Relative increment (6), its std (6), candidate world increment (6), its
+    # std (6), delta time and a history-present bit.
+    feature_count = 6 + 6 + 6 + 6 + 2
+    if entity_id == "none" or previous_states is None:
+        return [0.0] * feature_count
+    candidate = states[entity_id]
+    candidate_previous = previous_states[entity_id]
+    payload = states["payload"]
+    payload_previous = previous_states["payload"]
+
+    relative_translation = (
+        np.asarray(candidate.translation_m, dtype=float)
+        - np.asarray(payload.translation_m, dtype=float))
+    relative_translation_previous = (
+        np.asarray(candidate_previous.translation_m, dtype=float)
+        - np.asarray(payload_previous.translation_m, dtype=float))
+    relative_quaternion = _quaternion_multiply(
+        candidate.quaternion_wxyz,
+        _quaternion_inverse(payload.quaternion_wxyz))
+    relative_quaternion_previous = _quaternion_multiply(
+        candidate_previous.quaternion_wxyz,
+        _quaternion_inverse(payload_previous.quaternion_wxyz))
+    relative_delta, relative_rotation_delta = _pose_increment(
+        relative_translation, relative_quaternion,
+        relative_translation_previous, relative_quaternion_previous)
+    candidate_delta, candidate_rotation_delta = _pose_increment(
+        candidate.translation_m, candidate.quaternion_wxyz,
+        candidate_previous.translation_m,
+        candidate_previous.quaternion_wxyz)
+
+    relative_variance = (
+        np.asarray(candidate.covariance_diagonal, dtype=float)
+        + np.asarray(candidate_previous.covariance_diagonal, dtype=float)
+        + np.asarray(payload.covariance_diagonal, dtype=float)
+        + np.asarray(payload_previous.covariance_diagonal, dtype=float))
+    candidate_variance = (
+        np.asarray(candidate.covariance_diagonal, dtype=float)
+        + np.asarray(candidate_previous.covariance_diagonal, dtype=float))
+    return [
+        *relative_delta.tolist(), *relative_rotation_delta.tolist(),
+        *np.sqrt(relative_variance).tolist(),
+        *candidate_delta.tolist(), *candidate_rotation_delta.tolist(),
+        *np.sqrt(candidate_variance).tolist(),
+        float(delta_time_s), 1.0,
+    ]
+
+
 def _dynamics_features(
     sample: Mapping,
     previous_time: float | None,
@@ -251,6 +320,18 @@ def contact_feature_names() -> list[str]:
     names += [f"candidate_relative_rotation_{axis}" for axis in "xyz"]
     names += [f"candidate_std_{index}" for index in range(6)]
     names += ["candidate_visible", "candidate_hypothesis_count"]
+    names += [
+        f"candidate_relative_delta_translation_{axis}" for axis in "xyz"]
+    names += [
+        f"candidate_relative_delta_rotation_{axis}" for axis in "xyz"]
+    names += [f"candidate_relative_delta_std_{index}" for index in range(6)]
+    names += [
+        f"candidate_world_delta_translation_{axis}" for axis in "xyz"]
+    names += [
+        f"candidate_world_delta_rotation_{axis}" for axis in "xyz"]
+    names += [f"candidate_world_delta_std_{index}" for index in range(6)]
+    names += [
+        "candidate_motion_delta_time_s", "candidate_motion_history_present"]
     names += _dynamics_feature_names()
     return names
 
@@ -405,10 +486,18 @@ def build_compositional_history_case(
             # Candidate role is already present in its static descriptor, so
             # remove the role prefix from the relative-state block.
             relative = relative[len(ENTITY_ROLES):]
+            delta_time = (
+                0.0 if index == 0 else
+                float(observation["samples"][index]["timestamp_s"])
+                - float(observation["samples"][index - 1]["timestamp_s"]))
+            motion = _candidate_motion_features(
+                candidate, state,
+                None if index == 0 else states[index - 1], delta_time)
             rows.append(np.asarray([
                 point_probability,
                 *_candidate_descriptor(candidate, metadata),
                 *relative,
+                *motion,
                 *dynamics[index],
             ], dtype=float))
         contact_rows.append(np.stack(rows))

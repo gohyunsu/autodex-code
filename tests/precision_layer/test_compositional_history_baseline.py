@@ -4,11 +4,13 @@ import numpy as np
 import pytest
 
 from precision_layer.compositional_history_baseline import (
+    _candidate_motion_features,
     build_compositional_history_case,
     contact_feature_names,
     predicate_feature_names,
     train_and_export_compositional_history,
 )
+from precision_layer.compositional_point_state_baseline import PoseEstimate
 from precision_layer.compositional_mujoco import (
     write_compositional_physics_corpus,
 )
@@ -22,6 +24,30 @@ from precision_layer.observation_generator import (
 
 
 pytest.importorskip("mujoco")
+
+
+def _pose(xyz):
+    return PoseEstimate(
+        translation_m=np.asarray(xyz, dtype=float),
+        quaternion_wxyz=np.asarray([1.0, 0.0, 0.0, 0.0]),
+        covariance_diagonal=np.full(6, 1e-6, dtype=float))
+
+
+def test_candidate_motion_separates_relative_and_world_displacement():
+    previous = {"payload": _pose((0.0, 0.0, 0.0)),
+                "candidate": _pose((0.1, 0.0, 0.0))}
+    # Payload and candidate translate together: sticking-relative motion is
+    # zero while the movable counterpart has a non-zero world displacement.
+    current = {"payload": _pose((0.01, 0.0, 0.0)),
+               "candidate": _pose((0.11, 0.0, 0.0))}
+    value = np.asarray(_candidate_motion_features(
+        "candidate", current, previous, 0.02))
+    assert np.allclose(value[:3], 0.0)
+    assert np.allclose(value[3:6], 0.0)
+    assert np.allclose(value[12:15], [0.01, 0.0, 0.0])
+    assert np.allclose(value[15:18], 0.0)
+    assert value[24] == pytest.approx(0.02)
+    assert value[25] == 1.0
 
 
 def _corpus(tmp_path):
@@ -63,6 +89,19 @@ def test_variable_graph_history_features_are_finite_and_id_free(tmp_path):
     assert case.contact_features.shape == (
         len(case.contact_candidates), 61, len(contact_feature_names()))
     assert np.isfinite(case.contact_features).all()
+    history_index = contact_feature_names().index(
+        "candidate_motion_history_present")
+    delta_time_index = contact_feature_names().index(
+        "candidate_motion_delta_time_s")
+    none_index = case.contact_candidates.index("none")
+    assert np.all(case.contact_features[none_index, :, history_index] == 0.0)
+    assert np.all(case.contact_features[none_index, :, delta_time_index] == 0.0)
+    for candidate in range(1, len(case.contact_candidates)):
+        assert case.contact_features[candidate, 0, history_index] == 0.0
+        assert np.all(
+            case.contact_features[candidate, 1:, history_index] == 1.0)
+        assert np.all(
+            case.contact_features[candidate, 1:, delta_time_index] > 0.0)
     assert all(np.isfinite(value).all()
                for value in case.predicate_features.values())
     assert not any(

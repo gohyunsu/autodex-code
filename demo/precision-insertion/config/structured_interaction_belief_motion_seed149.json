@@ -1,0 +1,9 @@
+{
+  "contact_emission_power": 4.0,
+  "contact_release_probability": 0.2,
+  "contact_stay_probability": 0.2,
+  "factor_emission_power": 1.0,
+  "none_stay_probability": 0.2,
+  "relative_stay_probability": 0.55,
+  "response_stay_probability": 0.55
+}
