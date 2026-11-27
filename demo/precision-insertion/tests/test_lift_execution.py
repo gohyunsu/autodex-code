@@ -154,6 +154,28 @@ def test_hand_can_settle_after_squeeze_before_lift(tmp_path, monkeypatch):
     assert kwargs["adapter"].calls == 1
 
 
+def test_fresh_equivalent_start_does_not_require_midpoint_timestamp_order(
+        tmp_path, monkeypatch):
+    kwargs = _setup(tmp_path, monkeypatch, nominal_unbounded=True)
+    measured = kwargs["runner"]._measured_lift_preflight.measured_start
+    kwargs["pre_state"] = _state(
+        measured.sample_timestamp_s - .01, measured.full_q[:7])
+    result = execute_bound_measured_lift(
+        **kwargs, enable_robot_motion=True)
+    assert result["trajectory_complete"] is True
+    assert kwargs["adapter"].calls == 1
+
+
+def test_stale_equivalent_start_is_rejected_by_configured_age(
+        tmp_path, monkeypatch):
+    kwargs = _setup(tmp_path, monkeypatch, nominal_unbounded=True)
+    measured = kwargs["runner"]._measured_lift_preflight.measured_start
+    kwargs["pre_state"] = _state(101.69, measured.full_q[:7])
+    with pytest.raises(ValueError, match="sample_age_s=0.510000"):
+        execute_bound_measured_lift(**kwargs, enable_robot_motion=True)
+    assert kwargs["adapter"].calls == 0
+
+
 def test_lift_keeps_stock_squeeze_command_when_object_blocks_finger(
         tmp_path, monkeypatch):
     kwargs = _setup(tmp_path, monkeypatch, nominal_unbounded=True)

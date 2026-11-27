@@ -187,11 +187,25 @@ def execute_bound_measured_lift(
         max_hand_command_error_raw=limits.max_hand_command_error_raw,
         max_arm_velocity_rad_s=limits.max_arm_velocity_rad_s)
     now = _wall_time()
-    if (pre_state.sample_timestamp_s < chain.measured_start.sample_timestamp_s or
-            pre_state.sample_timestamp_s > now or
-            float(np.max(np.abs(pre_state.full_q[:7] - lift[0, :7]))) >
-            limits.max_start_joint_error_rad):
-        raise ValueError("live held start differs from the measured lift plan")
+    start_age_s = now - pre_state.sample_timestamp_s
+    start_joint_error_rad = float(np.max(np.abs(
+        pre_state.full_q[:7] - lift[0, :7])))
+    # The measured-chain and execution samples each combine independently
+    # timestamped arm and hand packets.  Their midpoint timestamps may be
+    # ordered differently by a few milliseconds even when the later read is
+    # fresh and describes the same stopped arm pose.  The actual execution
+    # contract is therefore freshness plus joint agreement, not a strict
+    # ordering between those two independently paired samples.
+    if (pre_state.sample_timestamp_s > now or
+            start_age_s > limits.max_start_age_s or
+            start_joint_error_rad > limits.max_start_joint_error_rad):
+        raise ValueError(
+            "live held start differs from the measured lift plan: "
+            f"sample_age_s={start_age_s:.6f}, "
+            f"max_sample_age_s={limits.max_start_age_s:.6f}, "
+            f"joint_error_rad={start_joint_error_rad:.6f}, "
+            "max_joint_error_rad="
+            f"{limits.max_start_joint_error_rad:.6f}")
     if enable_robot_motion is not True:
         raise PermissionError("held lift needs explicit live motion interlock")
     commissioning = _verify_noncontact_controller(
