@@ -47,12 +47,15 @@ observation sequence.
 | categorical interaction | 1 | 1 | 25% | 2.0 bits |
 | categorical + payload pose | 1 | 1 | 25% | 2.0 bits |
 | geometry point state | 4 | 0 | 100% | 0.0 bits |
+| instantaneous world wrench | 4 | 0 | 100% | 0.0 bits |
 | privileged sparse patch | 4 | 0 | 100% | 0.0 bits |
 
 The result proves only that the existing categorical belief and payload pose
 discard a variable required by this correction.  It does **not** establish a
-sparse-patch contribution: a known-geometry point state also solves the clean
-four-case contract perfectly.
+sparse-patch contribution: both a known-geometry point state and the current
+privileged world wrench solve the clean four-case contract perfectly.  This
+scene is therefore a useful categorical-representation falsifier but an
+inadmissible demonstration of structured multimodal inference.
 
 ## Consequence
 
@@ -63,8 +66,9 @@ without changing the physical pair:
    ambiguous;
 2. provide the same multi-view, action, proprioception and wrench history to
    every deployable estimator;
-3. compare geometry point, pose Gaussian, categorical interval belief,
-   matched recurrent raw history and learned sparse hybrid belief;
+3. compare geometry point, instantaneous wrench, pose Gaussian, categorical
+   interval belief, matched recurrent raw history and learned sparse hybrid
+   belief;
 4. hold out geometry family and layout generator; and
 5. report action regret, candidate violation calibration, patch/contact NLL
    and inference latency under matched budgets.

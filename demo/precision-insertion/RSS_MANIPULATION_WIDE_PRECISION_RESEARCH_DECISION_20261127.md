@@ -72,23 +72,37 @@ state vocabulary.
 
 The falsifiable hypothesis is:
 
-> A calibrated sparse hybrid posterior over object-centric interaction
-> patches, continuous physical state and task-relative constraint margins is
-> a smaller and more transferable decision state for local precision
-> correction than a visual point pose, categorical contact modes, global pose
-> covariance, or matched-capacity raw observation history.
+> An action-conditioned posterior over physically admissible, object-centric
+> interaction patches is a more transferable decision state for local
+> precision correction than a visual point pose, categorical contact modes,
+> global pose covariance, or matched-capacity raw observation history.  Task
+> margins are queries of this task-independent world posterior rather than a
+> second task-specific physics estimator.
 
-The novelty is not “using belief.”  It is the combination of:
+The novelty is not “using belief,” naming contact modes, or inserting a
+differentiable simulator.  It is the combination of:
 
-1. variable-size, task-program-indexed physical belief;
+1. variable-size, geometry-induced hybrid mechanics belief whose continuous
+   variables obey shared gap, motion, wrench and unilateral-contact structure;
 2. sequential fusion of visual and proprioceptive/contact evidence;
-3. policy-agnostic residual correction derived from that belief; and
-4. transfer to held-out geometry, layout, constraint composition and upstream
+3. task-program projection into calibrated constraint risk without changing
+   the physical posterior;
+4. policy-agnostic residual correction derived from that posterior; and
+5. transfer to held-out geometry, layout, constraint composition and upstream
    policy without test-instance learning.
 
 If the explicit belief does not outperform point-state and raw-history
 baselines under those holdouts, the central claim fails even if average task
 success increases.
+
+The word `hybrid` is essential rather than cosmetic.  Gap, relative velocity,
+wrench and physical parameters are continuous, but contact creation and
+destruction change the feasible-motion manifold.  A single smooth latent can
+average incompatible left/right or single/multiple-contact hypotheses.  The
+method therefore preserves a mixture over geometry-induced active sets while
+deriving `contact`, `stick/slide`, `transfer` and `jam` only as diagnostic
+queries.  It never uses those human-readable categories as the sufficient
+state supplied to the controller.
 
 ### 3.1 Precision-criticality is relative, not a task label
 

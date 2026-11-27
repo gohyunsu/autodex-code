@@ -37,6 +37,7 @@ def test_coarse_representations_are_action_aliased_but_patch_is_not():
     categorical = report["representations"]["categorical"]
     pose = report["representations"]["pose"]
     geometry = report["representations"]["geometry_point"]
+    wrench = report["representations"]["privileged_wrench"]
     patch = report["representations"]["sparse_patch"]
 
     assert categorical["unique_representation_states"] == 1
@@ -52,6 +53,10 @@ def test_coarse_representations_are_action_aliased_but_patch_is_not():
     assert geometry["unique_representation_states"] == 4
     assert geometry["conflicting_state_count"] == 0
     assert geometry[
+        "best_deterministic_action_accuracy_ceiling"] == pytest.approx(1.0)
+    assert wrench["unique_representation_states"] == 4
+    assert wrench["conflicting_state_count"] == 0
+    assert wrench[
         "best_deterministic_action_accuracy_ceiling"] == pytest.approx(1.0)
     assert patch["unique_representation_states"] == 4
     assert patch["conflicting_state_count"] == 0
@@ -74,4 +79,6 @@ def test_report_is_explicitly_not_estimator_or_control_evidence():
     assert "not_learned_estimator" in report["claim_scope"]
     assert "not_R3" in report["claim_scope"]
     assert all(case["privileged_patch"]["event_count"] >= 1
+               for case in report["cases"])
+    assert all(np.linalg.norm(case["privileged_wrench_world"][:3]) > 0.0
                for case in report["cases"])

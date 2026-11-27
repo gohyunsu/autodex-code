@@ -182,6 +182,84 @@ summaries rather than primitive state labels:
 P(mode_l | B_world,t) = derive(g_l, v_l, lambda_l, Theta).
 ```
 
+### 3.1 Physical generative core, not a mode taxonomy
+
+The primary state is grounded in quantities shared by rigid and
+approximately rigid manipulation.  For object pair `(i, j)` and a queried
+surface location `x`, define
+
+```text
+z_ij(x) = [g, dot_g, v_t, lambda_n, lambda_t],
+```
+
+where `g` is signed separation, `dot_g` is normal relative velocity, `v_t` is
+tangential relative velocity and `lambda` is the local impulse or wrench.  The
+world transition is constrained by
+
+```text
+M(q) dot_v + h(q, v) = B u + J(q)^T lambda + w_ext,
+g >= 0,  lambda_n >= 0,  g * lambda_n = 0,
+||lambda_t|| <= mu * lambda_n,
+```
+
+together with maximum dissipation or an identified compliant constitutive
+law.  Known kinematics, momentum balance and unilateral-contact structure are
+fixed.  Learning is reserved for geometry completion, friction/compliance,
+sensor bias and model residuals.  A learned residual must not replace
+non-penetration or invent energy-producing contact behavior.
+
+This does **not** make the system globally smooth.  Configuration is
+continuous but impact can change velocity discontinuously, and making or
+breaking a contact changes the dimension of feasible motion.  A single
+Gaussian continuous latent would average physically distinct hypotheses such
+as left- and right-side contact.  The estimator therefore retains a mixture
+over geometry-induced active sets while keeping pose, gap, relative motion,
+wrench and nuisance physics continuous inside each hypothesis.  The active
+set may be returned implicitly by a contact solver or particles; it is not a
+manually enumerated semantic mode sequence.
+
+Human-readable events are posterior queries, not state variables.  For
+example,
+
+```text
+P(contact at x) = P(g(x) <= eps_g AND lambda_n(x) > eps_f | history),
+friction margin = mu * lambda_n - ||lambda_t||,
+contact power = lambda^T v_relative.
+```
+
+`sticking` and `sliding` summarize tangential velocity and friction-margin
+posteriors.  `transfer` summarizes object twist caused by an interaction.
+`jam` is not a local contact mode: it is a task-relative diagnosis combining
+low progress, reaction wrench and the absence of a feasible desired motion.
+Thresholds may be used for reporting, but the controller consumes the
+continuous distributions and predicted constraint risk.
+
+### 3.2 Sparse patches and the observability contract
+
+A dense force value at every mesh point is not identifiable from ordinary
+RGB, joint state and a wrist wrench: many pressure distributions can produce
+the same net wrench.  The primary representation therefore keeps a
+variable-size set of geometry-induced patch hypotheses.  Each patch stores
+object-local centroid and covariance, normal, gap, relative motion and the
+posterior over the *observable integrated wrench*.  Surface-point fields are
+allowed as a numerical parameterization or tactile/oracle upper bound, not as
+claimed measured ground truth.
+
+The modality contract is:
+
+- multi-view vision constrains geometry, pose, free-space gap and motion;
+- commands and proprioception constrain expected versus realized response;
+- joint torque or wrist F/T constrains net reaction wrench but not a unique
+  pressure map;
+- tactile sensing, when present, can localize local patches and pressure; and
+- action history is required because the same instantaneous observation can
+  imply different interaction states under different commanded excitation.
+
+Unknown friction, compliance, mass/inertia, grasp compliance and geometry
+error remain in `Theta`.  If the available actions do not excite a parameter,
+the posterior must retain that ambiguity rather than manufacture a point
+estimate.
+
 This is not a dense pressure-field claim.  Without tactile sensing, multiple
 contact-force distributions can explain the same camera, joint and wrist
 signals.  The posterior must preserve that ambiguity; it must not report a

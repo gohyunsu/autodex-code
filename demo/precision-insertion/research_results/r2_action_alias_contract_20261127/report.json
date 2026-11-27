@@ -13,7 +13,7 @@
         0.0,
         0.1
       ],
-      "generator_revision": "interaction_alias_microbenchmark_v1",
+      "generator_revision": "interaction_alias_microbenchmark_v2",
       "nominal_action_m": [
         0.0,
         0.0,
@@ -87,6 +87,14 @@
           ]
         ]
       },
+      "privileged_wrench_world": [
+        0.007948525312750181,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
       "residual_candidates": {
         "minus_x": [
           -0.002,
@@ -129,7 +137,7 @@
         0.0,
         0.1
       ],
-      "generator_revision": "interaction_alias_microbenchmark_v1",
+      "generator_revision": "interaction_alias_microbenchmark_v2",
       "nominal_action_m": [
         0.0,
         0.0,
@@ -203,6 +211,14 @@
           ]
         ]
       },
+      "privileged_wrench_world": [
+        -0.007948525312750181,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
       "residual_candidates": {
         "minus_x": [
           -0.002,
@@ -245,7 +261,7 @@
         -0.0298,
         0.1
       ],
-      "generator_revision": "interaction_alias_microbenchmark_v1",
+      "generator_revision": "interaction_alias_microbenchmark_v2",
       "nominal_action_m": [
         0.0,
         0.0,
@@ -319,6 +335,14 @@
           ]
         ]
       },
+      "privileged_wrench_world": [
+        0.0,
+        0.007948525312750181,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
       "residual_candidates": {
         "minus_x": [
           -0.002,
@@ -361,7 +385,7 @@
         0.0298,
         0.1
       ],
-      "generator_revision": "interaction_alias_microbenchmark_v1",
+      "generator_revision": "interaction_alias_microbenchmark_v2",
       "nominal_action_m": [
         0.0,
         0.0,
@@ -435,6 +459,14 @@
           ]
         ]
       },
+      "privileged_wrench_world": [
+        0.0,
+        -0.007948525312750181,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
       "residual_candidates": {
         "minus_x": [
           -0.002,
@@ -466,7 +498,7 @@
     }
   ],
   "claim_scope": "privileged_microbenchmark_representation_contract_only_not_learned_estimator_not_R2_not_R3_not_real_robot_evidence",
-  "generator_revision": "interaction_alias_microbenchmark_v1",
+  "generator_revision": "interaction_alias_microbenchmark_v2",
   "representations": {
     "categorical": {
       "best_deterministic_action_accuracy_ceiling": 0.25,
@@ -491,6 +523,14 @@
       "oracle_action_conditional_entropy_bits": 2.0,
       "representation": "pose",
       "unique_representation_states": 1
+    },
+    "privileged_wrench": {
+      "best_deterministic_action_accuracy_ceiling": 1.0,
+      "case_count": 4,
+      "conflicting_state_count": 0,
+      "oracle_action_conditional_entropy_bits": 0.0,
+      "representation": "privileged_wrench",
+      "unique_representation_states": 4
     },
     "sparse_patch": {
       "best_deterministic_action_accuracy_ceiling": 1.0,

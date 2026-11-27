@@ -27,7 +27,7 @@ import numpy as np
 from .compositional_mujoco import _payload_contact_measurement
 
 
-GENERATOR_REVISION = "interaction_alias_microbenchmark_v1"
+GENERATOR_REVISION = "interaction_alias_microbenchmark_v2"
 RESIDUAL_STEP_M = 0.002
 _DIRECTIONS = (
     ("zero", (0.0, 0.0, 0.0)),
@@ -105,6 +105,7 @@ def _contact_scene(axis: int, sign: int, radius_m: float) -> dict:
         },
         "counterpart_position_world_m": wall_position.tolist(),
         "nominal_action_m": [0.0, 0.0, 0.0],
+        "privileged_wrench_world": measurement["wrench"],
         "categorical_interaction": {
             "contact_entity_role": "environment",
             "phase": "sustained",
@@ -161,6 +162,9 @@ def representation_key(case: Mapping, representation: str) -> tuple:
         counterpart = np.asarray(
             case["counterpart_position_world_m"], dtype=float)
         return categorical, pose_key, _rounded(counterpart - payload)
+    if representation == "privileged_wrench":
+        return categorical, pose_key, _rounded(
+            case["privileged_wrench_world"])
     if representation == "sparse_patch":
         patch = case["privileged_patch"]
         return (
@@ -171,8 +175,8 @@ def representation_key(case: Mapping, representation: str) -> tuple:
             round(float(patch["minimum_signed_gap_m"]), 9),
         )
     raise ValueError(
-        "representation must be categorical, pose, geometry_point or "
-        "sparse_patch")
+        "representation must be categorical, pose, geometry_point, "
+        "privileged_wrench or sparse_patch")
 
 
 def audit_representation_aliasing(
@@ -214,7 +218,8 @@ def build_interaction_alias_report(
     audits = {
         representation: audit_representation_aliasing(cases, representation)
         for representation in (
-            "categorical", "pose", "geometry_point", "sparse_patch")
+            "categorical", "pose", "geometry_point", "privileged_wrench",
+            "sparse_patch")
     }
     return {
         "schema": "precision_interaction_alias_audit_v1",
