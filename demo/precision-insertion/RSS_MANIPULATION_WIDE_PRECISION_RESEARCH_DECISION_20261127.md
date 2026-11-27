@@ -100,6 +100,28 @@ physical manifestation **within a frozen physical-predicate vocabulary**.
 Unseen deformable dynamics, articulations or new predicate semantics require a
 separate extension and cannot be counted as zero-shot evidence here.
 
+### 3.2 Accuracy is constraint satisfaction, not endpoint pose error
+
+The target is not a universally smaller Cartesian pose error.  The same pose
+error can be harmless in free space, catastrophic near a neighbour, or useful
+while establishing required contact.  Manipulation accuracy is therefore
+defined by the distribution of task-relevant normalized margins over the
+whole precision-critical interval:
+
+```text
+precision quality = low violation probability and severity
+                    + low unintended disturbance
+                    + completion under a declared intervention budget.
+```
+
+This definition covers pre-contact and contact-rich motion with one interface.
+It also prevents the benchmark from becoming a bag of named tasks: insertion,
+clutter extraction and narrow-gap transfer are different physical
+manifestations of shared margin and contact-state estimation problems.  A new
+manifestation counts as zero-shot evidence only when it can be expressed with
+the frozen predicate vocabulary and is executed without a task-specific head,
+controller branch or test-instance update.
+
 ## 4. Why this is manipulation-wide without being vague
 
 The method never receives `insertion`, `extraction`, `placement`, `sliding` or

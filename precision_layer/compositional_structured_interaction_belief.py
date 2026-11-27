@@ -112,6 +112,25 @@ def _binary_transition(stay_probability: float) -> np.ndarray:
     ], dtype=float)
 
 
+def _latched_response_transition(
+    no_transfer_stay_probability: float,
+) -> np.ndarray:
+    """Transition for an interval-latched physical response.
+
+    A contact interval starts before significant counterpart displacement.
+    Once its accumulated displacement crosses the program precision scale,
+    the latent response cannot return to no-transfer until contact releases.
+    Observation likelihoods may still change posterior confidence, but the
+    state transition itself respects this causal contract.
+    """
+
+    return np.asarray([
+        [no_transfer_stay_probability,
+         1.0 - no_transfer_stay_probability],
+        [0.0, 1.0],
+    ], dtype=float)
+
+
 def _validate_point_prediction(values: Mapping) -> tuple[int, int]:
     contact = np.asarray(values["contact"], dtype=float)
     phase = np.asarray(values["phase_by_candidate"], dtype=float)
@@ -155,9 +174,10 @@ def structure_point_prediction(
     contact_transition = _contact_transition(candidate_count, config)
     relative_transition = _binary_transition(
         config.relative_stay_probability)
-    response_transition = _binary_transition(
+    response_transition = _latched_response_transition(
         config.response_stay_probability)
     initial_binary = np.asarray([0.5, 0.5], dtype=float)
+    response_initial = np.asarray([1.0, 0.0], dtype=float)
 
     contact = np.zeros_like(contact_emission)
     phase = np.zeros((sample_count, 3), dtype=float)
@@ -173,7 +193,7 @@ def structure_point_prediction(
     contact_previous = np.zeros(candidate_count, dtype=float)
     contact_previous[0] = 1.0
     relative_previous = np.tile(initial_binary, (candidate_count, 1))
-    response_previous = np.tile(initial_binary, (candidate_count, 1))
+    response_previous = np.tile(response_initial, (candidate_count, 1))
 
     for index in range(sample_count):
         likelihood = np.clip(
@@ -220,11 +240,11 @@ def structure_point_prediction(
                 response_prior = (
                     sustained_mass
                     * (response_previous[candidate] @ response_transition)
-                    + onset_mass * initial_binary)
+                    + onset_mass * response_initial)
                 if denominator > 1e-15:
                     response_prior /= denominator
                 else:
-                    response_prior = initial_binary
+                    response_prior = response_initial
                 response_likelihood = np.clip(
                     response_emission[index, candidate], 1e-12, 1.0
                 ) ** config.factor_emission_power
@@ -368,6 +388,7 @@ def run_structured_interaction_belief(
         "contact_phase_derived_from_transition_joint": True,
         "no_contact_factor_compatibility_enforced": True,
         "fixed_movable_response_compatibility_enforced": True,
+        "counterpart_response_transition_latched_within_contact": True,
         "config": asdict(config),
         "point_state": {
             "sample_path": str(point_sample_path),

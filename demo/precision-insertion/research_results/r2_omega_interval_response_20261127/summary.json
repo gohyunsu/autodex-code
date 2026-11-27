@@ -1,0 +1,37 @@
+{
+  "claim_status": "promising_not_passed",
+  "development_seed": 211,
+  "final_seed": 229,
+  "final_test": {
+    "causal_history": {
+      "phase_contact_only_macro_f1": 0.4608346951062183,
+      "relative_contact_only_macro_f1": 0.4087760910815939,
+      "response_contact_only_macro_f1": 0.5108509373468743,
+      "transfer_recall": 0.0
+    },
+    "point_state": {
+      "phase_contact_only_macro_f1": 0.49973835688121404,
+      "relative_contact_only_macro_f1": 0.4116074837724323,
+      "response_contact_only_macro_f1": 0.49714935533938803,
+      "transfer_recall": 0.0
+    },
+    "structured_belief": {
+      "phase_contact_only_macro_f1": 0.755780628487688,
+      "phase_oracle_contact_macro_f1": 0.8774832981715893,
+      "relative_contact_only_macro_f1": 0.4524509803921568,
+      "relative_oracle_contact_macro_f1": 0.537789313490248,
+      "response_contact_only_macro_f1": 0.7308077734619604,
+      "response_oracle_contact_macro_f1": 0.8287037037037037,
+      "transfer_recall_oracle_contact": 0.9285714285714286
+    }
+  },
+  "method": "program_scaled_contact_interval_latched_response_belief",
+  "report_sha256": {
+    "final_baselines": "aea07ff87306f5a86c5fbbb47eb586eb6af03d647cd8a446e1b1bd7276d9fefb",
+    "final_structured": "cdd9e5ad1bec6efb44e879046c51fe16da9a0e3f4b6ad48df5319b21ccd47979",
+    "validation_selection": "888c8918a7b1f95739e7702ed03bad01510b743b3315a6a200aaf47d37f96276"
+  },
+  "response_semantics": "latched_when_accumulated_counterpart_displacement_exceeds_minimum_declared_metric_program_tolerance",
+  "schema": "precision_r2_omega_interval_response_summary_v1",
+  "scientific_conclusion": "The program-scaled interval response definition removes the prior seed-wise class collapse and the explicit causal filter substantially outperforms matched point and raw-history response estimates on a fresh final split. R2 remains open because relative-motion inference, real-history calibration, and cross-manifestation evidence are incomplete."
+}

@@ -45,18 +45,25 @@ def test_factored_modes_separate_onset_slip_and_transfer():
             "entity_id": "movable_0", "movable": True,
             "position": [0.1, 0.0, 0.0]}],
     }
+    program = {
+        "stages": [{"predicates": [{
+            "tolerance": {"unit": "m", "value": 0.001},
+        }]}],
+    }
     labels = [
         _waypoint(0, 0.0, "none", 0.1),
         _waypoint(1, 0.01, "movable_0", 0.1),
         _waypoint(2, 0.02, "movable_0", 0.11),
         _waypoint(3, 0.03, "movable_0", 0.115),
+        _waypoint(4, 0.04, "movable_0", 0.115),
+        _waypoint(5, 0.05, "none", 0.115),
+        _waypoint(6, 0.06, "movable_0", 0.115),
     ]
 
     result = derive_interaction_mode_sequence(
-        scene, labels,
+        scene, program, labels,
         thresholds=InteractionModeThresholds(
-            relative_motion_epsilon_m=1e-6,
-            transfer_motion_epsilon_m=1e-6))
+            relative_motion_epsilon_m=1e-6))
 
     assert result[0]["contact_phase"] == "separation"
     assert result[0]["counterpart_response"] == "not_applicable"
@@ -65,6 +72,15 @@ def test_factored_modes_separate_onset_slip_and_transfer():
     assert result[2]["relative_motion_mode"] == "sticking"
     assert result[2]["counterpart_response"] == "transfer"
     assert result[3]["relative_motion_mode"] == "sliding"
+    assert result[4]["counterpart_response"] == "transfer"
+    assert result[4]["privileged_motion_m"]["counterpart"] == 0.0
+    assert result[4]["privileged_motion_m"][
+        "counterpart_accumulated"] > 0.0
+    assert result[4]["counterpart_response_threshold_m"] == 0.001
+    assert result[4][
+        "counterpart_response_normalized_displacement"] > 1.0
+    assert result[5]["counterpart_response"] == "not_applicable"
+    assert result[6]["counterpart_response"] == "no_transfer"
     assert not validate_interaction_mode_sidecar({"waypoints": result})
 
 
@@ -76,7 +92,7 @@ def test_export_preserves_privileged_label_separation_and_support(tmp_path):
         physics,
         CompositionalGeneratorConfig(
             seed=41, train_count=6, validation_count=1, test_count=2),
-        physics_steps_per_waypoint=1)
+        physics_steps_per_waypoint=5)
     generate_observation_corpus(
         physics, observations,
         config=ObservationGeneratorConfig(
@@ -91,6 +107,8 @@ def test_export_preserves_privileged_label_separation_and_support(tmp_path):
     assert len(manifest["cases"]) == 9
     assert manifest["missing_nontrivial_train_support"] == {}
     assert manifest["train_support_sufficient_for_all_declared_factors"] is True
+    assert manifest["response_episode_support_sufficient"] is False
+    assert manifest["insufficient_response_episode_support"]
     assert manifest["support_counts"]["train"]["relative_motion_mode"][
         "sticking"] > 0
     assert manifest["support_counts"]["train"]["counterpart_response"][
@@ -112,7 +130,8 @@ def test_fixed_counterpart_has_matched_sticking_and_sliding_physics():
     scene = make_compositional_scene(case, seed=41)
     privileged = evaluate_compositional_scene(
         scene, physics_steps_per_waypoint=2)
-    sequence = derive_interaction_mode_sequence(asdict(scene), privileged)
+    sequence = derive_interaction_mode_sequence(
+        asdict(scene), case["program"], privileged)
 
     modes_by_identity = defaultdict(set)
     for row in sequence:

@@ -75,6 +75,29 @@ def test_structured_belief_normalizes_and_enforces_compatibility():
     assert conditional[2, 1] > conditional[2, 0]
 
 
+def test_movable_response_starts_no_transfer_and_latches_in_transition():
+    values = _synthetic_emissions()
+    values["contact"] = np.asarray([
+        [0.99, 0.005, 0.005],
+        [0.01, 0.01, 0.98],
+        [0.01, 0.01, 0.98],
+        [0.01, 0.01, 0.98],
+    ])
+    values["response_by_candidate"][:, 2] = np.asarray([
+        [0.5, 0.5], [0.01, 0.99], [0.01, 0.99], [0.99, 0.01]])
+    result = structure_point_prediction(
+        values, StructuredInteractionBeliefConfig(
+            response_stay_probability=0.8))
+
+    # The interval begins with zero transfer mass.  At the high-probability
+    # onset, the small sustained-contact branch may retain a little mass, but
+    # it cannot immediately follow a 99%-transfer raw emission.  Sustained
+    # evidence can then activate the state.
+    assert result["response_by_candidate"][0, 2, 1] == 0.0
+    assert result["response_by_candidate"][1, 2, 1] < 0.1
+    assert result["response_by_candidate"][2, 2, 1] > 0.5
+
+
 def test_structured_predictions_are_independent_of_truth_payload():
     emissions = _synthetic_emissions()
     first = structure_point_prediction(
@@ -99,7 +122,7 @@ def test_end_to_end_structured_runner_opens_labels_after_predictions(tmp_path):
         physics,
         CompositionalGeneratorConfig(
             seed=59, train_count=6, validation_count=1, test_count=2),
-        physics_steps_per_waypoint=1)
+        physics_steps_per_waypoint=5)
     generate_observation_corpus(
         physics, observations,
         config=ObservationGeneratorConfig(
@@ -118,6 +141,8 @@ def test_end_to_end_structured_runner_opens_labels_after_predictions(tmp_path):
     assert report["task_case_stage_predicate_or_entity_ids_as_features"] is False
     assert report["contact_phase_derived_from_transition_joint"] is True
     assert report["fixed_movable_response_compatibility_enforced"] is True
+    assert report[
+        "counterpart_response_transition_latched_within_contact"] is True
     for system in ("point_state", "structured_belief"):
         metrics = report[system]["metrics"]
         assert 0.0 <= metrics["contact_identity_top1"] <= 1.0

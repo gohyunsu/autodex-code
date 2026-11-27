@@ -35,7 +35,7 @@ def test_interaction_factor_baselines_are_matched_causal_comparison(tmp_path):
         physics,
         CompositionalGeneratorConfig(
             seed=41, train_count=6, validation_count=1, test_count=2),
-        physics_steps_per_waypoint=1)
+        physics_steps_per_waypoint=5)
     generate_observation_corpus(
         physics, observations,
         config=ObservationGeneratorConfig(

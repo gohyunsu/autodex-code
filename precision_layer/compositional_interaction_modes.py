@@ -58,15 +58,39 @@ def _sha256(path: Path) -> str:
 @dataclass(frozen=True)
 class InteractionModeThresholds:
     relative_motion_epsilon_m: float = 1e-5
-    transfer_motion_epsilon_m: float = 1e-5
 
     def validate(self) -> None:
-        for name, value in (
-            ("relative_motion_epsilon_m", self.relative_motion_epsilon_m),
-            ("transfer_motion_epsilon_m", self.transfer_motion_epsilon_m),
-        ):
+        for name, value in ((
+                "relative_motion_epsilon_m",
+                self.relative_motion_epsilon_m),):
             if not math.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be finite and positive")
+
+
+def program_translation_precision_scale_m(program: Mapping) -> float:
+    """Return the finest declared metric tolerance in a program.
+
+    Counterpart response is meaningful only relative to the precision that
+    the current program asks the executor to preserve.  The previous fixed
+    10 um threshold was neither deployment-visible nor commensurate with the
+    0.5--5 mm programs and therefore converted numerical motion into almost
+    universal ``transfer`` labels.  This scale is part of the frozen program,
+    not a task or case identifier.
+    """
+
+    values = []
+    for stage in program.get("stages", ()):  # validation below is explicit
+        for predicate in stage.get("predicates", ()):
+            tolerance = predicate.get("tolerance", {})
+            if tolerance.get("unit") == "m":
+                value = float(tolerance.get("value", math.nan))
+                if math.isfinite(value) and value > 0.0:
+                    values.append(value)
+    if not values:
+        raise ValueError(
+            "interaction response requires a positive metre-valued program "
+            "tolerance")
+    return min(values)
 
 
 def _entity_contract(scene: Mapping) -> Dict[str, dict]:
@@ -89,6 +113,7 @@ def _entity_contract(scene: Mapping) -> Dict[str, dict]:
 
 def derive_interaction_mode_sequence(
     scene: Mapping,
+    program: Mapping,
     privileged_waypoints: Sequence[Mapping],
     *,
     thresholds: InteractionModeThresholds = InteractionModeThresholds(),
@@ -99,11 +124,15 @@ def derive_interaction_mode_sequence(
     if not privileged_waypoints:
         raise ValueError("interaction-mode sequence cannot be empty")
     entities = _entity_contract(scene)
+    response_threshold_m = program_translation_precision_scale_m(program)
     previous_payload = None
     previous_positions = {
         entity_id: np.asarray(item["initial_position_m"], dtype=float)
         for entity_id, item in entities.items()}
     previous_contact = "none"
+    response_episode_contact = "none"
+    response_episode_origin = None
+    response_transfer_latched = False
     result = []
     for sequence_index, waypoint in enumerate(privileged_waypoints):
         waypoint_index = int(waypoint["waypoint_index"])
@@ -133,10 +162,20 @@ def derive_interaction_mode_sequence(
             payload_motion = 0.0 if previous_payload is None else float(
                 np.linalg.norm(payload - previous_payload))
             counterpart_motion = 0.0
+            counterpart_accumulated_motion = 0.0
             relative_motion = 0.0
             counterpart_movable = False
+            response_episode_contact = "none"
+            response_episode_origin = None
+            response_transfer_latched = False
+            response_threshold = None
+            response_normalized_displacement = 0.0
         else:
             phase = "onset" if contact != previous_contact else "sustained"
+            if contact != previous_contact:
+                response_episode_contact = "none"
+                response_episode_origin = None
+                response_transfer_latched = False
             counterpart_movable = bool(entities[contact]["movable"])
             payload_delta = (
                 np.zeros(3, dtype=float) if previous_payload is None
@@ -153,10 +192,26 @@ def derive_interaction_mode_sequence(
                 else "sliding")
             if not counterpart_movable:
                 response = "static"
-            elif counterpart_motion <= thresholds.transfer_motion_epsilon_m:
-                response = "no_transfer"
+                response_threshold = None
+                response_normalized_displacement = 0.0
             else:
-                response = "transfer"
+                if contact != response_episode_contact:
+                    response_episode_contact = contact
+                    response_episode_origin = previous_positions[contact].copy()
+                    response_transfer_latched = False
+                counterpart_accumulated_motion = float(np.linalg.norm(
+                    current_positions[contact] - response_episode_origin))
+                response_threshold = response_threshold_m
+                response_normalized_displacement = (
+                    counterpart_accumulated_motion / response_threshold_m)
+                response_transfer_latched = (
+                    response_transfer_latched
+                    or response_normalized_displacement > 1.0)
+                response = (
+                    "transfer" if response_transfer_latched
+                    else "no_transfer")
+            if not counterpart_movable:
+                counterpart_accumulated_motion = 0.0
         result.append({
             "waypoint_index": waypoint_index,
             "contact_identity": contact,
@@ -164,9 +219,13 @@ def derive_interaction_mode_sequence(
             "relative_motion_mode": relative_mode,
             "counterpart_response": response,
             "counterpart_movable": counterpart_movable,
+            "counterpart_response_threshold_m": response_threshold,
+            "counterpart_response_normalized_displacement": (
+                response_normalized_displacement),
             "privileged_motion_m": {
                 "payload": payload_motion,
                 "counterpart": counterpart_motion,
+                "counterpart_accumulated": counterpart_accumulated_motion,
                 "relative": relative_motion,
             },
         })
@@ -211,7 +270,50 @@ def validate_interaction_mode_sidecar(value: Mapping) -> list[str]:
                 or float(motion.get(key, -1.0)) < 0.0
                 for key in ("payload", "counterpart", "relative")):
             errors.append(f"waypoint {index}: invalid privileged motion")
+        threshold = row.get("counterpart_response_threshold_m")
+        normalized = float(row.get(
+            "counterpart_response_normalized_displacement", math.nan))
+        if movable:
+            if (threshold is None or not math.isfinite(float(threshold))
+                    or float(threshold) <= 0.0):
+                errors.append(
+                    f"waypoint {index}: movable response threshold invalid")
+            if not math.isfinite(normalized) or normalized < 0.0:
+                errors.append(
+                    f"waypoint {index}: normalized response invalid")
+        elif threshold is not None or normalized != 0.0:
+            errors.append(
+                f"waypoint {index}: non-movable response has a threshold")
     return errors
+
+
+def _response_episode_support(sequence: Sequence[Mapping]) -> Counter:
+    """Count final outcomes of contiguous movable-contact intervals."""
+
+    support = Counter()
+    current_contact = None
+    current_response = None
+
+    def close() -> None:
+        if current_response in {"no_transfer", "transfer"}:
+            support[current_response] += 1
+
+    for row in sequence:
+        contact = str(row["contact_identity"])
+        movable = bool(row["counterpart_movable"])
+        if not movable or contact == "none":
+            close()
+            current_contact = None
+            current_response = None
+            continue
+        if contact != current_contact:
+            close()
+            current_contact = contact
+            current_response = "no_transfer"
+        if row["counterpart_response"] == "transfer":
+            current_response = "transfer"
+    close()
+    return support
 
 
 def export_interaction_mode_sidecars(
@@ -238,25 +340,31 @@ def export_interaction_mode_sidecars(
         "relative_motion_mode": Counter(),
         "counterpart_response": Counter(),
     })
+    response_episode_counts = defaultdict(Counter)
     cases = []
     for item in manifest["cases"]:
         case_id = str(item["case_id"])
         source_label = root / item["privileged_labels_path"]
         source_scene = root / item["scene_path"]
+        source_program = root / item["program_path"]
         label_payload = _json(source_label)
         sequence = derive_interaction_mode_sequence(
-            _json(source_scene), label_payload["waypoints"],
+            _json(source_scene), _json(source_program),
+            label_payload["waypoints"],
             thresholds=thresholds)
+        response_scale_m = program_translation_precision_scale_m(
+            _json(source_program))
         sidecar = {
-            "schema": "precision_factored_interaction_mode_labels_v1",
+            "schema": "precision_factored_interaction_mode_labels_v2",
             "case_id": case_id,
             "partition": str(item["partition"]),
             "privileged_evaluation_only": True,
             "source_privileged_labels_sha256": _sha256(source_label),
             "source_scene_sha256": _sha256(source_scene),
+            "source_program_sha256": _sha256(source_program),
             "thresholds_m": {
                 "relative_motion": thresholds.relative_motion_epsilon_m,
-                "transfer_motion": thresholds.transfer_motion_epsilon_m,
+                "counterpart_response_program_scale": response_scale_m,
             },
             "waypoints": sequence,
         }
@@ -270,6 +378,8 @@ def export_interaction_mode_sidecars(
         for row in sequence:
             for key in counts[partition]:
                 counts[partition][key][row[key]] += 1
+        response_episode_counts[partition].update(
+            _response_episode_support(sequence))
         cases.append({
             "case_id": case_id,
             "partition": partition,
@@ -277,6 +387,8 @@ def export_interaction_mode_sidecars(
             "interaction_mode_labels_sha256": _sha256(target),
             "source_privileged_labels_path": item["privileged_labels_path"],
             "source_privileged_labels_sha256": _sha256(source_label),
+            "source_program_path": item["program_path"],
+            "source_program_sha256": _sha256(source_program),
         })
     serialized_counts = {
         partition: {
@@ -295,9 +407,33 @@ def export_interaction_mode_sidecars(
         for factor, required in required_nontrivial.items()}
     missing_train_support = {
         key: value for key, value in missing_train_support.items() if value}
+    response_episode_minimums = {
+        "train": 10, "validation": 5, "test": 5}
+    response_episode_support = {
+        partition: dict(sorted(response_episode_counts[partition].items()))
+        for partition in ("train", "validation", "test")}
+    insufficient_response_episode_support = {
+        partition: {
+            label: {
+                "observed": int(response_episode_counts[partition][label]),
+                "required": minimum,
+            }
+            for label in ("no_transfer", "transfer")
+            if response_episode_counts[partition][label] < minimum}
+        for partition, minimum in response_episode_minimums.items()}
+    insufficient_response_episode_support = {
+        partition: values
+        for partition, values in insufficient_response_episode_support.items()
+        if values}
+    response_episode_support_by_partition = {
+        partition: partition not in insufficient_response_episode_support
+        for partition in response_episode_minimums}
     result = output / "interaction_mode_manifest.json"
     _write_json(result, {
-        "schema": "precision_factored_interaction_mode_manifest_v1",
+        "schema": "precision_factored_interaction_mode_manifest_v2",
+        "counterpart_response_semantics": (
+            "contact_interval_latched_accumulated_displacement_exceeds_"
+            "minimum_declared_metric_program_tolerance"),
         "created_at": datetime.now(timezone.utc).isoformat(),
         "source_estimator_manifest": str(root / "estimator_manifest.json"),
         "source_estimator_manifest_sha256": _sha256(
@@ -310,9 +446,18 @@ def export_interaction_mode_sidecars(
         },
         "thresholds_m": {
             "relative_motion": thresholds.relative_motion_epsilon_m,
-            "transfer_motion": thresholds.transfer_motion_epsilon_m,
+            "counterpart_response": (
+                "per_case_minimum_declared_metric_program_tolerance"),
         },
         "support_counts": serialized_counts,
+        "response_episode_support_counts": response_episode_support,
+        "response_episode_support_minimums": response_episode_minimums,
+        "insufficient_response_episode_support": (
+            insufficient_response_episode_support),
+        "response_episode_support_sufficient_by_partition": (
+            response_episode_support_by_partition),
+        "response_episode_support_sufficient": (
+            not insufficient_response_episode_support),
         "missing_nontrivial_train_support": missing_train_support,
         "train_support_sufficient_for_all_declared_factors": (
             not missing_train_support),

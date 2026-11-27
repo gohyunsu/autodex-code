@@ -23,14 +23,11 @@ def main() -> None:
     parser.add_argument("output_dir", type=Path)
     parser.add_argument(
         "--relative-motion-epsilon-m", type=float, default=1e-5)
-    parser.add_argument(
-        "--transfer-motion-epsilon-m", type=float, default=1e-5)
     arguments = parser.parse_args()
     result = export_interaction_mode_sidecars(
         arguments.estimator_corpus_root, arguments.output_dir,
         thresholds=InteractionModeThresholds(
-            relative_motion_epsilon_m=arguments.relative_motion_epsilon_m,
-            transfer_motion_epsilon_m=arguments.transfer_motion_epsilon_m))
+            relative_motion_epsilon_m=arguments.relative_motion_epsilon_m))
     print(result)
 
 

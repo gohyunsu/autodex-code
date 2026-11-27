@@ -42,6 +42,9 @@ from .compositional_point_state_baseline import (
     score_compositional_point_state,
 )
 from .estimator_corpus import audit_estimator_corpus
+from .compositional_interaction_modes import (
+    program_translation_precision_scale_m,
+)
 from .geometry_history_baseline import (
     ACTION_KINDS,
     ACTIVATION_MODES,
@@ -314,6 +317,10 @@ def contact_feature_names() -> list[str]:
     names = ["point_contact_probability"]
     names += [f"candidate_role:{value}" for value in ENTITY_ROLES]
     names += ["candidate_movable"]
+    names += [
+        "candidate_log10_response_scale_m",
+        "candidate_response_scale_present",
+    ]
     names += [f"candidate_geometry:{value}" for value in GEOMETRY_KINDS]
     names += [f"candidate_size_{index}" for index in range(3)]
     names += ["candidate_is_none"]
@@ -362,10 +369,12 @@ def contact_feature_names() -> list[str]:
 def _candidate_descriptor(
     entity_id: str,
     metadata: Mapping[str, Mapping],
+    response_scale_m: float,
 ) -> list[float]:
     if entity_id == "none":
         return [
             *_one_hot("none", ENTITY_ROLES, "entity role"), 0.0,
+            0.0, 0.0,
             *_one_hot("none", GEOMETRY_KINDS, "geometry kind"),
             0.0, 0.0, 0.0, 1.0,
         ]
@@ -375,6 +384,8 @@ def _candidate_descriptor(
     size[:min(3, len(raw_size))] = raw_size[:3]
     return [
         *_one_hot(str(item["role"]), ENTITY_ROLES, "entity role"),
+        float(item["movable"]),
+        (math.log10(response_scale_m) if item["movable"] else 0.0),
         float(item["movable"]),
         *_one_hot(str(item["geometry_kind"]), GEOMETRY_KINDS, "geometry kind"),
         *size.tolist(), 0.0,
@@ -423,6 +434,7 @@ def build_compositional_history_case(
     tolerances = [
         float(predicate["tolerance"]["value"])
         for stage in program["stages"] for predicate in stage["predicates"]]
+    response_scale_m = program_translation_precision_scale_m(program)
     states = estimate_compositional_pose_state_sequence(
         observation, scene,
         translation_prior_std_m=2.0 * min(tolerances),
@@ -535,7 +547,8 @@ def build_compositional_history_case(
                 window_delta_time)
             rows.append(np.asarray([
                 point_probability,
-                *_candidate_descriptor(candidate, metadata),
+                *_candidate_descriptor(
+                    candidate, metadata, response_scale_m),
                 *relative,
                 *motion,
                 *window_motion,
