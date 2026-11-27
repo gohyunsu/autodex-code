@@ -1,0 +1,418 @@
+#!/usr/bin/env python3
+"""Render a focused, synchronized explanation of one correction sequence.
+
+The renderer is deliberately read-only.  It aligns the natural-speed 2x2
+capture recording with MV-GoTrack poses, measured FR3 controller state, and
+the saved XY/axis correction reports.  Each camera is digitally cropped around
+the key/socket workspace; no source pixels are synthesized.
+"""
+
+from __future__ import annotations
+
+import argparse
+import bisect
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+from yourdfpy import URDF
+
+import render_live_episode_diagnostics as live
+
+
+CROP_WIDTH = 640
+CROP_HEIGHT = 360
+PANEL_WIDTH = 960
+PANEL_HEIGHT = 540
+
+
+def tracker_time_by_seq(rows: list[dict], seq: int) -> float:
+    for row in rows:
+        if int(row.get("seq", -1)) == int(seq):
+            return float(row["received_unix_ns"]) * 1e-9
+    raise KeyError(f"tracker sequence {seq} is absent from the pose stream")
+
+
+def key_tip_and_axis(T_world_key: np.ndarray, T_world_socket: np.ndarray):
+    T_socket_key = np.linalg.inv(T_world_socket) @ T_world_key
+    ends = live.transform(T_socket_key, np.array([[0., 0., 0.],
+                                                  [0., 0., .08]]))
+    tip_i = int(np.argmin(ends[:, 2]))
+    tip_socket = ends[tip_i]
+    other_socket = ends[1 - tip_i]
+    axis_socket = other_socket - tip_socket
+    axis_socket /= np.linalg.norm(axis_socket)
+    tilt_deg = float(np.degrees(np.arccos(np.clip(axis_socket[2], -1., 1.))))
+    tip_world = live.transform(T_world_socket, tip_socket[None])[0]
+    other_world = live.transform(T_world_socket, other_socket[None])[0]
+    target_socket = tip_socket.copy()
+    target_socket[:2] = 0.
+    target_world = live.transform(T_world_socket, target_socket[None])[0]
+    target_axis_world = live.transform(
+        T_world_socket,
+        np.vstack([target_socket, target_socket + np.array([0., 0., .06])]))
+    return (tip_socket, tip_world, other_world, target_world,
+            target_axis_world, tilt_deg)
+
+
+def local_panel_uv(points_world: np.ndarray, camera: str, calibration: dict):
+    uv = live.project(points_world, camera, calibration)
+    uv *= live.PANEL_SCALE
+    uv[:, 0] += live.PANEL_X_PAD
+    return uv
+
+
+def focused_uv(points_world: np.ndarray, camera: str, panel: int,
+               calibration: dict, crops: dict[str, tuple[int, int]]):
+    uv = local_panel_uv(points_world, camera, calibration)
+    crop_x, crop_y = crops[camera]
+    uv[:, 0] = (uv[:, 0] - crop_x) * PANEL_WIDTH / CROP_WIDTH
+    uv[:, 1] = (uv[:, 1] - crop_y) * PANEL_HEIGHT / CROP_HEIGHT
+    x0, y0 = live.PANEL_ORIGINS[panel]
+    uv[:, 0] += x0
+    uv[:, 1] += y0
+    return uv
+
+
+def compute_crops(calibration: dict, T_world_socket: np.ndarray,
+                  tracker_rows: list[tuple[float, dict]], start: float,
+                  end: float):
+    socket_points = live.transform(
+        T_world_socket,
+        np.array([[0., 0., .055], [.06, 0., .005], [-.06, 0., .005],
+                  [0., .06, .005], [0., -.06, .005]]))
+    active = [np.asarray(row[1]["T"], float) for row in tracker_rows
+              if start <= row[0] <= end]
+    crops = {}
+    for camera in live.CAMERAS:
+        samples = [local_panel_uv(socket_points, camera, calibration)]
+        for T in active[::max(1, len(active) // 24)]:
+            key = live.transform(T, np.array([[0., 0., 0.],
+                                              [0., 0., .08]]))
+            samples.append(local_panel_uv(key, camera, calibration))
+        values = np.vstack(samples)
+        center = np.nanmedian(values, axis=0)
+        crop_x = int(np.clip(round(center[0] - CROP_WIDTH / 2),
+                             0, PANEL_WIDTH - CROP_WIDTH))
+        crop_y = int(np.clip(round(center[1] - CROP_HEIGHT / 2),
+                             0, PANEL_HEIGHT - CROP_HEIGHT))
+        crops[camera] = (crop_x, crop_y)
+    return crops
+
+
+def crop_frame(frame: np.ndarray, crops: dict[str, tuple[int, int]]):
+    output = np.zeros_like(frame)
+    for panel, camera in enumerate(live.CAMERAS):
+        x0, y0 = live.PANEL_ORIGINS[panel]
+        crop_x, crop_y = crops[camera]
+        source = frame[y0 + crop_y:y0 + crop_y + CROP_HEIGHT,
+                       x0 + crop_x:x0 + crop_x + CROP_WIDTH]
+        output[y0:y0 + PANEL_HEIGHT, x0:x0 + PANEL_WIDTH] = cv2.resize(
+            source, (PANEL_WIDTH, PANEL_HEIGHT), interpolation=cv2.INTER_CUBIC)
+    return output
+
+
+def draw_socket(frame, camera, panel, T_world_socket, calibration, crops):
+    outer0, outer1 = live.cylinder(.025, .005, .055)
+    bore0, bore1 = live.cylinder(.020, .005, .055)
+    flange0, _ = live.cylinder(.060, .005, .005)
+    for circle, color, width in ((outer1, (255, 0, 255), 3),
+                                 (bore1, (255, 0, 255), 4),
+                                 (flange0, (180, 30, 180), 2)):
+        live.line(frame, focused_uv(live.transform(T_world_socket, circle),
+                                    camera, panel, calibration, crops),
+                  color, width, True)
+    axis = live.transform(T_world_socket,
+                          np.array([[0., 0., .005], [0., 0., .135]]))
+    uv = focused_uv(axis, camera, panel, calibration, crops)
+    live.line(frame, uv, (40, 230, 80), 4)
+    live.point(frame, uv[0], (40, 230, 80), 7)
+
+
+def draw_key_and_residual(frame, camera, panel, T_world_key,
+                          T_world_socket, calibration, crops):
+    c0, c1 = live.cylinder(.015, 0., .08)
+    for circle in (c0, c1):
+        live.line(frame, focused_uv(live.transform(T_world_key, circle),
+                                    camera, panel, calibration, crops),
+                  (255, 255, 0), 3, True)
+    for i in (0, 10, 20, 30):
+        edge = live.transform(T_world_key, np.vstack([c0[i], c1[i]]))
+        live.line(frame, focused_uv(edge, camera, panel, calibration, crops),
+                  (255, 255, 0), 2)
+    (tip_socket, tip_world, other_world, target_world,
+     target_axis_world, tilt_deg) = key_tip_and_axis(
+         T_world_key, T_world_socket)
+    current_axis_uv = focused_uv(np.vstack([tip_world, other_world]), camera,
+                                 panel, calibration, crops)
+    target_axis_uv = focused_uv(target_axis_world, camera, panel,
+                                calibration, crops)
+    live.line(frame, current_axis_uv, (0, 255, 255), 4)
+    live.line(frame, target_axis_uv, (40, 230, 80), 4)
+    tip_uv = focused_uv(tip_world[None], camera, panel,
+                        calibration, crops)[0]
+    target_uv = focused_uv(target_world[None], camera, panel,
+                           calibration, crops)[0]
+    live.point(frame, tip_uv, (0, 255, 255), 8)
+    live.point(frame, target_uv, (40, 230, 80), 10, 3)
+    if np.linalg.norm(target_uv - tip_uv) > 2.:
+        cv2.arrowedLine(frame, tuple(np.rint(tip_uv).astype(int)),
+                        tuple(np.rint(target_uv).astype(int)), (30, 30, 255),
+                        4, cv2.LINE_AA, tipLength=.22)
+    return tip_socket, tilt_deg
+
+
+def draw_gripper(frame, camera, panel, points_world, calibration, crops):
+    uv = focused_uv(points_world, camera, panel, calibration, crops)
+    for a, b in live.GRIPPER_EDGES:
+        live.line(frame, uv[[a, b]], (0, 165, 255), 4)
+    for value in uv:
+        live.point(frame, value, (0, 165, 255), 5)
+
+
+def put(frame, text, xy, scale=.60, color=(255, 255, 255), width=2):
+    cv2.putText(frame, text, xy, cv2.FONT_HERSHEY_SIMPLEX, scale, color,
+                width, cv2.LINE_AA)
+
+
+def draw_xy_inset(frame: np.ndarray, current_tip: np.ndarray | None,
+                  history: list[np.ndarray], saved_tips: list[np.ndarray]):
+    """Draw a metric top-down socket-frame view without altering geometry."""
+    left, top, right, bottom = 1580, 914, 1904, 1064
+    overlay = frame.copy()
+    cv2.rectangle(overlay, (left, top), (right, bottom), (7, 11, 16), -1)
+    cv2.addWeighted(overlay, .84, frame, .16, 0., frame)
+    center = np.array([1748., 995.])
+    radius = 59
+    scale = radius / .010  # the ring is exactly +/-10 mm
+    cv2.circle(frame, tuple(center.astype(int)), radius, (90, 100, 110), 1,
+               cv2.LINE_AA)
+    cv2.line(frame, (int(center[0] - radius), int(center[1])),
+             (int(center[0] + radius), int(center[1])), (65, 75, 85), 1,
+             cv2.LINE_AA)
+    cv2.line(frame, (int(center[0]), int(center[1] - radius)),
+             (int(center[0]), int(center[1] + radius)), (65, 75, 85), 1,
+             cv2.LINE_AA)
+
+    def uv(tip):
+        return np.array([center[0] + scale * tip[0],
+                         center[1] - scale * tip[1]])
+
+    if len(history) > 1:
+        trail = np.asarray([uv(tip) for tip in history], float)
+        live.line(frame, trail, (255, 190, 60), 2)
+    for i, tip in enumerate(saved_tips, start=1):
+        value = uv(tip)
+        live.point(frame, value, (235, 235, 235), 5, 2)
+        put(frame, str(i), tuple(np.rint(value + np.array([7., -6.])).astype(int)),
+            .35, (235, 235, 235), 1)
+    live.point(frame, center, (40, 230, 80), 8, 2)
+    if current_tip is not None:
+        current = uv(current_tip)
+        live.point(frame, current, (0, 255, 255), 7)
+        cv2.arrowedLine(frame, tuple(np.rint(current).astype(int)),
+                        tuple(center.astype(int)), (30, 30, 255), 3,
+                        cv2.LINE_AA, tipLength=.22)
+    put(frame, "SOCKET XY  (+/-10 mm)", (left + 12, top + 23), .43,
+        (225, 230, 235), 1)
+    put(frame, "target", (1815, 1001), .38, (80, 240, 110), 1)
+
+
+def stage_at(t, xy_report, axis_report):
+    xy_start = float(xy_report["started_at_s"])
+    xy_end = float(xy_report["completed_at_s"])
+    axis_start = float(axis_report["started_at_s"])
+    axis_end = float(axis_report["completed_at_s"])
+    if t < xy_start:
+        return 0, "1  MEASURE KEY TIP"
+    if t <= xy_end:
+        return 1, "2  APPLY XY CORRECTION"
+    if t < axis_start:
+        return 2, "3  RE-OBSERVE"
+    if t <= axis_end:
+        return 3, "4  ALIGN KEY AXIS"
+    return 4, "5  VERIFY CORRECTION"
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--run-root", type=Path, required=True)
+    parser.add_argument("--attempt-root", type=Path, required=True)
+    parser.add_argument("--frame-index-root", type=Path, required=True)
+    parser.add_argument("--robot-urdf", type=Path, required=True)
+    parser.add_argument("--lead-s", type=float, default=1.2)
+    parser.add_argument("--tail-s", type=float, default=1.5)
+    args = parser.parse_args()
+
+    calibration = live.read_json(args.run_root / "frozen_session_calibration.json")
+    T_world_robot = np.asarray(calibration["c2r"], float)
+    T_world_socket = T_world_robot @ np.asarray(
+        calibration["socket_pose_robot"], float)
+    tracker = [row for row in live.read_jsonl(
+        args.run_root / "mvgotrack/mvgotrack_pose_stream.jsonl")
+        if row.get("valid") and row.get("status") == "ok"]
+    tracker_rows = sorted((float(row["received_unix_ns"]) * 1e-9, row)
+                          for row in tracker)
+    tracker_times = [row[0] for row in tracker_rows]
+    observations = [live.read_json(args.attempt_root /
+        f"same_trial_xy/observations/{i:03d}.json") for i in range(3)]
+    observation_times = [tracker_time_by_seq(
+        tracker, obs["alignment"]["tracker_pose"]["seq"])
+        for obs in observations]
+    clip_start = observation_times[0] - args.lead_s
+    clip_end = observation_times[-1] + args.tail_s
+
+    xy_report = live.read_json(
+        args.attempt_root / "same_trial_xy/shifts/000/report.json")
+    axis_report = live.read_json(
+        args.attempt_root /
+        "same_trial_xy/shifts/001_axis_alignment/report.json")
+    initial_T = np.asarray(observations[0]["alignment"]["tracker_pose"]["T"],
+                           float)
+    final_T = np.asarray(observations[2]["alignment"]["tracker_pose"]["T"],
+                         float)
+    initial_tip, initial_tilt, _ = live.key_metrics(initial_T, T_world_socket)
+    final_tip, final_tilt, _ = live.key_metrics(final_T, T_world_socket)
+    initial_r = 1000. * float(np.linalg.norm(initial_tip[:2]))
+    final_r = 1000. * float(np.linalg.norm(final_tip[:2]))
+    saved_tips = [live.key_metrics(
+        np.asarray(obs["alignment"]["tracker_pose"]["T"], float),
+        T_world_socket)[0] for obs in observations]
+
+    indices = {camera: live.read_jsonl(
+        args.frame_index_root / f"{camera}.frames.jsonl")
+        for camera in live.CAMERAS}
+    robot_rows = live.load_robot_samples(args.run_root)
+    robot_times = [row[0] for row in robot_rows]
+    crops = compute_crops(calibration, T_world_socket, tracker_rows,
+                          clip_start, clip_end)
+
+    robot = URDF.load(str(args.robot_urdf), build_scene_graph=True,
+                      load_meshes=False)
+    cap = cv2.VideoCapture(str(args.input))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 10.
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    writer = cv2.VideoWriter(str(args.output), cv2.VideoWriter_fourcc(*"mp4v"),
+                             fps, (width, height))
+    frame_i = 0
+    written = 0
+    tip_history = []
+    while True:
+        ok, source = cap.read()
+        if not ok:
+            break
+        frame_times = []
+        for camera in live.CAMERAS:
+            rows = indices[camera]
+            j = min(frame_i, len(rows) - 1)
+            frame_times.append(float(rows[j]["read_unix_ns"]) * 1e-9)
+        frame_i += 1
+        t = float(np.median(frame_times))
+        if t < clip_start:
+            continue
+        if t > clip_end:
+            break
+        frame = crop_frame(source, crops)
+        tracked = live.nearest(tracker_rows, tracker_times, t, max_gap=.5)
+        state = live.nearest(robot_rows, robot_times, t, max_gap=10.)
+        T_key = None if tracked is None else np.asarray(tracked["T"], float)
+        gripper = None
+        force = np.nan
+        state_source = "unavailable"
+        if state is not None:
+            force = state["force"]
+            state_source = state["source"]
+            gripper = live.gripper_points(robot, state["q"], T_world_robot)
+
+        metrics = None
+        for panel, camera in enumerate(live.CAMERAS):
+            draw_socket(frame, camera, panel, T_world_socket,
+                        calibration, crops)
+            if T_key is not None:
+                metrics = draw_key_and_residual(
+                    frame, camera, panel, T_key, T_world_socket,
+                    calibration, crops)
+            if gripper is not None:
+                draw_gripper(frame, camera, panel, gripper,
+                             calibration, crops)
+            x0, y0 = live.PANEL_ORIGINS[panel]
+            put(frame, camera, (x0 + 18, y0 + 36), .55,
+                (235, 240, 245), 2)
+
+        live.translucent_bar(frame, 0, 72, .78)
+        live.translucent_bar(frame, height - 174, height, .82)
+        stage_index, stage = stage_at(t, xy_report, axis_report)
+        put(frame, stage, (24, 47), .88, (255, 255, 255), 2)
+        put(frame, "key", (585, 43), .48, (255, 255, 0), 2)
+        put(frame, "socket", (655, 43), .48, (255, 0, 255), 2)
+        put(frame, "target/axis", (760, 43), .48, (40, 230, 80), 2)
+        put(frame, "gripper FK", (910, 43), .48, (0, 165, 255), 2)
+        put(frame, "residual", (1055, 43), .48, (30, 30, 255), 2)
+        put(frame, f"natural speed  |  correction t = {t-clip_start:04.1f} s",
+            (1450, 45), .55, (210, 220, 230), 2)
+
+        if metrics is None:
+            residual_text = "tracked key pose unavailable"
+            current_tip = None
+        else:
+            tip_socket, tilt = metrics
+            current_tip = tip_socket
+            tip_history.append(tip_socket.copy())
+            residual_text = (
+                f"LIVE RESIDUAL  dX {1000*tip_socket[0]:+.2f} mm  |  "
+                f"dY {1000*tip_socket[1]:+.2f} mm  |  "
+                f"rho {1000*np.linalg.norm(tip_socket[:2]):.2f} mm  |  "
+                f"tilt {tilt:.2f} deg")
+        put(frame, residual_text, (24, height - 132), .68,
+            (255, 255, 255), 2)
+        score = "unavailable" if tracked is None else f"{float(tracked['score']):.3f}"
+        force_text = "unavailable" if not np.isfinite(force) else f"{force:.1f} N"
+        put(frame, f"MV-GoTrack {score}  |  Robotiq FK {state_source}  |  FR3 |F| {force_text}",
+            (24, height - 98), .55, (215, 225, 235), 2)
+
+        if stage_index <= 2:
+            cmd = 1000. * np.asarray(xy_report["increment_socket_m"], float)
+            measured = 1000. * np.asarray(
+                xy_report["measured_increment_socket_m"], float)
+            detail = (f"XY command ({cmd[0]:+.2f}, {cmd[1]:+.2f}) mm  ->  "
+                      f"measured FK ({measured[0]:+.2f}, {measured[1]:+.2f}) mm")
+        else:
+            cmd = np.degrees(np.asarray(
+                axis_report["tilt_rotvec_socket_rad"][:2], float))
+            measured = np.degrees(np.asarray(
+                axis_report["measured_rotvec_socket_rad"][:2], float))
+            detail = (f"axis command ({cmd[0]:+.2f}, {cmd[1]:+.2f}) deg  ->  "
+                      f"measured FK ({measured[0]:+.2f}, {measured[1]:+.2f}) deg")
+        put(frame, detail, (24, height - 64), .56, (80, 220, 255), 2)
+        put(frame, (f"SAVED OBS 1  rho {initial_r:.2f} mm / tilt {initial_tilt:.2f} deg"
+                    f"    ->    OBS 3  rho {final_r:.2f} mm / tilt {final_tilt:.2f} deg"),
+            (24, height - 30), .55, (120, 255, 160), 2)
+        draw_xy_inset(frame, current_tip, tip_history, saved_tips)
+
+        # Five-part timeline, with the active stage highlighted.
+        names = ("MEASURE", "XY MOVE", "RE-OBSERVE", "AXIS MOVE", "VERIFY")
+        bar_y0, bar_y1 = height - 12, height - 2
+        segment = width / len(names)
+        for i, name in enumerate(names):
+            x0, x1 = int(i * segment), int((i + 1) * segment) - 3
+            color = (70, 200, 255) if i == stage_index else (70, 80, 90)
+            cv2.rectangle(frame, (x0, bar_y0), (x1, bar_y1), color, -1)
+        writer.write(frame)
+        written += 1
+
+    cap.release()
+    writer.release()
+    print(json.dumps({"output": str(args.output), "frames": written,
+                      "fps": fps, "duration_s": written / fps,
+                      "clip_start_unix_s": clip_start,
+                      "clip_end_unix_s": clip_end,
+                      "crops": crops}, indent=2))
+
+
+if __name__ == "__main__":
+    main()
