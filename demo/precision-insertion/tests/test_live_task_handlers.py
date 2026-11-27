@@ -881,6 +881,52 @@ def test_raised_xy_correction_reobserves_then_returns_for_axial(
     assert bound._same_trial_handoff == tmp_path / "raised_corrected_handoff.json"
 
 
+def test_small_incidental_axis_drift_is_consumed_by_fresh_axial_replan(
+        tmp_path, monkeypatch):
+    bound, runner, *_ = _handler(tmp_path)
+    runner._attempt_dir = tmp_path / "attempts" / runner.active_attempt.attempt_id
+    bound._preinsert_bundle = tmp_path / "first_preinsert"
+    bound.planner = object()
+    bound.path_limits = SimpleNamespace(goal_position_tolerance_m=.005)
+    bound.alignment_limits = object()
+    bound.same_trial_tip_height_error_m = .01
+    bound.same_trial_xy_tolerance_m = .001
+    bound.same_trial_max_shifts = 1
+    corrections = iter(([.004, 0.], [.0005, 0.]))
+    motions = []
+    handed = {}
+
+    def measure(**_kwargs):
+        correction = next(corrections)
+        return {"alignment": {
+            "status": "diagnostic_metric_xy_correction",
+            "inlier_cameras": ["front", "side"],
+            "xy_correction_socket_m": correction,
+        }}
+
+    def shift(**kwargs):
+        motions.append(kwargs)
+        path = runner._attempt_dir / "shift" / f'{kwargs["index"]:03d}.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "measured_increment_socket_m": [.0035, 0.],
+            "measured_axis_increment_socket_m": .001,
+        }), encoding="utf-8")
+        return path
+
+    monkeypatch.setattr(live_task_handlers, "measure_preinsert_xy", measure)
+    monkeypatch.setattr(live_task_handlers, "plan_and_execute_shift", shift)
+    monkeypatch.setattr(live_task_handlers, "plan_corrected_axial_handoff",
+                        lambda **kwargs: (handed.update(kwargs) or
+                                          tmp_path / "handoff.json"))
+    monkeypatch.setattr(live_task_handlers, "write_raw_camera_capture",
+                        lambda *_args, **_kwargs: None)
+    bound._refine_current_hold(runner)
+    assert len(motions) == 1
+    assert motions[0].get("axis_increment_socket_m", 0.) == 0.
+    np.testing.assert_allclose(handed["total_xy_m"], [.0035, 0.])
+
+
 def test_combined_correction_plan_can_use_horizontal_route(
         tmp_path, monkeypatch):
     bound, runner, *_ = _handler(tmp_path)

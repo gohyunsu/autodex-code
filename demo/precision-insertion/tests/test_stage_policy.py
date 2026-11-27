@@ -22,7 +22,7 @@ def test_default_stage_policy_records_current_runtime_values(monkeypatch):
     assert policy.retry_limits.max_total_offset_m is None
     assert policy.alignment_limits.minimum_views == 2
     assert policy.tabletop_pose_error_deg == 20
-    assert policy.post_lift_settle_s == 2
+    assert policy.post_lift_settle_s == .5
     assert policy.preinsert["render_audit_overlay"] is False
 
 

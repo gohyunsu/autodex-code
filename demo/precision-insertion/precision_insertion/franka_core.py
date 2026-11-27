@@ -12,6 +12,7 @@ Inspire angle writes, so it belongs only to the motion-authorized stage.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from typing import Callable
 
 from .assets import selected_robot_urdf
@@ -27,8 +28,20 @@ from .planner_factory import selected_fr3_planner_config_options
 from .timing_profile import timed
 
 
-# Match stock AutoDex FR3's near-object and held-object speed scale.
+# Match stock AutoDex FR3's near-object and held-object speed scale unless a
+# machine profile selects another playback rate.  This scales the same
+# collision-checked trajectory and does not change its geometry.
 PRECISION_OBJECT_SAFETY_SPEED_SCALE = 0.4
+
+
+def object_motion_speed_scale() -> float:
+    value = float(os.environ.get(
+        "PRECISION_OBJECT_MOTION_SPEED_SCALE",
+        str(PRECISION_OBJECT_SAFETY_SPEED_SCALE)))
+    if not 0. < value <= 1.:
+        raise ValueError(
+            "PRECISION_OBJECT_MOTION_SPEED_SCALE must be in (0, 1]")
+    return value
 
 
 @dataclass(frozen=True)
@@ -179,7 +192,7 @@ def open_franka_core(
 
         executor_factory = lambda: completion_checked_franka_class()(
             hand_name=spec.name, ee_to_hand=link8_to_hand(mount_urdf),
-            object_safety_speed_scale=PRECISION_OBJECT_SAFETY_SPEED_SCALE)
+            object_safety_speed_scale=object_motion_speed_scale())
     executor = executor_factory()
     try:
         if (getattr(executor, "arm_dof", None) != 7 or

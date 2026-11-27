@@ -105,6 +105,25 @@ def test_franka_core_passes_one_selected_mount_to_planner_and_executor(
     core.close()
 
 
+def test_franka_core_accepts_profile_motion_speed(monkeypatch):
+    monkeypatch.setenv("PRECISION_OBJECT_MOTION_SPEED_SCALE", "0.6")
+    seen = {}
+
+    def executor_factory(**kwargs):
+        seen.update(kwargs)
+        return _executor([])
+
+    from precision_insertion import franka_completion_checked
+    monkeypatch.setattr(franka_completion_checked,
+                        "completion_checked_franka_class",
+                        lambda: executor_factory)
+    core = franka_core.open_franka_core(
+        _settings(), planner_factory=lambda: SimpleNamespace(
+            _n_arm=7, _hand="fr3_inspire"))
+    assert seen["object_safety_speed_scale"] == pytest.approx(.6)
+    core.close()
+
+
 def test_franka_core_rejects_xarm_and_releases_connection():
     events = []
     executor = _executor(events)

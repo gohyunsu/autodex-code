@@ -186,7 +186,7 @@ def test_static_preflight_reads_v8_files_without_opening_robot(
     assert report["stage_policy"]["alignment_minimum_views"] == 2
     assert report["stage_policy"]["alignment_max_axis_tilt_deg"] == 10
     assert report["stage_policy"]["tabletop_pose_error_deg"] == 20
-    assert report["stage_policy"]["post_lift_settle_s"] == 2
+    assert report["stage_policy"]["post_lift_settle_s"] == .5
     assert report["stage_policy"]["preinsert_render_audit_overlay"] is False
     assert report["stage_policy"]["scope"] == (
         "static_configuration_only_no_hardware_import")

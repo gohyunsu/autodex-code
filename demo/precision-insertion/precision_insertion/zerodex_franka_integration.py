@@ -232,7 +232,8 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
     executor = getattr(integration.clear_view, "executor", None)
     if executor is not None:
         executor.streaming_clear_view_home = True
-        executor.clear_view_stream_speed = 0.2
+        executor.clear_view_stream_speed = float(os.environ.get(
+            "PRECISION_CLEAR_VIEW_STREAM_SPEED", "0.2"))
         executor.follow_tol = ZERODEX_STREAM_ENDPOINT_TOLERANCE_RAD
 
     def close() -> None:

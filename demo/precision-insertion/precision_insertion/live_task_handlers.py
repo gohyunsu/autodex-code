@@ -924,7 +924,16 @@ class LiveTaskHandlers:
                 self._next_alignment_observation(
                     runner=runner, decision=current, capture=capture))
             self._preinsert_bundle = raw
-        if axis_raise != 0.:
+        # The corrected axial handoff is always replanned from fresh measured
+        # FK below.  A sub-tolerance axial displacement introduced by the XY
+        # or tilt controller therefore needs no separate return trajectory;
+        # returning it first only adds another stop-plan-move-capture cycle.
+        # Reuse the configured endpoint tolerance instead of adding a new
+        # precision threshold.  Deliberate observation raises larger than that
+        # tolerance still return exactly as before.
+        axial_return_tolerance = float(getattr(
+            self.path_limits, "goal_position_tolerance_m", 0.))
+        if abs(axis_raise) > axial_return_tolerance:
             with timed("trial.same_trial_observation_return",
                        phase="trial", kind="motion",
                        attempt_id=attempt.attempt_id,

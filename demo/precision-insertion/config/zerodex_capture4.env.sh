@@ -112,6 +112,15 @@ export PRECISION_ROBOTIQ_STATE_PORT=${PRECISION_ROBOTIQ_STATE_PORT:-5566}
 # register values (0..255), not extra task-success thresholds.
 export PRECISION_ROBOTIQ_SPEED=${PRECISION_ROBOTIQ_SPEED:-255}
 export PRECISION_ROBOTIQ_FORCE=${PRECISION_ROBOTIQ_FORCE:-255}
+# Use the same planned paths with a shorter playback duration on this demo
+# rig.  The inherited AutoDex default is 0.4; 0.6 remains below the planner's
+# nominal rate and applies uniformly while the key is held.
+export PRECISION_OBJECT_MOTION_SPEED_SCALE=${PRECISION_OBJECT_MOTION_SPEED_SCALE:-0.6}
+export PRECISION_CLEAR_VIEW_STREAM_SPEED=${PRECISION_CLEAR_VIEW_STREAM_SPEED:-0.4}
+# Keep the capture4 tracker process warm between episodes.  Its manager
+# reinitializes the object pose in place, avoiding model/process startup on
+# every repeated trial.  The explicit service stop command still owns cleanup.
+export PRECISION_MVGOTRACK_STOP_ON_CLOSE=${PRECISION_MVGOTRACK_STOP_ON_CLOSE:-0}
 export PRECISION_CAPTURE4_CAMERA_IDS=${PRECISION_CAPTURE4_CAMERA_IDS:-26053248,25322639,25305462,25322642}
 # Feed all commissioned cameras into ChArUco triangulation. That estimator
 # already refits each corner after reprojection outlier removal; the later
