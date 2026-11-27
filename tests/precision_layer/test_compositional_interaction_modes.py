@@ -1,4 +1,6 @@
 import json
+from collections import defaultdict
+from dataclasses import asdict
 
 import pytest
 
@@ -9,10 +11,13 @@ from precision_layer.compositional_interaction_modes import (
     validate_interaction_mode_sidecar,
 )
 from precision_layer.compositional_mujoco import (
+    evaluate_compositional_scene,
+    make_compositional_scene,
     write_compositional_physics_corpus,
 )
 from precision_layer.compositional_program_generator import (
     CompositionalGeneratorConfig,
+    generate_compositional_cases,
 )
 from precision_layer.observation_generator import (
     ObservationGeneratorConfig,
@@ -84,8 +89,36 @@ def test_export_preserves_privileged_label_separation_and_support(tmp_path):
     assert manifest["privileged_evaluation_only"] is True
     assert manifest["passes_R2"] is False
     assert len(manifest["cases"]) == 9
+    assert manifest["missing_nontrivial_train_support"] == {}
+    assert manifest["train_support_sufficient_for_all_declared_factors"] is True
+    assert manifest["support_counts"]["train"]["relative_motion_mode"][
+        "sticking"] > 0
     first = json.loads((
         output / manifest["cases"][0]["interaction_mode_labels_path"]
     ).read_text())
     assert first["privileged_evaluation_only"] is True
     assert not validate_interaction_mode_sidecar(first)
+
+
+def test_fixed_counterpart_has_matched_sticking_and_sliding_physics():
+    cases = generate_compositional_cases(CompositionalGeneratorConfig(
+        seed=41, train_count=6, validation_count=1, test_count=2))
+    case = next(item for item in cases if any(
+        predicate["type"] == "signed_clearance"
+        for stage in item["program"]["stages"]
+        for predicate in stage["predicates"]))
+    scene = make_compositional_scene(case, seed=41)
+    privileged = evaluate_compositional_scene(
+        scene, physics_steps_per_waypoint=2)
+    sequence = derive_interaction_mode_sequence(asdict(scene), privileged)
+
+    modes_by_identity = defaultdict(set)
+    for row in sequence:
+        if row["contact_identity"] != "none":
+            modes_by_identity[row["contact_identity"]].add(
+                row["relative_motion_mode"])
+
+    assert any(
+        {"sticking", "sliding"} <= modes
+        for identity, modes in modes_by_identity.items()
+        if identity.startswith("boundary_"))

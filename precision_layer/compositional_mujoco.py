@@ -44,7 +44,7 @@ from .procedural_mujoco import Primitive, set_payload_pose
 from .program import validate_program
 
 
-PHYSICS_GENERATOR_REVISION = "compositional_mujoco_v1"
+PHYSICS_GENERATOR_REVISION = "compositional_mujoco_v2_interaction_segments"
 SIMULATOR_TIMESTEP_S = 0.002
 
 
@@ -206,6 +206,7 @@ def _nominal_trajectory(
 
 def _add_contact_excursions(
     positions: Sequence[Sequence[float]],
+    quaternions_wxyz: Sequence[Sequence[float]],
     program: Mapping[str, Any],
     primitive: Primitive,
     entities: Sequence[EntityInstance],
@@ -213,10 +214,27 @@ def _add_contact_excursions(
     goal: Sequence[float],
     goal_contact_offset_m: float,
     tolerance_m: float,
-) -> Tuple[Tuple[float, float, float], ...]:
-    """Add declared-contact evidence without selecting a named task."""
+) -> tuple[
+    Tuple[Tuple[float, float, float], ...],
+    Tuple[Tuple[float, float, float, float], ...],
+]:
+    """Add physically distinct contact segments without a task label.
+
+    A single grazing waypoint cannot distinguish contact onset, sustained
+    sticking and sustained sliding.  Fixed counterparts therefore receive a
+    short matched segment: approach into contact, an identical SE(3) dwell,
+    then a tangential translation at the same normal penetration.  The
+    resulting modes are consequences of the MuJoCo trajectory rather than a
+    relabelled threshold.  Movable disturbance counterparts retain their
+    push segment so that transfer remains represented.
+    """
 
     result = np.asarray(positions, dtype=float).copy()
+    orientations = np.asarray(quaternions_wxyz, dtype=float).copy()
+    if result.ndim != 2 or result.shape[1] != 3:
+        raise ValueError("positions must be an Nx3 sequence")
+    if orientations.shape != (len(result), 4):
+        raise ValueError("quaternions must be an Nx4 sequence")
     by_id = {entity.entity_id: entity for entity in entities}
     predicates = [
         predicate for stage in program["stages"]
@@ -235,12 +253,18 @@ def _add_contact_excursions(
         if counterpart_id == "goal":
             goal_position = np.asarray(goal, dtype=float)
             # First satisfy pose equality without contact, then make the
-            # successor's unsatisfied state visible before touching the
-            # offset support at the final sample.
-            result[-3] = goal_position
-            result[-2] = goal_position
-            result[-1] = goal_position
-            result[-1, 2] -= goal_contact_offset_m + 0.0005
+            # successor's unsatisfied state visible.  The final three
+            # samples then provide onset, sticking and tangential sliding
+            # against the same fixed support while ending at the goal XY.
+            result[-5] = goal_position
+            result[-4] = goal_position
+            contact = goal_position.copy()
+            contact[2] -= goal_contact_offset_m + 0.0005
+            result[-3] = contact
+            result[-3, 0] -= 0.002
+            result[-2] = result[-3]
+            result[-1] = contact
+            orientations[-5:] = np.asarray((1.0, 0.0, 0.0, 0.0))
             continue
         entity = by_id[counterpart_id]
         center = np.asarray(entity.position, dtype=float)
@@ -257,12 +281,27 @@ def _add_contact_excursions(
             abs(center[1]) - counterpart_half_y - payload_half_y + 0.0005)
         if counterpart_id in disturbance_ids:
             push_distance = max(0.012, 5.0 * tolerance_m)
+            contact_orientation = orientations[waypoint].copy()
             for offset in range(-2, 3):
                 sample = max(0, min(len(result) - 1, waypoint + offset))
                 fraction = (offset + 2) / 4.0
                 result[sample, 0] = center[0]
                 result[sample, 1] = (
                     contact_y + sign * push_distance * fraction)
+                orientations[sample] = contact_orientation
+        elif not entity.movable:
+            # Use three non-overlapping samples so nearby movable-contact
+            # excursions can still start at ``waypoint + 2``.  The first two
+            # poses are identical, while the third moves tangentially along
+            # the fixed surface.  This produces matched sticking and sliding
+            # for the same geometry and contact identity.
+            contact_orientation = orientations[waypoint].copy()
+            for offset, tangent_x in ((-2, -0.002), (-1, -0.002), (0, 0.002)):
+                sample = waypoint + offset
+                if 0 <= sample < len(result):
+                    result[sample, 0] = center[0] + tangent_x
+                    result[sample, 1] = contact_y
+                    orientations[sample] = contact_orientation
         else:
             for offset, weight in ((-1, 0.5), (0, 1.0), (1, 0.5)):
                 sample = waypoint + offset
@@ -272,7 +311,10 @@ def _add_contact_excursions(
                         weight * contact_y)
     if any(predicate["type"] == "path_manifold" for predicate in predicates):
         result[len(result) // 2, 1] += 2.5 * tolerance_m
-    return tuple(tuple(map(float, row)) for row in result)
+    return (
+        tuple(tuple(map(float, row)) for row in result),
+        tuple(tuple(map(float, row)) for row in orientations),
+    )
 
 
 def make_compositional_scene(
@@ -298,8 +340,8 @@ def make_compositional_scene(
     positions, quaternions = _nominal_trajectory(
         start, goal, case["base_policy_class"],
         tolerance, rng)
-    positions = _add_contact_excursions(
-        positions, program, primitive, entities,
+    positions, quaternions = _add_contact_excursions(
+        positions, quaternions, program, primitive, entities,
         goal=goal, goal_contact_offset_m=goal_contact_offset_m,
         tolerance_m=tolerance)
     return CompositionalPhysicsScene(
@@ -886,11 +928,17 @@ def write_compositional_physics_corpus(
             total_native_contacts.items())),
         "predicate_support_audit": serialized_support,
         "task_or_archetype_label_emitted": False,
+        "interaction_trajectory_contract": {
+            "fixed_contact_segment": [
+                "onset", "sustained_sticking", "sustained_tangential_sliding"],
+            "movable_disturbance_segment": "normal_push_with_transfer",
+            "mode_labels_derived_from_privileged_physics": True,
+        },
         "passes_R1": False,
         "R1_missing": [
             "validated_mesh_geometry_generators",
             "calibrated_observation_and_dynamics_models",
-            "privileged_interaction_mode_labels",
+            "validated_interaction_mode_support_audit",
             "independent_upstream_policy_implementations",
             "real_synchronized_cross_manifestation_sequences",
         ],

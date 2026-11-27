@@ -1,7 +1,9 @@
 # R2-rho: factored interaction-mode support audit
 
 Date: 2026-11-27
-Status: deterministic privileged-label audit; mode learning is not admitted
+Status: deterministic privileged-label audit of physics revision v1; preserved
+as a negative baseline and superseded for current support by
+`R2_SIGMA_INTERACTION_MODE_COMPLETE_CORPUS_20261127.md`
 
 ## Purpose
 
