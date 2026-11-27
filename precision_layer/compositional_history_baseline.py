@@ -291,6 +291,7 @@ class CompositionalHistoryCase:
     stage_ids: list[str]
     predicate_features: Dict[str, np.ndarray]
     point_margins: Dict[str, np.ndarray]
+    point_margin_stds: Dict[str, np.ndarray]
     point_active_probabilities: Dict[str, np.ndarray]
     point_violation_probabilities: Dict[str, np.ndarray]
     contact_candidates: list[str]
@@ -343,6 +344,7 @@ def build_compositional_history_case(
 
     predicate_features = {}
     point_margins = {}
+    point_margin_stds = {}
     point_active_probabilities = {}
     point_violation_probabilities = {}
     for predicate_id, predicate in predicates.items():
@@ -373,6 +375,9 @@ def build_compositional_history_case(
         predicate_features[predicate_id] = value
         point_margins[predicate_id] = np.asarray([
             row[predicate_id]["normalized_margin_mean"]
+            for row in point_by_sample], dtype=float)
+        point_margin_stds[predicate_id] = np.asarray([
+            row[predicate_id]["normalized_margin_std"]
             for row in point_by_sample], dtype=float)
         point_active_probabilities[predicate_id] = np.asarray([
             row[predicate_id]["probability_active"]
@@ -417,6 +422,7 @@ def build_compositional_history_case(
         stage_ids=[row["stage_id"] for row in point],
         predicate_features=predicate_features,
         point_margins=point_margins,
+        point_margin_stds=point_margin_stds,
         point_active_probabilities=point_active_probabilities,
         point_violation_probabilities=point_violation_probabilities,
         contact_candidates=contact_candidates,

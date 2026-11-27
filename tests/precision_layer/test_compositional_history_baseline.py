@@ -49,6 +49,9 @@ def test_variable_graph_history_features_are_finite_and_id_free(tmp_path):
         root, first, read_labels=False)
 
     assert case.predicate_features
+    assert set(case.point_margin_stds) == set(case.predicate_features)
+    assert all((value > 0.0).all()
+               for value in case.point_margin_stds.values())
     assert set(case.point_active_probabilities) == set(case.predicate_features)
     assert set(case.point_violation_probabilities) == set(case.predicate_features)
     assert all(np.logical_and(value >= 0.0, value <= 1.0).all()
