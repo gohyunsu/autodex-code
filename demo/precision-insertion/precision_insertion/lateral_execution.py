@@ -115,9 +115,9 @@ def execute_bound_lateral_shift(
         max_hand_command_error_raw=limits.max_hand_command_error_raw,
         max_arm_velocity_rad_s=limits.max_arm_velocity_rad_s)
     now = _wall_time()
-    if (pre_state.sample_timestamp_s <= plan.decision_timestamp_s or
-            pre_state.sample_timestamp_s > now or
-            now - pre_state.sample_timestamp_s > limits.max_start_age_s or
+    start_age_s = now - pre_state.sample_timestamp_s
+    if (start_age_s < -limits.max_arm_hand_skew_s or
+            start_age_s > limits.max_start_age_s or
             now - plan.decision_timestamp_s > max_plan_age_s or
             float(np.max(np.abs(pre_state.full_q - trajectory[0]))) >
             limits.max_start_joint_error_rad or
@@ -179,9 +179,10 @@ def execute_bound_lateral_shift(
             max_hand_command_error_raw=limits.max_hand_command_error_raw,
             max_arm_velocity_rad_s=limits.max_arm_velocity_rad_s)
         now = _wall_time()
+        end_age_s = now - post.sample_timestamp_s
         if (post.sample_timestamp_s < begun or
-                post.sample_timestamp_s > now or
-                now - post.sample_timestamp_s > limits.max_end_state_age_s or
+                end_age_s < -limits.max_arm_hand_skew_s or
+                end_age_s > limits.max_end_state_age_s or
                 float(np.max(np.abs(post.full_q - trajectory[-1]))) >
                 limits.max_end_joint_error_rad or
                 float(np.max(np.abs(post.hand_raw_measured -

@@ -181,3 +181,15 @@ def test_lateral_shift_rejects_changed_saved_path_before_motion(
     with pytest.raises(ValueError, match="trajectory changed"):
         execute_bound_lateral_shift(**args, enable_robot_motion=True)
     assert args["adapter"].calls == 0
+
+
+def test_lateral_shift_accepts_small_distributed_clock_lead(
+        tmp_path, monkeypatch):
+    args = _setup(tmp_path, monkeypatch)
+    start = args["pre_state"]
+    args["pre_state"] = _state(102.303, start.full_q[:7])
+    args["read_post_state"] = lambda: _state(
+        102.803, np.array([.031, .03, .03, .03, .03, .03, .03]))
+    record = execute_bound_lateral_shift(
+        **args, enable_robot_motion=True)
+    assert record["measurement"]["trajectory_complete"] is True
