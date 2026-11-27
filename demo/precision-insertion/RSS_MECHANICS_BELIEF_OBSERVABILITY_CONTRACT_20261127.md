@@ -76,3 +76,42 @@ integrated wrench semantics. It explicitly rejects `pointwise_pressure`,
 Passing this validator proves only that an estimator output is honestly
 represented. It does not prove the output is accurate, calibrated or useful
 for control. Those claims remain subject to R2 and R3.
+
+## Minimal executable contact update
+
+`precision_layer.interaction_posterior` makes the smallest non-heuristic
+connection between continuous geometry and contact evidence executable.  For
+one geometry-induced patch hypothesis, pose/shape uncertainty gives a signed
+gap distribution
+
+```text
+g ~ Normal(mu_g, sigma_g^2)
+P_geometry(contact) = P(g <= 0).
+```
+
+An independently calibrated observation model consumes the recorded command
+and response history and returns one joint likelihood ratio
+
+```text
+ell = log p(response history | contact)
+    - log p(response history | no contact).
+```
+
+The posterior is then the exact binary Bayes update
+
+```text
+logit P(contact | history) = logit P_geometry(contact) + ell.
+```
+
+No force, speed or gap cutoff is introduced by this update.  In particular,
+the module does not claim that nonzero wrench means contact.  The response
+model must learn or analytically specify how command, tracking error, object
+motion, wrench and optional tactile history differ under the two hypotheses,
+and its calibration is part of R2.  Different patch hypotheses are updated as
+marginals rather than normalized against one another, so simultaneous contact
+is not ruled out by construction.
+
+This implementation is an inference primitive, not an R2 result.  R2 still
+requires a learned or calibrated response likelihood, held-out geometry and
+mechanism tests, comparison with matched raw-history baselines, and verified
+real observations.
