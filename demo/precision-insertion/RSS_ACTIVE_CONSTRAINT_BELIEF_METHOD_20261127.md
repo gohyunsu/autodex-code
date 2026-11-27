@@ -267,6 +267,17 @@ pointwise force map as measured ground truth.  Dense surface fields are an
 ablation or upper bound.  Sparse patch moments are the primary representation
 for rigid-body precision control.
 
+The executable deployment boundary is specified by
+`config/precision_mechanics_world_belief.schema.json` and enforced by
+`precision_layer.mechanics_belief`.  It distinguishes measured evidence,
+geometry-derived candidates and inferred hypotheses, permits unknown motion
+or integrated wrench to remain `null`, and rejects simulator contact,
+pointwise pressure and exact contact-force fields from deployment-visible
+beliefs.  The accompanying
+`RSS_MECHANICS_BELIEF_OBSERVABILITY_CONTRACT_20261127.md` explains the intended
+semantics.  Passing this contract only prevents privileged-information
+leakage; it is not evidence that the estimator is accurate or useful.
+
 Symmetry is represented by equivalence classes in the geometry contract
 rather than duplicated as conflicting pose modes.
 

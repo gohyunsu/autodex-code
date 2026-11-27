@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://snuvclab.org/schemas/precision-mechanics-world-belief-v1.json",
+  "title": "Deployment-side object-centric mechanics belief",
+  "description": "A posterior derived only from deployment-visible pose, action, proprioception, wrench and optional tactile histories. Exact simulator contacts and unobservable pointwise pressure are forbidden by the semantic validator.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "sample_id", "timestamp_s", "provenance", "entity_beliefs", "interaction_hypotheses"],
+  "properties": {
+    "schema": {"const": "precision_mechanics_world_belief_v1"},
+    "sample_id": {"type": "string", "minLength": 1},
+    "timestamp_s": {"type": "number", "minimum": 0},
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deployment_visible_inputs_only", "privileged_fields_used", "estimator_revision"],
+      "properties": {
+        "deployment_visible_inputs_only": {"const": true},
+        "privileged_fields_used": {"type": "array", "maxItems": 0},
+        "estimator_revision": {"type": "string", "minLength": 1}
+      }
+    },
+    "entity_beliefs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/entityBelief"}
+    },
+    "interaction_hypotheses": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/interaction"}
+    }
+  },
+  "$defs": {
+    "vector3": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+    "nonnegativeVector3": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "minimum": 0}},
+    "vector6": {"type": "array", "minItems": 6, "maxItems": 6, "items": {"type": "number"}},
+    "nonnegativeVector6": {"type": "array", "minItems": 6, "maxItems": 6, "items": {"type": "number", "minimum": 0}},
+    "poseHypothesis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["translation_m", "quaternion_wxyz", "covariance_diagonal", "weight"],
+      "properties": {
+        "translation_m": {"$ref": "#/$defs/vector3"},
+        "quaternion_wxyz": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}},
+        "covariance_diagonal": {
+          "oneOf": [
+            {"type": "null"},
+            {"$ref": "#/$defs/nonnegativeVector6"}
+          ]
+        },
+        "weight": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+      }
+    },
+    "twist": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mean", "std", "source"],
+      "properties": {
+        "mean": {"$ref": "#/$defs/vector6"},
+        "std": {"$ref": "#/$defs/nonnegativeVector6"},
+        "source": {"enum": ["direct", "finite_difference", "filtered"]}
+      }
+    },
+    "entityBelief": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity_id", "pose_hypotheses", "twist"],
+      "properties": {
+        "entity_id": {"type": "string", "minLength": 1},
+        "pose_hypotheses": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/poseHypothesis"}},
+        "twist": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/twist"}]}
+      }
+    },
+    "patchMoments": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity_a_local_centroid_mean_m", "entity_a_local_centroid_covariance_diagonal_m2", "normal_on_entity_a_world_mean", "signed_gap_mean_m", "signed_gap_std_m"],
+      "properties": {
+        "entity_a_local_centroid_mean_m": {"$ref": "#/$defs/vector3"},
+        "entity_a_local_centroid_covariance_diagonal_m2": {"$ref": "#/$defs/nonnegativeVector3"},
+        "normal_on_entity_a_world_mean": {"$ref": "#/$defs/vector3"},
+        "signed_gap_mean_m": {"type": "number"},
+        "signed_gap_std_m": {"type": "number", "minimum": 0}
+      }
+    },
+    "relativeMotion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["normal_velocity_mean_mps", "normal_velocity_std_mps", "tangential_velocity_mean_mps", "tangential_velocity_std_mps"],
+      "properties": {
+        "normal_velocity_mean_mps": {"type": "number"},
+        "normal_velocity_std_mps": {"type": "number", "minimum": 0},
+        "tangential_velocity_mean_mps": {"$ref": "#/$defs/vector3"},
+        "tangential_velocity_std_mps": {"$ref": "#/$defs/nonnegativeVector3"}
+      }
+    },
+    "integratedWrench": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mean", "std", "source"],
+      "properties": {
+        "mean": {"$ref": "#/$defs/vector6"},
+        "std": {"$ref": "#/$defs/nonnegativeVector6"},
+        "source": {"enum": ["measured", "robot_estimated", "inferred"]}
+      }
+    },
+    "interaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hypothesis_id", "entity_pair", "probability", "evidence_sources", "patch_moments", "relative_motion", "integrated_wrench"],
+      "properties": {
+        "hypothesis_id": {"type": "string", "minLength": 1},
+        "entity_pair": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string", "minLength": 1}},
+        "probability": {"type": "number", "minimum": 0, "maximum": 1},
+        "evidence_sources": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"enum": ["geometry", "vision_history", "action_history", "proprioception_history", "wrench_history", "tactile_history"]}
+        },
+        "patch_moments": {"$ref": "#/$defs/patchMoments"},
+        "relative_motion": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/relativeMotion"}]},
+        "integrated_wrench": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/integratedWrench"}]}
+      }
+    }
+  }
+}

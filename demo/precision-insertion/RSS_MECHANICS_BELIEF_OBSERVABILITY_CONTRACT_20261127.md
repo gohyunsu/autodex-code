@@ -1,0 +1,73 @@
+# Mechanics-belief observability contract
+
+Date: 2026-11-27
+Status: interface contract only; no estimator result is claimed
+
+## Purpose
+
+The RSS method must not fill a large latent state with quantities that the
+robot cannot observe. This contract separates four kinds of information:
+
+1. **measured** — robot `q`, `dq`, command, torque/net wrench and camera frames;
+2. **estimated from measurements** — multi-view pose hypotheses and filtered
+   object twist;
+3. **geometry-derived** — closest surface patches, normals and signed-gap
+   distributions computed from pose hypotheses and known/reconstructed shape;
+4. **inferred** — probabilities and wrench/motion moments of sparse interaction
+   hypotheses after comparing commanded and observed response.
+
+Exact simulator contact, exact point force and pointwise pressure are
+evaluation-only. They cannot appear in a deployable belief artifact.
+
+## Minimal flow
+
+```text
+camera frames -> entity pose hypotheses ----+
+robot command/q/dq/wrench ------------------+--> temporal filter
+known or reconstructed geometry ------------+       |
+                                                     v
+                                      proximity-induced patch candidates
+                                                     |
+                                                     v
+                                      sparse interaction posterior
+                                                     |
+                                                     v
+                                      task-constraint margin query
+```
+
+Object velocity is optional. Robot `dq` is measured directly; an object twist
+is only exported when a finite-difference or temporal filter has sufficient
+pose history. Missing twist, relative motion or reaction wrench is encoded as
+`null`, not as a fabricated zero.
+
+## Contact semantics
+
+Geometry creates only physically possible candidate patches. A candidate is
+weighted by how well it explains the action-conditioned motion and net-wrench
+history. The artifact stores a probability and patch moments; it does not
+declare an exact contact point.
+
+`sticking`, `sliding` and `jam` are downstream summaries. They are not fields
+in this world-belief schema:
+
+- stick/slide may be derived from relative tangential motion and friction
+  uncertainty;
+- transfer may be derived from the counterpart twist response; and
+- jam requires a task-relative lack of progress and feasible correction, not
+  merely nonzero force.
+
+## Machine-readable contract
+
+- schema:
+  `config/precision_mechanics_world_belief.schema.json`
+- semantic validator:
+  `precision_layer.mechanics_belief.validate_mechanics_world_belief`
+
+The validator requires deployment-visible provenance, normalized pose
+mixtures and normals, finite uncertainty, known entity pairs and observable
+integrated wrench semantics. It explicitly rejects `pointwise_pressure`,
+`exact_contact_force`, `simulator_contact` and non-empty privileged provenance.
+
+Passing this validator proves only that an estimator output is honestly
+represented. It does not prove the output is accurate, calibrated or useful
+for control. Those claims remain subject to R2 and R3.

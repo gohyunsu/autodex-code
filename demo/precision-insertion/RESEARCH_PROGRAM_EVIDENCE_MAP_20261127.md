@@ -202,6 +202,10 @@ only and cannot be scored as a physical active-constraint belief episode.
 3. extend the privileged world state with variable-size sparse interaction
    patches: object-local coordinates, covariance, normal, signed gap, relative
    motion, contact topology and observable integrated wrench;
+   deployment-visible exports must satisfy
+   `config/precision_mechanics_world_belief.schema.json`, which permits
+   unknown values but forbids simulator contacts, exact contact force and
+   pointwise pressure from entering the estimator interface;
 4. extend the passed clean and partial-observation action-alias contracts into
    learned paired histories with the same current pose, wrench and categorical
    state but opposite oracle corrections under noisy/occluded multi-contact,
