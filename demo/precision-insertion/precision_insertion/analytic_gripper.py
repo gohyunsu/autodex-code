@@ -210,6 +210,7 @@ def analytic_franka_gripper_grasp(
         axis = _canonical_sign(_unit(axis, name="table-parallel key axis"),
                                normal)
         canonical_key_axis = axis.copy()
+        insertion_gauge_axis = canonical_key_axis.copy()
         hand_x = float(axis_sign) * axis
         hand_z = -normal
         grasp_center = key_center
@@ -221,6 +222,12 @@ def analytic_franka_gripper_grasp(
                   else -observed_axis)
         hand_x = _unit(hand_x, name="upright key axis")
         canonical_key_axis = hand_x.copy()
+        # For an upright key, the end supported by the table is the physical
+        # insertion tip.  Cylinder end exchange is a geometric symmetry, but
+        # it must not exchange the task roles of the grasped rear end and the
+        # insertion end.  Therefore the insertion-gauge +z axis points from
+        # the upper grasped end toward the table-supported tip.
+        insertion_gauge_axis = -hand_x
         radial = key_center - base
         radial = radial - normal * float(np.dot(radial, normal))
         if np.linalg.norm(radial) <= 1e-8:
@@ -267,11 +274,14 @@ def analytic_franka_gripper_grasp(
     pregrasp[:3, 3] -= hand_z * float(pregrasp_clearance_m)
     key_hand = np.linalg.inv(key) @ hand
     # The cylindrical ends are identical.  Use the representative whose +z
-    # points along the selected canonical physical axis so the grasped end is
-    # always the rear (local z≈15 mm) and the opposite end is always inserted.
+    # points from the grasped rear toward the selected physical insertion tip,
+    # so the grasp remains in the rear 25 mm zone and the opposite end is
+    # always inserted.  For side-down keys the deterministic in-plane axis
+    # selects the tip; for upright keys the table-supported end selects it.
     # The pickup relation stays in the measured FoundPose frame; only the
     # insertion target uses this symmetry-equivalent object gauge.
-    canonical_key = (key if float(np.dot(observed_axis, key_axis)) >= 0.0
+    canonical_key = (key if float(np.dot(observed_axis,
+                                         insertion_gauge_axis)) >= 0.0
                      else key @ KEY_END_EXCHANGE)
     insertion_key_hand = np.linalg.inv(canonical_key) @ hand
     validate_se3(key_hand, name="analytic T_key_hand")

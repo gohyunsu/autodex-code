@@ -38,6 +38,9 @@ def test_standing_key_uses_horizontal_side_grasp():
     assert np.allclose(result.pregrasp_q, [0.04, 0.04])
     assert np.allclose(result.grasp_q, [0.015, 0.015])
     assert np.allclose(key @ result.T_key_hand, result.T_robot_hand)
+    # The table-supported end is the insertion tip, so the physical upper
+    # grasp stays 25 mm from the rear in the task-facing insertion gauge.
+    assert result.T_key_hand_insertion_gauge[2, 3] == pytest.approx(0.025)
 
 
 def test_lying_key_uses_top_down_grasp_and_measured_yaw():
@@ -73,6 +76,7 @@ def test_end_exchange_does_not_change_tabletop_class_or_physical_grasp():
     assert np.allclose(a.T_robot_hand, b.T_robot_hand)
     assert np.allclose(
         a.T_key_hand_insertion_gauge, b.T_key_hand_insertion_gauge)
+    assert a.T_key_hand_insertion_gauge[2, 3] == pytest.approx(0.025)
 
 
 def test_nearest_class_assignment_has_no_unobservable_rejection_band():
