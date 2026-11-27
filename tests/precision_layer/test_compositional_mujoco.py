@@ -120,12 +120,16 @@ def test_written_manifest_is_explicit_about_remaining_R1_gaps(tmp_path):
     assert manifest["simulator_timestep_s"] == 0.002
     assert manifest["sample_period_s"] == 0.002
     assert manifest["physics_generator_revision"] == (
-        "compositional_mujoco_v2_interaction_segments")
+        "compositional_mujoco_v3_matched_interactions")
     assert manifest["variable_entity_physics_binding_complete"] is True
     assert manifest["split_leakage_audit_passed"] is True
     assert manifest["task_or_archetype_label_emitted"] is False
     assert manifest["interaction_trajectory_contract"][
         "mode_labels_derived_from_privileged_physics"] is True
+    assert manifest["interaction_trajectory_contract"][
+        "normal_penetration_m"]["gentle_movable_touch"] < (
+            manifest["interaction_trajectory_contract"][
+                "normal_penetration_m"]["fixed_or_transfer"])
     assert manifest["passes_R1"] is False
     assert "validated_mesh_geometry_generators" in manifest["R1_missing"]
     for partition in ("train", "validation", "test"):

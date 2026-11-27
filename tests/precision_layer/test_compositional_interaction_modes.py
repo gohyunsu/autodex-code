@@ -93,6 +93,8 @@ def test_export_preserves_privileged_label_separation_and_support(tmp_path):
     assert manifest["train_support_sufficient_for_all_declared_factors"] is True
     assert manifest["support_counts"]["train"]["relative_motion_mode"][
         "sticking"] > 0
+    assert manifest["support_counts"]["train"]["counterpart_response"][
+        "no_transfer"] > 0
     first = json.loads((
         output / manifest["cases"][0]["interaction_mode_labels_path"]
     ).read_text())

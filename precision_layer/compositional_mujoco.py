@@ -44,8 +44,10 @@ from .procedural_mujoco import Primitive, set_payload_pose
 from .program import validate_program
 
 
-PHYSICS_GENERATOR_REVISION = "compositional_mujoco_v2_interaction_segments"
+PHYSICS_GENERATOR_REVISION = "compositional_mujoco_v3_matched_interactions"
 SIMULATOR_TIMESTEP_S = 0.002
+CONTACT_PENETRATION_M = 0.0005
+GENTLE_TOUCH_PENETRATION_M = 0.0001
 
 
 @dataclass(frozen=True)
@@ -277,8 +279,13 @@ def _add_contact_excursions(
         payload_half_y = (
             max(primitive.size[0], primitive.size[1])
             if primitive.kind == "composite_cross" else primitive.half_extent_y)
+        normal_penetration = (
+            CONTACT_PENETRATION_M
+            if counterpart_id in disturbance_ids or not entity.movable
+            else GENTLE_TOUCH_PENETRATION_M)
         contact_y = sign * (
-            abs(center[1]) - counterpart_half_y - payload_half_y + 0.0005)
+            abs(center[1]) - counterpart_half_y - payload_half_y +
+            normal_penetration)
         if counterpart_id in disturbance_ids:
             push_distance = max(0.012, 5.0 * tolerance_m)
             contact_orientation = orientations[waypoint].copy()
@@ -932,13 +939,19 @@ def write_compositional_physics_corpus(
             "fixed_contact_segment": [
                 "onset", "sustained_sticking", "sustained_tangential_sliding"],
             "movable_disturbance_segment": "normal_push_with_transfer",
+            "movable_forbidden_contact_segment": (
+                "shallow_touch_without_intended_transfer"),
+            "normal_penetration_m": {
+                "fixed_or_transfer": CONTACT_PENETRATION_M,
+                "gentle_movable_touch": GENTLE_TOUCH_PENETRATION_M,
+            },
             "mode_labels_derived_from_privileged_physics": True,
         },
         "passes_R1": False,
         "R1_missing": [
             "validated_mesh_geometry_generators",
             "calibrated_observation_and_dynamics_models",
-            "validated_interaction_mode_support_audit",
+            "validated_balanced_interaction_mode_support_audit",
             "independent_upstream_policy_implementations",
             "real_synchronized_cross_manifestation_sequences",
         ],

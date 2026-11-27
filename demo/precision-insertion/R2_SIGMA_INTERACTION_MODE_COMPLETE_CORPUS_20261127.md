@@ -1,7 +1,8 @@
 # R2-sigma: interaction-mode-complete compositional corpus revision
 
 Date: 2026-11-27
-Status: deterministic physics/support evidence; no estimator improvement claimed
+Status: deterministic physics/support evidence for revision v2; superseded for
+current support by `R2_TAU_MATCHED_INTERACTION_CORPUS_20261127.md`
 
 ## Purpose
 
