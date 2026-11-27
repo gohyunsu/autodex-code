@@ -58,6 +58,7 @@ GEOMETRY_KINDS = (
 )
 ENTITY_ROLES = ("none", "manipulated", "target", "environment")
 MAX_SCOPE_ENTITIES = 2
+CONTACT_MOTION_WINDOW_S = 0.1
 
 
 def _json(path: Path) -> dict:
@@ -332,6 +333,28 @@ def contact_feature_names() -> list[str]:
     names += [f"candidate_world_delta_std_{index}" for index in range(6)]
     names += [
         "candidate_motion_delta_time_s", "candidate_motion_history_present"]
+    names += [
+        f"candidate_window_100ms_relative_delta_translation_{axis}"
+        for axis in "xyz"]
+    names += [
+        f"candidate_window_100ms_relative_delta_rotation_{axis}"
+        for axis in "xyz"]
+    names += [
+        f"candidate_window_100ms_relative_delta_std_{index}"
+        for index in range(6)]
+    names += [
+        f"candidate_window_100ms_world_delta_translation_{axis}"
+        for axis in "xyz"]
+    names += [
+        f"candidate_window_100ms_world_delta_rotation_{axis}"
+        for axis in "xyz"]
+    names += [
+        f"candidate_window_100ms_world_delta_std_{index}"
+        for index in range(6)]
+    names += [
+        "candidate_window_100ms_delta_time_s",
+        "candidate_window_100ms_history_present",
+    ]
     names += _dynamics_feature_names()
     return names
 
@@ -419,9 +442,18 @@ def build_compositional_history_case(
         for prediction in point]
     dynamics = []
     previous_time = None
+    timestamps = [
+        float(sample["timestamp_s"]) for sample in observation["samples"]]
     for sample in observation["samples"]:
         dynamics.append(_dynamics_features(sample, previous_time))
         previous_time = float(sample["timestamp_s"])
+    motion_window_previous = []
+    for index, timestamp in enumerate(timestamps):
+        target = timestamp - CONTACT_MOTION_WINDOW_S
+        available = [
+            previous for previous in range(index)
+            if timestamps[previous] <= target + 1e-12]
+        motion_window_previous.append(available[-1] if available else None)
 
     predicate_features = {}
     point_margins = {}
@@ -493,11 +525,20 @@ def build_compositional_history_case(
             motion = _candidate_motion_features(
                 candidate, state,
                 None if index == 0 else states[index - 1], delta_time)
+            window_previous = motion_window_previous[index]
+            window_delta_time = (
+                0.0 if window_previous is None else
+                timestamps[index] - timestamps[window_previous])
+            window_motion = _candidate_motion_features(
+                candidate, state,
+                None if window_previous is None else states[window_previous],
+                window_delta_time)
             rows.append(np.asarray([
                 point_probability,
                 *_candidate_descriptor(candidate, metadata),
                 *relative,
                 *motion,
+                *window_motion,
                 *dynamics[index],
             ], dtype=float))
         contact_rows.append(np.stack(rows))

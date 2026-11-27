@@ -28,6 +28,10 @@ def main() -> int:
     parser.add_argument("--hidden-size", type=int, default=32)
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
+    parser.add_argument(
+        "--response-class-weight-exponent", type=float, default=0.5,
+        help=("Exponent for inverse response-class frequency; 0.5 preserves "
+              "the original square-root weighting and 1.0 is fully balanced."))
     arguments = parser.parse_args()
     result = run_interaction_factor_baselines(
         arguments.corpus_root,
@@ -37,7 +41,9 @@ def main() -> int:
         seed=arguments.seed,
         hidden_size=arguments.hidden_size,
         epochs=arguments.epochs,
-        learning_rate=arguments.learning_rate)
+        learning_rate=arguments.learning_rate,
+        response_class_weight_exponent=(
+            arguments.response_class_weight_exponent))
     print(result)
     return 0
 

@@ -172,11 +172,18 @@ def _forward(torch, model, value, *, use_history: bool):
     }
 
 
-def _balanced_weights(targets: Sequence[int], class_count: int) -> np.ndarray:
+def _balanced_weights(
+    targets: Sequence[int],
+    class_count: int,
+    *,
+    exponent: float = 0.5,
+) -> np.ndarray:
     counts = np.bincount(np.asarray(targets, dtype=np.int64), minlength=class_count)
     if np.any(counts == 0):
         raise ValueError(f"training factor is missing classes: {counts.tolist()}")
-    weights = 1.0 / np.sqrt(counts.astype(float))
+    if not math.isfinite(exponent) or not 0.0 < exponent <= 1.0:
+        raise ValueError("class-weight exponent must be in (0, 1]")
+    weights = counts.astype(float) ** -exponent
     return weights / weights.mean()
 
 
@@ -197,6 +204,7 @@ def _train_model(
     epochs: int,
     learning_rate: float,
     use_history: bool,
+    response_class_weight_exponent: float,
 ):
     torch.manual_seed(seed)
     model = _candidate_factor_model(
@@ -218,7 +226,8 @@ def _train_model(
         for case in training])
     phase_weights = _balanced_weights(phase_targets, 2)
     relative_weights = _balanced_weights(relative_targets, 2)
-    response_weights = _balanced_weights(response_targets, 2)
+    response_weights = _balanced_weights(
+        response_targets, 2, exponent=response_class_weight_exponent)
 
     phase_loss = torch.nn.CrossEntropyLoss(
         weight=torch.as_tensor(phase_weights, dtype=torch.float32))
@@ -569,6 +578,7 @@ def run_interaction_factor_baselines(
     hidden_size: int = 32,
     epochs: int = 100,
     learning_rate: float = 1e-3,
+    response_class_weight_exponent: float = 0.5,
 ) -> Path:
     """Train matched point/history models and export held-out evidence."""
 
@@ -590,7 +600,9 @@ def run_interaction_factor_baselines(
         raise ValueError("evaluation partitions must be validation/test")
     if (type(seed) is not int or type(hidden_size) is not int or hidden_size < 4
             or type(epochs) is not int or epochs < 1
-            or not math.isfinite(learning_rate) or learning_rate <= 0):
+            or not math.isfinite(learning_rate) or learning_rate <= 0
+            or not math.isfinite(response_class_weight_exponent)
+            or not 0.0 < response_class_weight_exponent <= 1.0):
         raise ValueError("invalid interaction-factor hyperparameters")
 
     estimator_manifest_path = corpus / "estimator_manifest.json"
@@ -641,7 +653,8 @@ def run_interaction_factor_baselines(
             torch, training, feature_mean=feature_mean,
             feature_std=feature_std, hidden_size=hidden_size,
             seed=seed, epochs=epochs, learning_rate=learning_rate,
-            use_history=use_history)
+            use_history=use_history,
+            response_class_weight_exponent=response_class_weight_exponent)
         model.eval()
         predictions = {}
         for case in evaluation_cases:
@@ -664,6 +677,8 @@ def run_interaction_factor_baselines(
             "hidden_size": hidden_size,
             "use_history": use_history,
             "seed": seed,
+            "response_class_weight_exponent": (
+                response_class_weight_exponent),
         }, model_path)
         reports[baseline] = {
             "model_path": str(model_path),
@@ -698,6 +713,7 @@ def run_interaction_factor_baselines(
         "hidden_size": hidden_size,
         "epochs": epochs,
         "learning_rate": learning_rate,
+        "response_class_weight_exponent": response_class_weight_exponent,
         "feature_names": contact_feature_names(),
         "factor_vocabularies": {
             "contact_phase": CONTACT_PHASES,

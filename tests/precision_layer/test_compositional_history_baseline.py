@@ -93,15 +93,27 @@ def test_variable_graph_history_features_are_finite_and_id_free(tmp_path):
         "candidate_motion_history_present")
     delta_time_index = contact_feature_names().index(
         "candidate_motion_delta_time_s")
+    window_history_index = contact_feature_names().index(
+        "candidate_window_100ms_history_present")
+    window_delta_time_index = contact_feature_names().index(
+        "candidate_window_100ms_delta_time_s")
     none_index = case.contact_candidates.index("none")
     assert np.all(case.contact_features[none_index, :, history_index] == 0.0)
     assert np.all(case.contact_features[none_index, :, delta_time_index] == 0.0)
+    assert np.all(
+        case.contact_features[none_index, :, window_history_index] == 0.0)
     for candidate in range(1, len(case.contact_candidates)):
         assert case.contact_features[candidate, 0, history_index] == 0.0
         assert np.all(
             case.contact_features[candidate, 1:, history_index] == 1.0)
         assert np.all(
             case.contact_features[candidate, 1:, delta_time_index] > 0.0)
+        available = case.contact_features[candidate, :, window_history_index]
+        assert np.any(available == 0.0)
+        assert np.any(available == 1.0)
+        assert np.all(case.contact_features[
+            candidate, available == 1.0,
+            window_delta_time_index] >= 0.1 - 1e-12)
     assert all(np.isfinite(value).all()
                for value in case.predicate_features.values())
     assert not any(

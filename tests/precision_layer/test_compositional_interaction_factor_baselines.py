@@ -50,6 +50,7 @@ def test_interaction_factor_baselines_are_matched_causal_comparison(tmp_path):
     assert report["prediction_before_evaluation_label_read"] is True
     assert report["task_case_stage_predicate_or_entity_ids_as_features"] is False
     assert report["same_features_heads_parameter_count_and_optimizer"] is True
+    assert report["response_class_weight_exponent"] == 0.5
     point = report["baselines"]["point_state"]
     history = report["baselines"]["causal_history"]
     assert point["parameter_count"] == history["parameter_count"]
