@@ -11,6 +11,7 @@ between-sample swept proof, release or physical success claim.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import math
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ import numpy as np
 
 from autodex.utils.conversion import cart2se3
 
+from .assets import AssetPaths
 from .axis_jacobian import plan_jacobian_axis_stroke
 from .end_effector import planner_end_effector_spec
 from .geometry import pose_angle_deg, validate_se3
@@ -94,6 +96,22 @@ def _path(value: Any, name: str, start_q: np.ndarray,
     path = path.copy()
     path[:, 7:] = held_q
     return path
+
+
+def _key_axial_length_m(shared_root: Path, targets: InsertionTargets) -> float:
+    """Read the CAD key length used to lift transfer staging above the socket."""
+    geometry = json.loads(AssetPaths(
+        Path(shared_root).expanduser().resolve(), targets.mode,
+    ).task_geometry.read_text(encoding="utf-8"))
+    frame = geometry.get("key_frame") if isinstance(geometry, dict) else None
+    if not isinstance(frame, dict):
+        raise ValueError("task geometry lacks the key axial frame")
+    rear = float(frame.get("grasp_rear_z_m", float("nan")))
+    tip = float(frame.get("tip_z_m", float("nan")))
+    length = abs(tip - rear)
+    if not math.isfinite(length) or not 0.01 <= length <= 0.5:
+        raise ValueError("task geometry has an invalid key axial length")
+    return length
 
 
 def _planner_end_effector(planner):
@@ -370,6 +388,110 @@ def plan_held_transfer_and_axial(
             lift_trajectory=lift, stop_on_first_geometry_failure=True,
             exact_distances=exact_distances)
     if not sampled["sampled_clear"]:
+        failures = sampled.get("failures")
+        transfer_hit_socket = (
+            not start_at_preinsert and isinstance(failures, list) and
+            any(isinstance(row, dict) and row.get("stage") == "transfer" and
+                row.get("moving") == "key" and
+                row.get("obstacle") == "mesh/fixture_socket"
+                for row in failures))
+        if transfer_hit_socket:
+            # A collision-free arm-only MotionGen path can still swing the
+            # separately modelled held key through the socket.  Replan through
+            # one CAD-derived point above the socket, then approach the saved
+            # pre-insertion pose exactly along the measured socket axis.
+            staging_height = max(
+                _key_axial_length_m(shared_root, targets), travel)
+            staging_pose = targets.T_robot_hand_preinsert.copy()
+            staging_pose[:3, 3] -= (
+                staging_height * targets.insertion_axis_robot)
+            staging_result = planner.plan_cartesian_pose(
+                start, staging_pose, **transfer_kwargs)
+            query_records.append({
+                "stage": "transfer_staging",
+                "success": bool(staging_result.success),
+                "planner_api": "plan_cartesian_pose",
+                "constraint_mode": getattr(
+                    staging_result, "constraint_mode", None),
+                "failure_stage": getattr(staging_result, "failure_stage", None),
+                "planner_timing": dict(
+                    getattr(staging_result, "timing", {}) or {}),
+                "hand_lock": dict(
+                    getattr(staging_result, "hand_lock", {}) or {}),
+                "staging_height_m": staging_height,
+                "source": "cad_key_axial_length",
+            })
+            if staging_result.success and staging_result.trajectory is not None:
+                staging = _path(
+                    staging_result.trajectory, "held transfer staging",
+                    start, held)
+                if _goal_met(validate_se3(
+                        planner.fk_wrist(staging[-1]),
+                        name="transfer staging endpoint FK"),
+                        staging_pose, limits):
+                    staged_descent = plan_jacobian_axis_stroke(
+                        planner, staging[-1], staging_pose,
+                        targets.T_robot_hand_preinsert,
+                        axis_robot=targets.insertion_axis_robot,
+                        scene_cfg=trial_scene,
+                        expected_travel_m=staging_height,
+                        step_m=step)
+                    query_records.extend({
+                        **row,
+                        "stage": "transfer_axis_waypoint",
+                        "planner_api": "plan_jacobian_axis_stroke",
+                        "source": "cad_key_axial_staging",
+                    } for row in staged_descent.step_records)
+                    if (staged_descent.success and
+                            staged_descent.trajectory is not None):
+                        descent = _path(
+                            staged_descent.trajectory,
+                            "staged socket-axis transfer",
+                            staging[-1], held)
+                        staged_transfer = np.concatenate(
+                            [staging, descent[1:]], axis=0)
+                        staged_axial = plan_jacobian_axis_stroke(
+                            planner, staged_transfer[-1],
+                            targets.T_robot_hand_preinsert,
+                            targets.T_robot_hand_verification,
+                            axis_robot=targets.insertion_axis_robot,
+                            scene_cfg=trial_scene,
+                            expected_travel_m=travel, step_m=step)
+                        query_records.extend({
+                            **row,
+                            "planner_api": "plan_jacobian_axis_stroke",
+                            "source": "post_staging_insertion",
+                        } for row in staged_axial.step_records)
+                        if (staged_axial.success and
+                                staged_axial.trajectory is not None):
+                            staged_axial_path = _path(
+                                staged_axial.trajectory,
+                                "post-staging socket-axis stroke",
+                                staged_transfer[-1], held)
+                            with timed(
+                                    "planning.held_path_audit_staged",
+                                    phase="planning", kind="geometry",
+                                    sample_count=(len(staged_transfer) +
+                                                  len(staged_axial_path))):
+                                staged_sampled = audit_held_joint_paths(
+                                    shared_root=shared_root,
+                                    calibration=calibration,
+                                    targets=targets, planner=planner,
+                                    transfer_trajectory=staged_transfer,
+                                    descent_trajectory=staged_axial_path,
+                                    held_hand_q=held, limits=limits,
+                                    lift_trajectory=lift,
+                                    stop_on_first_geometry_failure=True,
+                                    exact_distances=exact_distances)
+                            if staged_sampled["sampled_clear"]:
+                                return result(
+                                    "sampled_planning_pass",
+                                    transfer=staged_transfer,
+                                    axial=staged_axial_path,
+                                    audit=staged_sampled, waypoints=count)
+                            sampled = staged_sampled
+                            transfer = staged_transfer
+                            axial = staged_axial_path
         return result("sampled_held_path_rejected",
                       transfer=transfer, axial=axial, audit=sampled,
                       waypoints=count)

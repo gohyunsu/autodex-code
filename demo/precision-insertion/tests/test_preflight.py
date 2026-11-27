@@ -221,6 +221,37 @@ def test_query_or_sampled_geometry_failure_does_not_promote_plan(monkeypatch):
     assert result.to_record()["planner_query_records"][-1]["success"] is False
 
 
+def test_socket_crossing_transfer_replans_through_axis_staging(monkeypatch):
+    fixture = _fixture()
+    planner = _Planner()
+    audits = iter((
+        {"sampled_clear": False, "failures": [{
+            "stage": "transfer", "moving": "key",
+            "obstacle": "mesh/fixture_socket",
+            "reason": "held_geometry_collision_or_clearance",
+        }]},
+        {"sampled_clear": True, "failures": []},
+    ))
+    monkeypatch.setattr(
+        "precision_insertion.preflight.audit_held_joint_paths",
+        lambda **_: next(audits))
+    monkeypatch.setattr(
+        "precision_insertion.preflight._key_axial_length_m",
+        lambda *_: .08)
+
+    result = _run(planner, fixture)
+
+    assert result.status == "sampled_planning_pass"
+    assert len(planner.calls) == 2
+    staging_goal = planner.calls[1][1]
+    assert staging_goal[2, 3] == pytest.approx(.38)
+    assert any(row["stage"] == "transfer_staging" and row["success"] is True
+               for row in result.planner_query_records)
+    assert any(row["stage"] == "transfer_axis_waypoint"
+               for row in result.planner_query_records)
+    assert np.max(result.transfer_trajectory[:, 2]) == pytest.approx(.38)
+
+
 @pytest.mark.parametrize("planner_kwargs", [
     {"lift_hand_drift": True},
     {"hand_drift_query": 1},
