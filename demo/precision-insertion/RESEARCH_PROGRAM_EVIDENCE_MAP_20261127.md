@@ -188,7 +188,9 @@ motion source is supplied.
 The latest accessible AutoDex controller record
 `20261022_105828_126084` contains two measured lift/transfer traces with 466
 deduplicated samples and 466/466 six-axis wrench samples over 64.51 s.  It has
-no MV-GoTrack pose journal, so it demonstrates controller/wrench availability
+no MV-GoTrack pose journal and no per-sample causal command.  Measured `q`
+differences are therefore retained as response rather than relabelled as
+`base_action`.  The record demonstrates controller-state/wrench availability
 only and cannot be scored as a physical active-constraint belief episode.
 
 ### RSS track

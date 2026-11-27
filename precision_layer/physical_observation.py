@@ -180,6 +180,7 @@ def _controller_samples(paths: Iterable[Path]) -> tuple[list[dict], list[dict]]:
             raise ValueError(f"controller trace has no samples: {path}")
         accepted = 0
         wrench_samples = 0
+        action_samples = 0
         for row in rows:
             if not isinstance(row, dict):
                 continue
@@ -192,6 +193,22 @@ def _controller_samples(paths: Iterable[Path]) -> tuple[list[dict], list[dict]]:
             wrench_raw = row.get("wrench")
             wrench = (None if wrench_raw is None else
                       _finite_vector(wrench_raw, 6, "controller wrench"))
+            action_raw = row.get("base_action")
+            action = None
+            if action_raw is not None:
+                if not isinstance(action_raw, Mapping):
+                    raise ValueError("controller base_action must be an object")
+                kind = action_raw.get("kind")
+                if kind not in {
+                        "cartesian_delta", "joint_delta", "cartesian_twist",
+                        "joint_velocity", "other"}:
+                    raise ValueError("controller base_action kind is invalid")
+                values = np.asarray(action_raw.get("values"), dtype=float)
+                if values.ndim != 1 or values.size == 0 or not np.isfinite(
+                        values).all():
+                    raise ValueError(
+                        "controller base_action values must be finite and non-empty")
+                action = {"kind": str(kind), "values": values.tolist()}
             if not math.isfinite(timestamp) or timestamp <= 0.0:
                 raise ValueError("controller receipt_time_s must be positive")
             samples.append({
@@ -199,16 +216,19 @@ def _controller_samples(paths: Iterable[Path]) -> tuple[list[dict], list[dict]]:
                 "q": q,
                 "dq": dq,
                 "wrench": wrench,
+                "base_action": action,
                 "source": str(path),
             })
             accepted += 1
             wrench_samples += int(wrench is not None)
+            action_samples += int(action is not None)
         sources.append({
             "path": str(path),
             "sha256": _sha256(path),
             "schema": value.get("schema"),
             "accepted_samples": accepted,
             "wrench_samples": wrench_samples,
+            "action_samples": action_samples,
         })
     samples.sort(key=lambda item: item["timestamp_s"])
     deduplicated = []
@@ -254,7 +274,6 @@ def build_physical_observation(
     start_ns = tracker[0]["received_unix_ns"]
     samples = []
     alignment_skews = []
-    previous_q: np.ndarray | None = None
     calibration_sessions = set()
     for index, row in enumerate(tracker):
         pose = row["_pose"]
@@ -274,12 +293,9 @@ def build_physical_observation(
                 "wrench": (None if state["wrench"] is None else
                             state["wrench"].tolist()),
             }
-            if previous_q is not None:
-                base_action = {
-                    "kind": "joint_delta",
-                    "values": (q - previous_q).tolist(),
-                }
-            previous_q = q
+            # An observed joint displacement is a response, not a command.
+            # Preserve an action only when the source explicitly logged it.
+            base_action = state["base_action"]
         frame_ids = row["frame_ids"]
         source_ids = [
             f"{camera}:frame:{int(frame_id)}"
@@ -321,9 +337,12 @@ def build_physical_observation(
     validate_observation_sequence(observation, program)
     missing = ["pose_covariance"]
     if not controller:
-        missing.extend(["base_action", "proprioception"])
-    elif not any(sample["wrench"] is not None for sample in controller):
-        missing.append("wrench")
+        missing.extend(["base_action", "proprioception", "wrench"])
+    else:
+        if not all(sample["base_action"] is not None for sample in controller):
+            missing.append("base_action")
+        if not all(sample["wrench"] is not None for sample in controller):
+            missing.append("wrench")
     manifest = {
         "schema": "precision_physical_observation_export_v1",
         "created_at": datetime.now(timezone.utc).isoformat(),

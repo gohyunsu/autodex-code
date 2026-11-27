@@ -58,7 +58,7 @@ def _tracker(path: Path):
         encoding="utf-8")
 
 
-def _controller(path: Path):
+def _controller(path: Path, *, with_action: bool = False):
     value = {
         "schema": "precision_insertion_franka_measured_transfer_trace_v1",
         "samples": [{
@@ -66,6 +66,10 @@ def _controller(path: Path):
             "arm_q": [offset] * 7,
             "arm_qvel": [offset / 10.0] * 7,
             "wrench": [0.0] * 6,
+            **({"base_action": {
+                "kind": "cartesian_delta",
+                "values": [offset / 100.0, 0.0, 0.0],
+            }} if with_action else {}),
         } for timestamp, offset in ((101.1, 0.1), (102.1, 0.2), (103.1, 0.3))],
     }
     path.write_text(json.dumps(value), encoding="utf-8")
@@ -115,8 +119,7 @@ def test_tracker_and_controller_export_preserves_unknown_measurements(tmp_path):
     assert first["base_action"] is None
     assert first["proprioception"]["tracking_error"] is None
     assert first["proprioception"]["wrench"] == [0.0] * 6
-    assert second["base_action"]["kind"] == "joint_delta"
-    assert second["base_action"]["values"] == pytest.approx([0.2] * 7)
+    assert second["base_action"] is None
     assert result.manifest["tracker_source"]["counts"] == {
         "total": 3,
         "wrong_schema": 0,
@@ -125,6 +128,33 @@ def test_tracker_and_controller_export_preserves_unknown_measurements(tmp_path):
         "accepted_valid_pose": 2,
     }
     assert result.manifest["time_alignment"]["acceptance_threshold_s"] is None
+    assert result.manifest["controller_sources"][0]["action_samples"] == 0
+    assert result.manifest["missing_modalities"] == [
+        "pose_covariance", "base_action"]
+
+
+def test_explicit_logged_action_is_preserved_without_deriving_from_q(tmp_path):
+    tracker = tmp_path / "mvgotrack_pose_stream.jsonl"
+    controller = tmp_path / "controller_trace.json"
+    _tracker(tracker)
+    _controller(controller, with_action=True)
+    case = _case()
+
+    result = build_physical_observation(
+        tracker_journal=tracker,
+        program=case["program"],
+        case_id="physical_action",
+        partition="test",
+        entity_id="payload",
+        object_name="payload_cad",
+        controller_traces=[controller],
+    )
+
+    actions = [sample["base_action"] for sample in result.observation["samples"]]
+    assert all(action["kind"] == "cartesian_delta" for action in actions)
+    assert actions[0]["values"] == pytest.approx([0.001, 0.0, 0.0])
+    assert actions[1]["values"] == pytest.approx([0.003, 0.0, 0.0])
+    assert result.manifest["controller_sources"][0]["action_samples"] == 3
     assert result.manifest["missing_modalities"] == ["pose_covariance"]
 
 
@@ -152,7 +182,7 @@ def test_tracker_only_export_is_truthful_and_schema_valid(tmp_path):
     assert all(sample["base_action"] is None for sample in observation["samples"])
     assert all(sample["proprioception"] is None for sample in observation["samples"])
     assert manifest["missing_modalities"] == [
-        "pose_covariance", "base_action", "proprioception"]
+        "pose_covariance", "base_action", "proprioception", "wrench"]
     assert manifest["symmetry_handling"].startswith("preserve_native_CAD_frame_pose")
 
 

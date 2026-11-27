@@ -40,6 +40,11 @@ is only exported when a finite-difference or temporal filter has sufficient
 pose history. Missing twist, relative motion or reaction wrench is encoded as
 `null`, not as a fabricated zero.
 
+The action channel follows the same rule. Only a command explicitly recorded
+by the controller is exported as `base_action`. A difference of measured
+joint positions is robot response, not the causal command, and remains in the
+proprioceptive history rather than being relabelled as an action.
+
 ## Contact semantics
 
 Geometry creates only physically possible candidate patches. A candidate is
