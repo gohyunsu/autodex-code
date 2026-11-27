@@ -1,4 +1,5 @@
 import json
+import hashlib
 from pathlib import Path
 
 from precision_insertion.undergraduate_evidence import build_report
@@ -38,6 +39,51 @@ def test_video_only_is_not_continuous_tracking_evidence(tmp_path):
     assert run["u1_visual_commissioning"]["complete"] is False
     assert run["u1_visual_commissioning"]["checks"]["episode_video"] is True
     assert report["summary"]["u1_complete_count"] == 0
+
+
+def test_verified_pipeline_diagnostic_is_reported_without_affecting_u1(tmp_path):
+    run_id = "20261103_failed_with_log"
+    root, _ = _base_run(tmp_path, run_id)
+    receipt_dir = root / "_recording_receipts" / run_id
+    log = receipt_dir / "pipeline.log"
+    log.write_text("planner failed: no solution\n", encoding="utf-8")
+    receipt_path = receipt_dir / "recording_ref.json"
+    receipt = json.loads(receipt_path.read_text())
+    receipt["pipeline_exit_code"] = 1
+    receipt["pipeline_log"] = {
+        "path": log.name,
+        "size_bytes": log.stat().st_size,
+        "sha256": hashlib.sha256(log.read_bytes()).hexdigest(),
+    }
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+
+    report = build_report(root)
+    run = report["runs"][0]
+
+    assert run["artifacts"]["pipeline_diagnostic"].endswith("pipeline.log")
+    assert report["summary"]["runs_with_pipeline_diagnostic"] == [run_id]
+    assert run["u1_visual_commissioning"]["complete"] is False
+
+
+def test_tampered_pipeline_diagnostic_is_not_reported(tmp_path):
+    run_id = "20261103_tampered_log"
+    root, _ = _base_run(tmp_path, run_id)
+    receipt_dir = root / "_recording_receipts" / run_id
+    log = receipt_dir / "pipeline.log"
+    log.write_text("changed after receipt\n", encoding="utf-8")
+    receipt_path = receipt_dir / "recording_ref.json"
+    receipt = json.loads(receipt_path.read_text())
+    receipt["pipeline_log"] = {
+        "path": log.name,
+        "size_bytes": log.stat().st_size,
+        "sha256": "0" * 64,
+    }
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+
+    report = build_report(root)
+
+    assert report["runs"][0]["artifacts"]["pipeline_diagnostic"] is None
+    assert report["summary"]["runs_with_pipeline_diagnostic"] == []
 
 
 def test_same_episode_tracker_bundle_still_needs_continuity_audit(tmp_path):

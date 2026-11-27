@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -43,6 +44,14 @@ def _read_json(path: Path) -> Mapping[str, object] | None:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     return value if isinstance(value, dict) else None
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def _run_recording_path(run_root: Path, run_id: str) -> Path:
@@ -359,6 +368,7 @@ def audit_run(paths: RunPaths, *, run_root: Path) -> dict:
     recording_completed = False
     release_and_clear = False
     pipeline_exit_code: int | None = None
+    pipeline_diagnostic: Path | None = None
     if receipt and receipt.get("schema") == RECORDING_RECEIPT_SCHEMA:
         pipeline_exit_code = receipt.get("pipeline_exit_code") \
             if isinstance(receipt.get("pipeline_exit_code"), int) else None
@@ -373,6 +383,20 @@ def audit_run(paths: RunPaths, *, run_root: Path) -> dict:
         release_and_clear = (
             receipt.get("recording_stop_reason") ==
             "release_and_clear_completed")
+        log_reference = receipt.get("pipeline_log")
+        if isinstance(log_reference, dict):
+            name = log_reference.get("path")
+            expected_size = log_reference.get("size_bytes")
+            expected_sha256 = log_reference.get("sha256")
+            if (isinstance(name, str) and name == Path(name).name and
+                    isinstance(expected_size, int) and expected_size >= 0 and
+                    isinstance(expected_sha256, str) and
+                    len(expected_sha256) == 64):
+                candidate = paths.receipt.parent / name
+                if (candidate.is_file() and
+                        candidate.stat().st_size == expected_size and
+                        _sha256(candidate) == expected_sha256):
+                    pipeline_diagnostic = candidate
 
     u1_checks = {
         "accepted_foundpose_initialization": bool(initialization),
@@ -408,6 +432,9 @@ def audit_run(paths: RunPaths, *, run_root: Path) -> dict:
             "recording_receipt": (
                 _relative_or_absolute(paths.receipt, run_root)
                 if paths.receipt.is_file() else None),
+            "pipeline_diagnostic": (
+                _relative_or_absolute(pipeline_diagnostic, run_root)
+                if pipeline_diagnostic else None),
             "video": (
                 _relative_or_absolute(recording_file, run_root)
                 if recording_file else None),
@@ -447,6 +474,8 @@ def build_report(
                 if run["u1_visual_commissioning"]["complete"]]
     videos = [run["run_id"] for run in runs
               if run["u1_visual_commissioning"]["checks"]["episode_video"]]
+    diagnostics = [run["run_id"] for run in runs
+                   if run["artifacts"]["pipeline_diagnostic"] is not None]
     return {
         "schema": "undergraduate_precision_evidence_audit_v1",
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -472,6 +501,7 @@ def build_report(
         "summary": {
             "run_count": len(runs),
             "runs_with_video": videos,
+            "runs_with_pipeline_diagnostic": diagnostics,
             "u1_complete_runs": complete,
             "u1_complete_count": len(complete),
         },
