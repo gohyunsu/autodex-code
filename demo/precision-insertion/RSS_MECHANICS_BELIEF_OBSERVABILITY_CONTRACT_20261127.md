@@ -115,3 +115,19 @@ This implementation is an inference primitive, not an R2 result.  R2 still
 requires a learned or calibrated response likelihood, held-out geometry and
 mechanism tests, comparison with matched raw-history baselines, and verified
 real observations.
+
+The geometry term is also executable without binding the method to one
+simulator.  `precision_layer.geometry_patch_belief` accepts pose mixtures for
+an entity pair and a backend closest-pair callback.  It propagates each local
+SE(3) covariance through signed gap, the entity-local closest point and the
+world normal by central linearization, then combines discrete pose hypotheses
+with the law of total variance.  A CAD/SDF or collision engine can therefore
+replace MuJoCo without changing the belief interface.  Opposing normal modes
+are kept as separate hypotheses rather than averaged into a fake contact
+normal.
+
+This first-order propagation is a baseline, not an assumption that collision
+geometry is globally smooth.  Near feature switches, highly curved surfaces
+or large pose uncertainty, sigma-point, particle or sampled geometry queries
+must be compared.  That comparison belongs to R2 calibration; the current
+implementation makes the approximation explicit and testable.
