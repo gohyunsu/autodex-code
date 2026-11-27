@@ -1,0 +1,506 @@
+{
+  "cases": [
+    {
+      "case_id": "axis_0_sign_-1",
+      "categorical_interaction": {
+        "contact_entity_role": "environment",
+        "counterpart_response": "static",
+        "phase": "sustained",
+        "relative_motion": "sticking"
+      },
+      "counterpart_position_world_m": [
+        -0.0298,
+        0.0,
+        0.1
+      ],
+      "generator_revision": "interaction_alias_microbenchmark_v1",
+      "nominal_action_m": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "oracle_candidate_id": "plus_x",
+      "oracle_definition": "candidate maximizing displacement along the MuJoCo contact normal on the payload",
+      "payload_pose_world": {
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "translation_m": [
+          0.0,
+          0.0,
+          0.1
+        ]
+      },
+      "privileged_patch": {
+        "centroid_world_m": [
+          -0.0199,
+          0.0,
+          0.1
+        ],
+        "counterpart_entity_id": "boundary",
+        "counterpart_local_centroid_m": [
+          0.009899999999999999,
+          0.0,
+          0.0
+        ],
+        "event_count": 1,
+        "force_weighted_signed_gap_m": -0.00020000000000000226,
+        "integrated_force_on_payload_world_n": [
+          0.007948525312750181,
+          0.0,
+          0.0
+        ],
+        "integrated_torque_about_payload_center_world_nm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "minimum_signed_gap_m": -0.00020000000000000226,
+        "normal_on_payload_world": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "payload_local_centroid_m": [
+          -0.0199,
+          0.0,
+          0.0
+        ],
+        "payload_local_covariance_m2": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ]
+      },
+      "residual_candidates": {
+        "minus_x": [
+          -0.002,
+          0.0,
+          0.0
+        ],
+        "minus_y": [
+          0.0,
+          -0.002,
+          0.0
+        ],
+        "plus_x": [
+          0.002,
+          0.0,
+          0.0
+        ],
+        "plus_y": [
+          0.0,
+          0.002,
+          0.0
+        ],
+        "zero": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "schema": "precision_interaction_alias_case_v1"
+    },
+    {
+      "case_id": "axis_0_sign_+1",
+      "categorical_interaction": {
+        "contact_entity_role": "environment",
+        "counterpart_response": "static",
+        "phase": "sustained",
+        "relative_motion": "sticking"
+      },
+      "counterpart_position_world_m": [
+        0.0298,
+        0.0,
+        0.1
+      ],
+      "generator_revision": "interaction_alias_microbenchmark_v1",
+      "nominal_action_m": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "oracle_candidate_id": "minus_x",
+      "oracle_definition": "candidate maximizing displacement along the MuJoCo contact normal on the payload",
+      "payload_pose_world": {
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "translation_m": [
+          0.0,
+          0.0,
+          0.1
+        ]
+      },
+      "privileged_patch": {
+        "centroid_world_m": [
+          0.0199,
+          0.0,
+          0.1
+        ],
+        "counterpart_entity_id": "boundary",
+        "counterpart_local_centroid_m": [
+          -0.009899999999999999,
+          0.0,
+          0.0
+        ],
+        "event_count": 1,
+        "force_weighted_signed_gap_m": -0.00020000000000000226,
+        "integrated_force_on_payload_world_n": [
+          -0.007948525312750181,
+          0.0,
+          0.0
+        ],
+        "integrated_torque_about_payload_center_world_nm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "minimum_signed_gap_m": -0.00020000000000000226,
+        "normal_on_payload_world": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "payload_local_centroid_m": [
+          0.0199,
+          0.0,
+          0.0
+        ],
+        "payload_local_covariance_m2": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ]
+      },
+      "residual_candidates": {
+        "minus_x": [
+          -0.002,
+          0.0,
+          0.0
+        ],
+        "minus_y": [
+          0.0,
+          -0.002,
+          0.0
+        ],
+        "plus_x": [
+          0.002,
+          0.0,
+          0.0
+        ],
+        "plus_y": [
+          0.0,
+          0.002,
+          0.0
+        ],
+        "zero": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "schema": "precision_interaction_alias_case_v1"
+    },
+    {
+      "case_id": "axis_1_sign_-1",
+      "categorical_interaction": {
+        "contact_entity_role": "environment",
+        "counterpart_response": "static",
+        "phase": "sustained",
+        "relative_motion": "sticking"
+      },
+      "counterpart_position_world_m": [
+        0.0,
+        -0.0298,
+        0.1
+      ],
+      "generator_revision": "interaction_alias_microbenchmark_v1",
+      "nominal_action_m": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "oracle_candidate_id": "plus_y",
+      "oracle_definition": "candidate maximizing displacement along the MuJoCo contact normal on the payload",
+      "payload_pose_world": {
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "translation_m": [
+          0.0,
+          0.0,
+          0.1
+        ]
+      },
+      "privileged_patch": {
+        "centroid_world_m": [
+          0.0,
+          -0.0199,
+          0.1
+        ],
+        "counterpart_entity_id": "boundary",
+        "counterpart_local_centroid_m": [
+          0.0,
+          0.009899999999999999,
+          0.0
+        ],
+        "event_count": 1,
+        "force_weighted_signed_gap_m": -0.00020000000000000226,
+        "integrated_force_on_payload_world_n": [
+          0.0,
+          0.007948525312750181,
+          0.0
+        ],
+        "integrated_torque_about_payload_center_world_nm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "minimum_signed_gap_m": -0.00020000000000000226,
+        "normal_on_payload_world": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "payload_local_centroid_m": [
+          0.0,
+          -0.0199,
+          0.0
+        ],
+        "payload_local_covariance_m2": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ]
+      },
+      "residual_candidates": {
+        "minus_x": [
+          -0.002,
+          0.0,
+          0.0
+        ],
+        "minus_y": [
+          0.0,
+          -0.002,
+          0.0
+        ],
+        "plus_x": [
+          0.002,
+          0.0,
+          0.0
+        ],
+        "plus_y": [
+          0.0,
+          0.002,
+          0.0
+        ],
+        "zero": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "schema": "precision_interaction_alias_case_v1"
+    },
+    {
+      "case_id": "axis_1_sign_+1",
+      "categorical_interaction": {
+        "contact_entity_role": "environment",
+        "counterpart_response": "static",
+        "phase": "sustained",
+        "relative_motion": "sticking"
+      },
+      "counterpart_position_world_m": [
+        0.0,
+        0.0298,
+        0.1
+      ],
+      "generator_revision": "interaction_alias_microbenchmark_v1",
+      "nominal_action_m": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "oracle_candidate_id": "minus_y",
+      "oracle_definition": "candidate maximizing displacement along the MuJoCo contact normal on the payload",
+      "payload_pose_world": {
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "translation_m": [
+          0.0,
+          0.0,
+          0.1
+        ]
+      },
+      "privileged_patch": {
+        "centroid_world_m": [
+          0.0,
+          0.0199,
+          0.1
+        ],
+        "counterpart_entity_id": "boundary",
+        "counterpart_local_centroid_m": [
+          0.0,
+          -0.009899999999999999,
+          0.0
+        ],
+        "event_count": 1,
+        "force_weighted_signed_gap_m": -0.00020000000000000226,
+        "integrated_force_on_payload_world_n": [
+          0.0,
+          -0.007948525312750181,
+          0.0
+        ],
+        "integrated_torque_about_payload_center_world_nm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "minimum_signed_gap_m": -0.00020000000000000226,
+        "normal_on_payload_world": [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        "payload_local_centroid_m": [
+          0.0,
+          0.0199,
+          0.0
+        ],
+        "payload_local_covariance_m2": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ]
+      },
+      "residual_candidates": {
+        "minus_x": [
+          -0.002,
+          0.0,
+          0.0
+        ],
+        "minus_y": [
+          0.0,
+          -0.002,
+          0.0
+        ],
+        "plus_x": [
+          0.002,
+          0.0,
+          0.0
+        ],
+        "plus_y": [
+          0.0,
+          0.002,
+          0.0
+        ],
+        "zero": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "schema": "precision_interaction_alias_case_v1"
+    }
+  ],
+  "claim_scope": "privileged_microbenchmark_representation_contract_only_not_learned_estimator_not_R2_not_R3_not_real_robot_evidence",
+  "generator_revision": "interaction_alias_microbenchmark_v1",
+  "representations": {
+    "categorical": {
+      "best_deterministic_action_accuracy_ceiling": 0.25,
+      "case_count": 4,
+      "conflicting_state_count": 1,
+      "oracle_action_conditional_entropy_bits": 2.0,
+      "representation": "categorical",
+      "unique_representation_states": 1
+    },
+    "geometry_point": {
+      "best_deterministic_action_accuracy_ceiling": 1.0,
+      "case_count": 4,
+      "conflicting_state_count": 0,
+      "oracle_action_conditional_entropy_bits": 0.0,
+      "representation": "geometry_point",
+      "unique_representation_states": 4
+    },
+    "pose": {
+      "best_deterministic_action_accuracy_ceiling": 0.25,
+      "case_count": 4,
+      "conflicting_state_count": 1,
+      "oracle_action_conditional_entropy_bits": 2.0,
+      "representation": "pose",
+      "unique_representation_states": 1
+    },
+    "sparse_patch": {
+      "best_deterministic_action_accuracy_ceiling": 1.0,
+      "case_count": 4,
+      "conflicting_state_count": 0,
+      "oracle_action_conditional_entropy_bits": 0.0,
+      "representation": "sparse_patch",
+      "unique_representation_states": 4
+    }
+  },
+  "residual_step_m": 0.002,
+  "schema": "precision_interaction_alias_audit_v1"
+}

@@ -44,7 +44,7 @@ from .procedural_mujoco import Primitive, set_payload_pose
 from .program import validate_program
 
 
-PHYSICS_GENERATOR_REVISION = "compositional_mujoco_v3_matched_interactions"
+PHYSICS_GENERATOR_REVISION = "compositional_mujoco_v4_sparse_contact_patches"
 SIMULATOR_TIMESTEP_S = 0.002
 CONTACT_PENETRATION_M = 0.0005
 GENTLE_TOUCH_PENETRATION_M = 0.0001
@@ -488,9 +488,12 @@ def _payload_contact_measurement(
     payload_body = model.body("payload").id
     force_by_entity: Dict[str, float] = defaultdict(float)
     events_by_entity: Counter[str] = Counter()
+    patch_events: Dict[str, List[dict]] = defaultdict(list)
     total_force = np.zeros(3, dtype=float)
     total_torque = np.zeros(3, dtype=float)
     payload_center = np.asarray(data.xpos[payload_body], dtype=float)
+    payload_rotation = np.asarray(
+        data.xmat[payload_body], dtype=float).reshape(3, 3)
     for index in range(data.ncon):
         contact = data.contact[index]
         first_payload = int(model.geom_bodyid[contact.geom1]) == payload_body
@@ -503,21 +506,97 @@ def _payload_contact_measurement(
         sign = 1.0 if second_payload else -1.0
         force = sign * (rotation @ local[:3])
         torque = sign * (rotation @ local[3:])
+        position = np.asarray(contact.pos, dtype=float)
+        moment_about_payload = torque + np.cross(
+            position - payload_center, force)
         total_force += force
-        total_torque += torque + np.cross(
-            np.asarray(contact.pos, dtype=float) - payload_center, force)
+        total_torque += moment_about_payload
         counterpart = int(contact.geom1 if second_payload else contact.geom2)
         entity_id = geom_to_entity.get(counterpart, "other")
+        counterpart_position = np.asarray(
+            data.geom_xpos[counterpart], dtype=float)
+        counterpart_rotation = np.asarray(
+            data.geom_xmat[counterpart], dtype=float).reshape(3, 3)
+        normal_on_payload = sign * rotation[:, 0]
+        normal_norm = float(np.linalg.norm(normal_on_payload))
+        if normal_norm <= np.finfo(float).eps:
+            raise RuntimeError("MuJoCo contact frame has a zero normal")
+        normal_on_payload /= normal_norm
+        patch_events[entity_id].append({
+            "position_world_m": position,
+            "payload_local_position_m": (
+                payload_rotation.T @ (position - payload_center)),
+            "counterpart_local_position_m": (
+                counterpart_rotation.T @ (
+                    position - counterpart_position)),
+            "normal_on_payload_world": normal_on_payload,
+            "signed_gap_m": float(contact.dist),
+            "force_on_payload_world_n": force,
+            "torque_about_payload_center_world_nm": moment_about_payload,
+        })
         force_by_entity[entity_id] += float(np.linalg.norm(force))
         events_by_entity[entity_id] += 1
     candidates = sorted(
         events_by_entity,
         key=lambda item: (-force_by_entity[item], -events_by_entity[item], item))
+    patches = []
+    for entity_id in sorted(patch_events):
+        events = patch_events[entity_id]
+        forces = np.asarray([
+            event["force_on_payload_world_n"] for event in events])
+        weights = np.linalg.norm(forces, axis=1)
+        if float(weights.sum()) <= np.finfo(float).eps:
+            weights = np.ones(len(events), dtype=float)
+        weights /= weights.sum()
+        world_positions = np.asarray([
+            event["position_world_m"] for event in events])
+        payload_positions = np.asarray([
+            event["payload_local_position_m"] for event in events])
+        counterpart_positions = np.asarray([
+            event["counterpart_local_position_m"] for event in events])
+        normals = np.asarray([
+            event["normal_on_payload_world"] for event in events])
+        world_centroid = weights @ world_positions
+        payload_centroid = weights @ payload_positions
+        counterpart_centroid = weights @ counterpart_positions
+        centered = payload_positions - payload_centroid
+        covariance = np.einsum(
+            "n,ni,nj->ij", weights, centered, centered)
+        normal = weights @ normals
+        normal_norm = float(np.linalg.norm(normal))
+        if normal_norm <= np.finfo(float).eps:
+            # Opposing normals are a real multi-patch configuration.  Keep
+            # the strongest event normal rather than inventing a zero axis;
+            # covariance and event count still expose the ambiguity.
+            normal = normals[int(np.argmax(np.linalg.norm(forces, axis=1)))]
+        else:
+            normal /= normal_norm
+        gaps = np.asarray([
+            event["signed_gap_m"] for event in events], dtype=float)
+        patches.append({
+            "counterpart_entity_id": entity_id,
+            "event_count": len(events),
+            "centroid_world_m": list(map(float, world_centroid)),
+            "payload_local_centroid_m": list(map(float, payload_centroid)),
+            "counterpart_local_centroid_m": list(map(
+                float, counterpart_centroid)),
+            "payload_local_covariance_m2": covariance.tolist(),
+            "normal_on_payload_world": list(map(float, normal)),
+            "minimum_signed_gap_m": float(gaps.min()),
+            "force_weighted_signed_gap_m": float(weights @ gaps),
+            "integrated_force_on_payload_world_n": list(map(
+                float, forces.sum(axis=0))),
+            "integrated_torque_about_payload_center_world_nm": list(map(
+                float, np.sum([
+                    event["torque_about_payload_center_world_nm"]
+                    for event in events], axis=0))),
+        })
     return {
         "identity": candidates[0] if candidates else "none",
         "wrench": list(map(float, np.concatenate((total_force, total_torque)))),
         "force_sum_by_entity": dict(sorted(force_by_entity.items())),
         "event_count_by_entity": dict(sorted(events_by_entity.items())),
+        "patches": patches,
     }
 
 
@@ -946,6 +1025,13 @@ def write_compositional_physics_corpus(
                 "gentle_movable_touch": GENTLE_TOUCH_PENETRATION_M,
             },
             "mode_labels_derived_from_privileged_physics": True,
+            "privileged_sparse_contact_patch_state": {
+                "frame_contract": (
+                    "world normal plus payload/counterpart local centroids"),
+                "aggregation": "force-weighted MuJoCo contact events per entity",
+                "deployment_visible": False,
+                "pointwise_force_claim": False,
+            },
         },
         "passes_R1": False,
         "R1_missing": [

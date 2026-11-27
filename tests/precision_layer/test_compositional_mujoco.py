@@ -77,6 +77,30 @@ def test_compositional_scene_produces_finite_margin_and_contact_evidence():
             entity.entity_id for entity in scene.environment_entities}
         assert all(row["native_contact"]["identity"] in valid_contacts
                    for row in labels)
+        for row in labels:
+            measurement = row["native_contact"]
+            patches = measurement["patches"]
+            if measurement["identity"] == "none":
+                assert patches == []
+                continue
+            assert measurement["identity"] in {
+                patch["counterpart_entity_id"] for patch in patches}
+            for patch in patches:
+                assert patch["counterpart_entity_id"] in valid_contacts
+                assert patch["event_count"] >= 1
+                assert np.asarray(patch["centroid_world_m"]).shape == (3,)
+                assert np.asarray(
+                    patch["payload_local_centroid_m"]).shape == (3,)
+                covariance = np.asarray(
+                    patch["payload_local_covariance_m2"])
+                assert covariance.shape == (3, 3)
+                assert np.allclose(covariance, covariance.T)
+                assert np.linalg.eigvalsh(covariance).min() >= -1e-15
+                normal = np.asarray(patch["normal_on_payload_world"])
+                assert np.linalg.norm(normal) == pytest.approx(1.0)
+                assert math.isfinite(patch["minimum_signed_gap_m"])
+                assert len(patch[
+                    "integrated_force_on_payload_world_n"]) == 3
 
 
 def test_virtual_pose_goal_does_not_create_undeclared_native_contact():
@@ -120,12 +144,16 @@ def test_written_manifest_is_explicit_about_remaining_R1_gaps(tmp_path):
     assert manifest["simulator_timestep_s"] == 0.002
     assert manifest["sample_period_s"] == 0.002
     assert manifest["physics_generator_revision"] == (
-        "compositional_mujoco_v3_matched_interactions")
+        "compositional_mujoco_v4_sparse_contact_patches")
     assert manifest["variable_entity_physics_binding_complete"] is True
     assert manifest["split_leakage_audit_passed"] is True
     assert manifest["task_or_archetype_label_emitted"] is False
     assert manifest["interaction_trajectory_contract"][
         "mode_labels_derived_from_privileged_physics"] is True
+    patch_contract = manifest["interaction_trajectory_contract"][
+        "privileged_sparse_contact_patch_state"]
+    assert patch_contract["deployment_visible"] is False
+    assert patch_contract["pointwise_force_claim"] is False
     assert manifest["interaction_trajectory_contract"][
         "normal_penetration_m"]["gentle_movable_touch"] < (
             manifest["interaction_trajectory_contract"][
