@@ -59,10 +59,15 @@ def test_interaction_factor_baselines_are_matched_causal_comparison(tmp_path):
     assert np.isfinite(history["loss_first"])
     assert 0.0 <= point["metrics"]["relative_contact_only"]["accuracy"] <= 1.0
     assert 0.0 <= history["metrics"]["response_contact_only"]["accuracy"] <= 1.0
+    assert set(point["metrics_by_partition"]) == {"validation", "test"}
+    assert set(history["metrics_by_partition"]) == {"validation", "test"}
 
     samples = json.loads((output / "causal_history_samples.json").read_text())
     assert samples
     for sample in samples:
+        assert len(sample["candidate_movable"]) == len(
+            sample["contact_candidates"])
+        assert sample["candidate_movable"][0] is False
         for factor in ("contact", "phase", "relative", "response"):
             assert np.isclose(sum(sample["prediction"][factor]), 1.0)
         for factor in (

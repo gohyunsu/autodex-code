@@ -474,6 +474,17 @@ def _score_records(records: Sequence[Mapping]) -> dict:
     return result
 
 
+def _score_records_by_partition(records: Sequence[Mapping]) -> dict:
+    """Keep validation and sealed-test evidence separate in every report."""
+
+    partitions = sorted({str(row["partition"]) for row in records})
+    return {
+        partition: _score_records([
+            row for row in records if row["partition"] == partition])
+        for partition in partitions
+    }
+
+
 def _materialize_records(
     predictions: Mapping[str, Mapping],
     mode_root: Path,
@@ -524,6 +535,8 @@ def _materialize_records(
                 "sample_id": f"{case_id}:waypoint_{index:04d}",
                 "partition": case.partition,
                 "contact_candidates": case.contact_candidates,
+                "candidate_movable": prediction["values"][
+                    "candidate_movable"].tolist(),
                 "prediction": {
                     "contact": prediction["values"]["contact"][index].tolist(),
                     "phase": prediction["values"]["phase"][index].tolist(),
@@ -664,6 +677,7 @@ def run_interaction_factor_baselines(
             "loss_last": losses[-1],
             "class_weights": class_weights,
             "metrics": _score_records(records),
+            "metrics_by_partition": _score_records_by_partition(records),
         }
 
     report = {
