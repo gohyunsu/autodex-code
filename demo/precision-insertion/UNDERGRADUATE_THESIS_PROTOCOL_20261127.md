@@ -211,12 +211,17 @@ lift, transfer and the stopped pre-contact hold.  The continuity-audit format
 is frozen in `config/mvgotrack_continuity_audit.schema.json`.  File presence
 alone is only an artifact bundle, not a tracking-success claim.
 
-The 2026-11-27 NAS audit found 20 launch/recording receipts.  Five receipts
-reported `release_and_clear_completed`, while only one corresponding video
-was present in the canonical `2026/MM/DD/RUN_ID` tree.  None contained the
-initializer, first pose, pose stream or continuity audit, so the U1 completion
-count is zero.  This result does not invalidate the legacy demonstration
-videos; it says they cannot support the newer continuous-tracking claim.
+The latest 2026-11-27 NAS audit found 22 launch/recording receipts.  Five
+receipts reported `release_and_clear_completed`, while only one corresponding
+video was present in the canonical `2026/MM/DD/RUN_ID` tree.  The two newest
+runs, `20261127_142904_955470_2665951` and
+`20261127_143313_465447_2673325`, were plan-only attempts with exit code 1;
+neither reached recording or emitted tracker evidence.  Their receipts do not
+contain a failure diagnosis, so the audit does not infer one.  Across all 22
+runs, none contained the accepted initializer, first pose, pose stream or
+continuity audit, so the U1 completion count is zero.  This result does not
+invalidate the legacy demonstration videos; it says they cannot support the
+newer continuous-tracking claim.
 
 Future MV-GoTrack runs now write
 `mvgotrack/mvgotrack_pose_stream.jsonl` asynchronously from the subscriber.
