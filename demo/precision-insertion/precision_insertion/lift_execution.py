@@ -196,7 +196,7 @@ def execute_bound_measured_lift(
     # fresh and describes the same stopped arm pose.  The actual execution
     # contract is therefore freshness plus joint agreement, not a strict
     # ordering between those two independently paired samples.
-    if (pre_state.sample_timestamp_s > now or
+    if (start_age_s < -limits.max_arm_hand_skew_s or
             start_age_s > limits.max_start_age_s or
             start_joint_error_rad > limits.max_start_joint_error_rad):
         raise ValueError(

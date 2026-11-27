@@ -176,6 +176,17 @@ def test_stale_equivalent_start_is_rejected_by_configured_age(
     assert kwargs["adapter"].calls == 0
 
 
+def test_small_distributed_clock_lead_is_accepted_before_lift(
+        tmp_path, monkeypatch):
+    kwargs = _setup(tmp_path, monkeypatch, nominal_unbounded=True)
+    measured = kwargs["runner"]._measured_lift_preflight.measured_start
+    kwargs["pre_state"] = _state(102.203, measured.full_q[:7])
+    result = execute_bound_measured_lift(
+        **kwargs, enable_robot_motion=True)
+    assert result["trajectory_complete"] is True
+    assert kwargs["adapter"].calls == 1
+
+
 def test_lift_keeps_stock_squeeze_command_when_object_blocks_finger(
         tmp_path, monkeypatch):
     kwargs = _setup(tmp_path, monkeypatch, nominal_unbounded=True)

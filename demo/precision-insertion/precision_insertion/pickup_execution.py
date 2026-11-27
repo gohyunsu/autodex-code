@@ -177,7 +177,7 @@ def execute_bound_pickup(
     start_joint_error_rad = float(np.max(np.abs(
         pre_state.full_q - planned[0])))
     if (not math.isfinite(now) or
-            pre_state.sample_timestamp_s > now or
+            start_age_s < -limits.max_arm_hand_skew_s or
             start_age_s > limits.max_start_age_s or
             start_joint_error_rad > limits.max_start_joint_error_rad):
         raise ValueError(

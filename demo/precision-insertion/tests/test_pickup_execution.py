@@ -252,3 +252,14 @@ def test_stale_matching_start_is_rejected_by_configured_age(
         execute_bound_pickup(**kwargs)
     assert not kwargs["executor"].calls
     assert not (attempt_dir / "pickup_started.json").exists()
+
+
+def test_small_distributed_clock_lead_is_accepted(
+        tmp_path, monkeypatch):
+    kwargs, _archive, attempt_dir = _case(tmp_path, monkeypatch)
+    planned = kwargs["runner"]._preflight.live_start_q
+    kwargs["pre_state"] = _state(101.103, planned[:7], 500.)
+    report = execute_bound_pickup(**kwargs)
+    assert report["status"] == "squeeze_command_and_feedback_complete"
+    assert kwargs["executor"].calls
+    assert (attempt_dir / "pickup_execution.json").exists()
