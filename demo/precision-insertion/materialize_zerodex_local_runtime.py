@@ -61,7 +61,7 @@ def _rewrite(value, replacements: tuple[tuple[str, str], ...], *,
 
 def materialize(*, source_shared: Path, destination_shared: Path,
                 qwen_model: Path, sam_checkpoint: Path,
-                daemon_binary: Path) -> dict:
+                daemon_binary: Path, gaps_mm: tuple[int, ...] = (5,)) -> dict:
     source_shared = source_shared.expanduser().resolve()
     destination_shared = destination_shared.expanduser().resolve()
     qwen_model = qwen_model.expanduser().resolve()
@@ -111,6 +111,28 @@ def materialize(*, source_shared: Path, destination_shared: Path,
         _rsync(fixtures, destination_shared /
                "AutoDex/precision_insertion/fixtures", "--copy-links")
 
+    # The main process validates the exact FoundPose representations before it
+    # asks capture4 to initialize perception. Keep only the active cylinder key
+    # and selected socket gaps local rather than copying every historical object.
+    source_foundpose = (
+        nas_project_root() / "assets/shared_data/AutoDex/foundpose_assets"
+    ).resolve()
+    foundpose_objects = ["precision_key_cylinder_r15_h80", *(
+        f"precision_socket_cylinder_gap_{gap:02d}mm" for gap in gaps_mm)]
+    for object_name in foundpose_objects:
+        source_object = source_foundpose / object_name
+        if not source_object.is_dir():
+            raise FileNotFoundError(
+                f"FoundPose object is missing from NAS: {source_object}")
+        representation = (source_object / "object_repre/v1" / object_name /
+                          "1")
+        if not (representation / "repre.pth").is_file():
+            raise FileNotFoundError(
+                f"FoundPose representation is missing: {representation}")
+        _rsync(representation, destination_shared / "AutoDex/foundpose_assets" /
+               object_name / "object_repre/v1" / object_name / "1",
+               "--copy-links")
+
     source_assets = (nas_project_root() / "assets/shared_data").resolve()
     replacements = (
         (str(source_shared), str(destination_shared)),
@@ -147,6 +169,7 @@ def materialize(*, source_shared: Path, destination_shared: Path,
         "qwen_model": str(qwen_model),
         "sam_checkpoint": str(sam_checkpoint),
         "daemon_binary": str(daemon_binary),
+        "foundpose_objects": foundpose_objects,
         "rewritten_json_count": rewritten,
         "file_count": sum(path.is_file()
                           for path in destination_shared.rglob("*")),
@@ -172,7 +195,14 @@ def main() -> None:
     parser.add_argument("--daemon-binary", type=Path, default=Path(
         "/home/hyunsu/vive-teleop/franka_control/franka_daemon/build/"
         "franka_daemon"))
+    parser.add_argument("--gaps-mm", default="5",
+                        help="comma-separated socket gaps to materialize")
     args = parser.parse_args()
+    args.gaps_mm = tuple(int(value) for value in args.gaps_mm.split(",")
+                         if value.strip())
+    if not args.gaps_mm or any(value not in {1, 3, 5, 10, 15, 20}
+                               for value in args.gaps_mm):
+        parser.error("--gaps-mm must contain 1,3,5,10,15,20")
     print(json.dumps(materialize(**vars(args)), indent=2, sort_keys=True))
 
 

@@ -48,6 +48,12 @@ def test_materializer_dereferences_and_rebinds_live_assets(tmp_path, monkeypatch
     (source / "AutoDex/scene").symlink_to(assets / "AutoDex/scene")
     (source / "AutoDex/precision_insertion/fixtures").symlink_to(
         assets / "AutoDex/precision_insertion/fixtures")
+    for object_name in ("precision_key_cylinder_r15_h80",
+                        "precision_socket_cylinder_gap_05mm"):
+        folder = (assets / "AutoDex/foundpose_assets" / object_name /
+                  "object_repre/v1" / object_name / "1")
+        folder.mkdir(parents=True)
+        (folder / "repre.pth").write_bytes(object_name.encode())
 
     local = tmp_path / "local"
     qwen = local / "cache/Qwen3-VL-2B-Instruct"
@@ -74,3 +80,7 @@ def test_materializer_dereferences_and_rebinds_live_assets(tmp_path, monkeypatch
     assert runtime["held_motion_monitor"]["daemon_binary_path"] == str(daemon)
     assert not any(path.is_symlink() for path in destination.rglob("*"))
     assert report["live_policy"] == "nas_not_used_after_materialization"
+    assert report["foundpose_objects"] == [
+        "precision_key_cylinder_r15_h80",
+        "precision_socket_cylinder_gap_05mm",
+    ]
