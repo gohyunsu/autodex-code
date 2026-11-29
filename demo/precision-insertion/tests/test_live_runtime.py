@@ -407,6 +407,33 @@ def test_cli_saves_completed_action_before_integration_cleanup(
     assert saved["run_output_dir"] == str(output)
 
 
+def test_skip_labeling_overrides_manual_profile_before_handlers(
+        monkeypatch, tmp_path):
+    output = tmp_path / "run"
+    monkeypatch.delenv("PRECISION_TIMING_LOCAL_ROOT", raising=False)
+    monkeypatch.setenv("PRECISION_SKIP_LABELING", "1")
+
+    def run(options, *, integration_spec, on_result):
+        assert integration_spec == "test:factory"
+        assert options.label_mode == "vlm_only"
+        assert options.annotator is None
+        output.mkdir()
+        completed = SimpleNamespace(
+            status="success", to_record=lambda: {"status": "success"})
+        on_result(completed)
+        return completed
+
+    monkeypatch.setattr(run_live, "run_integrated_live_session", run)
+    assert run_live.main([
+        "--launch-config", str(tmp_path / "launch.json"),
+        "--endpoint-catalog", str(tmp_path / "catalog.json"),
+        "--integration", "test:factory", "--enable-robot-motion",
+        "--init-port-mask", "15006", "--init-port-pose", "15007",
+        "--init-port-cmd", "16893", "--output-dir", str(output),
+        "--label-mode", "manual", "--annotator", "ignored",
+    ]) == 0
+
+
 def test_integration_refuses_motion_without_opt_in_or_missing_handlers(
         monkeypatch, tmp_path):
     monkeypatch.setattr(live_runtime, "load_session_launch", lambda _path:

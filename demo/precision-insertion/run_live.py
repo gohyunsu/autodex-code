@@ -239,6 +239,13 @@ def main(argv: list[str] | None = None) -> int:
         args.launch_config, args.exp_name)
     if args.output_dir is None:
         output_dir.parent.mkdir(parents=True, exist_ok=True)
+    # ``PRECISION_SKIP_LABELING`` means the physical episode must not block on
+    # either a VLM or an interactive annotation.  The integration replaces
+    # the VLM with MotionOnlyNoLabelBackend; normalize an inherited/manual
+    # profile here so checkpoint handlers also cannot call input().
+    effective_label_mode = (
+        "vlm_only" if os.environ.get("PRECISION_SKIP_LABELING") == "1"
+        else args.label_mode)
     options = RunLiveOptions(
         launch_config_path=args.launch_config,
         endpoint_catalog_path=args.endpoint_catalog,
@@ -248,7 +255,9 @@ def main(argv: list[str] | None = None) -> int:
         max_steps=args.max_steps,
         enable_robot_motion=args.enable_robot_motion,
         robot_config_path=args.robot_config,
-        label_mode=args.label_mode, annotator=args.annotator,
+        label_mode=effective_label_mode,
+        annotator=(None if os.environ.get("PRECISION_SKIP_LABELING") == "1"
+                   else args.annotator),
         xy_estimator=args.xy_estimator,
         same_trial_alignment_source=args.same_trial_alignment_source,
         same_trial_xy_tolerance_m=(

@@ -73,6 +73,14 @@ export PRECISION_VLM_CAMERA_IDS=${PRECISION_VLM_CAMERA_IDS:-24122734,25305463,25
 PRECISION_XY_ESTIMATOR=${PRECISION_XY_ESTIMATOR:-vlm}
 XY_UPDATE_WEIGHT=${PRECISION_XY_UPDATE_WEIGHT:-1.0}
 LABEL_MODE=${PRECISION_LABEL_MODE:-vlm_only}
+# PRECISION_SKIP_LABELING is an execution mode, not merely a VLM-loading
+# optimization.  The ZeroDex profile defaults to interactive manual labels,
+# so force a non-interactive label mode here as well as selecting the
+# MotionOnlyNoLabelBackend in franka_integration.py.  Otherwise the lift
+# checkpoint still calls input() even though inference was explicitly skipped.
+if [[ ${PRECISION_SKIP_LABELING:-0} == 1 ]]; then
+  LABEL_MODE=vlm_only
+fi
 
 LAUNCH_TEMPLATE=${PRECISION_LAUNCH_TEMPLATE:-$STAGE/launch.json}
 if [[ "$END_EFFECTOR" == franka_gripper ]]; then
