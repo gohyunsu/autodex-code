@@ -17,9 +17,16 @@ else
 fi
 export PRECISION_XY_ESTIMATOR=mvgotrack
 export PRECISION_SAME_TRIAL_ALIGNMENT_SOURCE=endpoint
-export PRECISION_SAME_TRIAL_XY_TOLERANCE_MM=${PRECISION_SAME_TRIAL_XY_TOLERANCE_MM:-2.5}
+# The machine profile is sourced before this experiment profile and therefore
+# already owns generic 1 mm / 1 degree defaults. Use experiment-specific
+# override variables so this profile actually replaces that generic value.
+# At the 5 mm diametric gap, 1.5 mm centre error plus the lateral component of
+# a 1 degree tilt over the 20 mm verification stroke remains below the
+# 2.5 mm radial clearance. This avoids chasing sub-millimetre tracker jitter
+# without loosening the physical insertion condition to the socket rim.
+export PRECISION_SAME_TRIAL_XY_TOLERANCE_MM=${PRECISION_MVGOTRACK_XY_TOLERANCE_MM:-1.5}
 export PRECISION_SAME_TRIAL_MAX_STEP_MM=${PRECISION_SAME_TRIAL_MAX_STEP_MM:-10}
-export PRECISION_SAME_TRIAL_AXIS_TOLERANCE_DEG=${PRECISION_SAME_TRIAL_AXIS_TOLERANCE_DEG:-2}
+export PRECISION_SAME_TRIAL_AXIS_TOLERANCE_DEG=${PRECISION_MVGOTRACK_AXIS_TOLERANCE_DEG:-1}
 export PRECISION_SAME_TRIAL_MAX_TILT_STEP_DEG=${PRECISION_SAME_TRIAL_MAX_TILT_STEP_DEG:-3}
 export PRECISION_SAME_TRIAL_OBSERVATION_RAISE_MM=0
 export PRECISION_SAME_TRIAL_OBSERVATION_LATERAL_MM=0

@@ -63,3 +63,45 @@ def test_machine_profile_never_falls_back_to_nas_for_live_inputs(tmp_path):
         str(project / "cache/models/Qwen3-VL-2B-Instruct"),
         "1:1",
     ]
+
+
+def test_mvgotrack_experiment_replaces_generic_alignment_defaults(tmp_path):
+    demo = Path(__file__).resolve().parents[1]
+    machine = demo / "config/zerodex_capture4.env.sh"
+    experiment = (demo / "config/experiments" /
+                  "mvgotrack_axis_alignment_capture4.env.sh")
+    command = (
+        f"source {machine}; source {experiment}; "
+        "printf '%s:%s\\n' \"$PRECISION_SAME_TRIAL_XY_TOLERANCE_MM\" "
+        "\"$PRECISION_SAME_TRIAL_AXIS_TOLERANCE_DEG\"")
+    environment = {**os.environ, "HOME": str(tmp_path)}
+    for name in ("PRECISION_SAME_TRIAL_XY_TOLERANCE_MM",
+                 "PRECISION_SAME_TRIAL_AXIS_TOLERANCE_DEG",
+                 "PRECISION_MVGOTRACK_XY_TOLERANCE_MM",
+                 "PRECISION_MVGOTRACK_AXIS_TOLERANCE_DEG"):
+        environment.pop(name, None)
+    completed = subprocess.run(
+        ["bash", "-c", command], env=environment,
+        check=True, capture_output=True, text=True)
+    assert completed.stdout.strip() == "1.5:1"
+
+
+def test_mvgotrack_experiment_accepts_explicit_tolerances(tmp_path):
+    demo = Path(__file__).resolve().parents[1]
+    machine = demo / "config/zerodex_capture4.env.sh"
+    experiment = (demo / "config/experiments" /
+                  "mvgotrack_axis_alignment_capture4.env.sh")
+    command = (
+        f"source {machine}; source {experiment}; "
+        "printf '%s:%s\\n' \"$PRECISION_SAME_TRIAL_XY_TOLERANCE_MM\" "
+        "\"$PRECISION_SAME_TRIAL_AXIS_TOLERANCE_DEG\"")
+    environment = {
+        **os.environ,
+        "HOME": str(tmp_path),
+        "PRECISION_MVGOTRACK_XY_TOLERANCE_MM": "1.2",
+        "PRECISION_MVGOTRACK_AXIS_TOLERANCE_DEG": "0.8",
+    }
+    completed = subprocess.run(
+        ["bash", "-c", command], env=environment,
+        check=True, capture_output=True, text=True)
+    assert completed.stdout.strip() == "1.2:0.8"
