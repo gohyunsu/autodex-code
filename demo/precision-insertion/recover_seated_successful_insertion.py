@@ -454,6 +454,7 @@ def _execute(attempt: Path, report_path: Path,
         output = report_path.parent / f"execution_{time.time_ns()}.json"
     failure = report_path.parent / f"execution_failure_{time.time_ns()}.json"
     phase = "verify_clear_view"
+    grasp_state = None
     try:
         pickup_path = paths["pickup_approach"]
         current = np.asarray(executor.arm.get_data()["qpos"], dtype=float)[:7]
@@ -540,7 +541,8 @@ def _execute(attempt: Path, report_path: Path,
         _write_new(failure, {
             "schema": "precision_insertion_seated_key_extraction_failure_v1",
             "phase": phase, "error_type": type(exc).__name__,
-            "error": str(exc), "stop_acknowledgement": stopped,
+            "error": str(exc), "grasp_state": grasp_state,
+            "stop_acknowledgement": stopped,
         })
         raise
     finally:

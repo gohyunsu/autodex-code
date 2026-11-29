@@ -4,8 +4,12 @@ The precision checkout's AutoDex-derived follower raises on a stalled or
 timed-out stream and checks the daemon's stream-stop response before its
 terminal hand ramp or endpoint move. This subclass waits for stationary
 feedback without sending that stop command a second time, then checks measured
-joint completion before allowing its deferred final hand ramp. The blocking
-landing is retained for a normally completed empty-hand clear-view return.
+joint completion before allowing its deferred final hand ramp.  The precision
+runtime does not switch from the velocity stream to a blocking position move
+at a segment endpoint: that mode transition caused the FR3 to report velocity
+and acceleration discontinuities after an otherwise completed clear-view
+return.  The same measured 0.04 rad endpoint contract is used for every
+segment instead.
 
 This is *not* a robot-side watchdog or a force servo. The installed ParaDex
 daemon has its own command-expiry watchdog; this mixin checks completion and
@@ -22,8 +26,6 @@ from functools import lru_cache
 
 import numpy as np
 
-from autodex.utils.robot_config import FR3_CLEAR_VIEW
-
 _COMPOSED_TYPE = None
 STOCK_COMPLETION_TOLERANCE_RAD = 0.04
 
@@ -38,7 +40,12 @@ class CompletionCheckedFrankaMixin:
 
     # Match the stock follower's L2 endpoint tolerance for streamed paths.
     completion_max_path_error_rad = STOCK_COMPLETION_TOLERANCE_RAD
-    stop_max_joint_velocity_rad_s = 0.05
+    # A new libfranka velocity control loop starts from a zero command.  The
+    # previous 0.05 rad/s acknowledgement allowed the next segment to start
+    # while the arm was still visibly moving, which produced a command
+    # discontinuity at exactly the pickup -> held-withdrawal boundary.  This
+    # is a segment-handoff condition, not a new task-success rejection rule.
+    stop_max_joint_velocity_rad_s = 0.005
     stop_wait_s = 1.0
 
     def _follow(
@@ -66,20 +73,11 @@ class CompletionCheckedFrankaMixin:
             deferred.append(np.asarray(target, dtype=np.float64).copy())
 
         self._precision_follow_active = True
-        # ZeroDex loads its commissioned clear-view joint pose into the stock
-        # executor's ``_clear_view`` field.  Comparing only against AutoDex's
-        # module constant misclassified the last empty-hand reset segment and
-        # disabled the stock landing move, even though that path ended at the
-        # correct ZeroDex clear view.
-        clear_target = np.asarray(
-            getattr(self, "_clear_view", FR3_CLEAR_VIEW), dtype=np.float64)
-        clear_return = (not bool(getattr(self, "_holding_object", False)) and
-                        clear_target.shape == (7,) and
-                        np.max(np.abs(path[-1, :7] - clear_target)) <= 1e-3)
-        # Stock landing is useful after the object has been released: the
-        # last clear-view residual must not strand an otherwise completed
-        # insertion. Keep it disabled while carrying a key or near contact.
-        self.land_tol = original_land_tol if clear_return else math.inf
+        # Never switch control modes merely to reduce an already accepted
+        # streamed endpoint residual.  In the 2026-11-30 extraction the stock
+        # landing started a new position generator after the clear-view stream
+        # and triggered a reflex.  Measured completion below is authoritative.
+        self.land_tol = math.inf
         # Use the stock L2 convergence tolerance for the streaming segment.
         self.follow_tol = min(original_follow_tol,
                               self.completion_max_path_error_rad)

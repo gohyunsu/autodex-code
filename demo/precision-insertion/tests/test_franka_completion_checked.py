@@ -132,7 +132,7 @@ def test_stock_sized_stationary_residual_completes_without_landing(monkeypatch):
     assert arm.moves == []
 
 
-def test_empty_hand_clear_view_uses_stock_landing_then_measured_completion(
+def test_empty_hand_clear_view_uses_streamed_measured_completion_without_land(
         monkeypatch):
     monkeypatch.setattr(_Stock, "_follow", _stock_follow_stub)
     goal = np.asarray(FR3_CLEAR_VIEW, dtype=float)
@@ -140,17 +140,15 @@ def test_empty_hand_clear_view_uses_stock_landing_then_measured_completion(
     executor = _wrapper(arm)
     executor._holding_object = False
     hand = np.full((2, 6), 500.)
-    executor._follow(np.vstack([goal + .1, goal]), hand)
-    assert len(arm.moves) == 1
-    np.testing.assert_allclose(arm.moves[0], goal)
-    np.testing.assert_allclose(arm.q, goal)
-    np.testing.assert_array_equal(executor.ramps[0], hand[-1])
-    assert arm.events == ["land", "hand_ramp"]
+    with pytest.raises(RuntimeError, match="stationary endpoint"):
+        executor._follow(np.vstack([goal + .1, goal]), hand)
+    assert arm.moves == []
+    assert executor.ramps == []
     assert executor.land_tol == .02
     assert arm.stops == 1
 
 
-def test_zero_dex_custom_clear_view_uses_stock_landing(monkeypatch):
+def test_zero_dex_custom_clear_view_does_not_switch_to_blocking_land(monkeypatch):
     monkeypatch.setattr(_Stock, "_follow", _stock_follow_stub)
     goal = np.asarray(FR3_CLEAR_VIEW, dtype=float) + np.array(
         [.15, 0, 0, 0, 0, 0, 0])
@@ -158,10 +156,9 @@ def test_zero_dex_custom_clear_view_uses_stock_landing(monkeypatch):
     executor = _wrapper(arm)
     executor._clear_view = goal.copy()
     executor._holding_object = False
-    executor._follow(np.vstack([goal + .1, goal]))
-    assert len(arm.moves) == 1
-    np.testing.assert_allclose(arm.moves[0], goal)
-    np.testing.assert_allclose(arm.q, goal)
+    with pytest.raises(RuntimeError, match="stationary endpoint"):
+        executor._follow(np.vstack([goal + .1, goal]))
+    assert arm.moves == []
 
 
 def test_held_clear_view_path_does_not_make_stock_landing(monkeypatch):
@@ -255,7 +252,10 @@ def test_stop_acknowledgement_needs_daemon_response_and_stationary_feedback():
     refused = _wrapper(_Arm(np.zeros(7), response={"type": "error"}))
     assert refused.stop_and_acknowledge()["acknowledged"] is False
     held = _wrapper(_Arm(np.zeros(7), np.ones(7) * .01))
-    assert held.stop_and_acknowledge()["acknowledged"] is True
+    held.stop_wait_s = 0.
+    assert held.stop_and_acknowledge()["acknowledged"] is False
+    settled = _wrapper(_Arm(np.zeros(7), np.ones(7) * .003))
+    assert settled.stop_and_acknowledge()["acknowledged"] is True
 
 
 def test_held_motion_requests_reflex_abort_in_stock_follower(monkeypatch):
