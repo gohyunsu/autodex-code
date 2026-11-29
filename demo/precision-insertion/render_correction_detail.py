@@ -181,11 +181,11 @@ def put(frame, text, xy, scale=.60, color=(255, 255, 255), width=2):
 def draw_xy_inset(frame: np.ndarray, current_tip: np.ndarray | None,
                   history: list[np.ndarray], saved_tips: list[np.ndarray]):
     """Draw a metric top-down socket-frame view without altering geometry."""
-    left, top, right, bottom = 1580, 914, 1904, 1064
+    left, top, right, bottom = 1580, 850, 1904, 1000
     overlay = frame.copy()
     cv2.rectangle(overlay, (left, top), (right, bottom), (7, 11, 16), -1)
     cv2.addWeighted(overlay, .84, frame, .16, 0., frame)
-    center = np.array([1748., 995.])
+    center = np.array([1748., 931.])
     radius = 59
     scale = radius / .010  # the ring is exactly +/-10 mm
     cv2.circle(frame, tuple(center.astype(int)), radius, (90, 100, 110), 1,
@@ -218,18 +218,20 @@ def draw_xy_inset(frame: np.ndarray, current_tip: np.ndarray | None,
                         cv2.LINE_AA, tipLength=.22)
     put(frame, "SOCKET XY  (+/-10 mm)", (left + 12, top + 23), .43,
         (225, 230, 235), 1)
-    put(frame, "target", (1815, 1001), .38, (80, 240, 110), 1)
+    put(frame, "target", (1815, 937), .38, (80, 240, 110), 1)
 
 
-def stage_at(t, xy_report, axis_report):
+def stage_at(t, xy_report, axis_report=None):
     xy_start = float(xy_report["started_at_s"])
     xy_end = float(xy_report["completed_at_s"])
-    axis_start = float(axis_report["started_at_s"])
-    axis_end = float(axis_report["completed_at_s"])
     if t < xy_start:
         return 0, "1  MEASURE KEY TIP"
     if t <= xy_end:
         return 1, "2  APPLY XY CORRECTION"
+    if axis_report is None:
+        return 2, "3  VERIFY XY CORRECTION"
+    axis_start = float(axis_report["started_at_s"])
+    axis_end = float(axis_report["completed_at_s"])
     if t < axis_start:
         return 2, "3  RE-OBSERVE"
     if t <= axis_end:
@@ -244,10 +246,19 @@ def main():
     parser.add_argument("--run-root", type=Path, required=True)
     parser.add_argument("--attempt-root", type=Path, required=True)
     parser.add_argument("--frame-index-root", type=Path, required=True)
-    parser.add_argument("--robot-urdf", type=Path, required=True)
+    parser.add_argument("--robot-urdf", type=Path)
+    parser.add_argument(
+        "--show-gripper", action="store_true",
+        help="project Robotiq visual meshes; disabled by default for fast rendering")
+    parser.add_argument(
+        "--speedup", type=int, default=2,
+        help=("render every Nth source frame while retaining the source FPS "
+              "(default: 2 for a 2x focused-analysis clip)"))
     parser.add_argument("--lead-s", type=float, default=1.2)
     parser.add_argument("--tail-s", type=float, default=1.5)
     args = parser.parse_args()
+    if args.speedup < 1:
+        parser.error("--speedup must be at least 1")
 
     calibration = live.read_json(args.run_root / "frozen_session_calibration.json")
     T_world_robot = np.asarray(calibration["c2r"], float)
@@ -259,8 +270,11 @@ def main():
     tracker_rows = sorted((float(row["received_unix_ns"]) * 1e-9, row)
                           for row in tracker)
     tracker_times = [row[0] for row in tracker_rows]
-    observations = [live.read_json(args.attempt_root /
-        f"same_trial_xy/observations/{i:03d}.json") for i in range(3)]
+    observation_paths = sorted((args.attempt_root /
+        "same_trial_xy/observations").glob("*.json"))
+    if not observation_paths:
+        raise ValueError("focused correction render needs at least one observation")
+    observations = [live.read_json(path) for path in observation_paths]
     observation_times = [tracker_time_by_seq(
         tracker, obs["alignment"]["tracker_pose"]["seq"])
         for obs in observations]
@@ -269,12 +283,12 @@ def main():
 
     xy_report = live.read_json(
         args.attempt_root / "same_trial_xy/shifts/000/report.json")
-    axis_report = live.read_json(
+    axis_report = live.read_optional_json(
         args.attempt_root /
         "same_trial_xy/shifts/001_axis_alignment/report.json")
     initial_T = np.asarray(observations[0]["alignment"]["tracker_pose"]["T"],
                            float)
-    final_T = np.asarray(observations[2]["alignment"]["tracker_pose"]["T"],
+    final_T = np.asarray(observations[-1]["alignment"]["tracker_pose"]["T"],
                          float)
     initial_tip, initial_tilt, _ = live.key_metrics(initial_T, T_world_socket)
     final_tip, final_tilt, _ = live.key_metrics(final_T, T_world_socket)
@@ -284,17 +298,22 @@ def main():
         np.asarray(obs["alignment"]["tracker_pose"]["T"], float),
         T_world_socket)[0] for obs in observations]
 
-    indices = {camera: live.read_jsonl(
-        args.frame_index_root / f"{camera}.frames.jsonl")
+    indices = {camera: live.read_jsonl(live.frame_index_path(
+        args.frame_index_root, camera))
         for camera in live.CAMERAS}
     robot_rows = live.load_robot_samples(args.run_root)
     robot_times = [row[0] for row in robot_rows]
     crops = compute_crops(calibration, T_world_socket, tracker_rows,
                           clip_start, clip_end)
 
-    robot = URDF.load(str(args.robot_urdf), build_scene_graph=True,
-                      load_meshes=True)
-    gripper_hulls = live.gripper_mesh_local_hulls(robot)
+    robot = None
+    gripper_hulls = {}
+    if args.show_gripper:
+        if args.robot_urdf is None:
+            parser.error("--show-gripper requires --robot-urdf")
+        robot = URDF.load(str(args.robot_urdf), build_scene_graph=True,
+                          load_meshes=True)
+        gripper_hulls = live.gripper_mesh_local_hulls(robot)
     cap = cv2.VideoCapture(str(args.input))
     fps = cap.get(cv2.CAP_PROP_FPS) or 10.
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
@@ -302,7 +321,7 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     writer = cv2.VideoWriter(str(args.output), cv2.VideoWriter_fourcc(*"mp4v"),
                              fps, (width, height))
-    frame_i = 0
+    source_frame_i = 0
     written = 0
     tip_history = []
     while True:
@@ -310,11 +329,14 @@ def main():
         if not ok:
             break
         frame_times = []
+        selected_frame_i = source_frame_i
+        source_frame_i += 1
+        if selected_frame_i % args.speedup:
+            continue
         for camera in live.CAMERAS:
             rows = indices[camera]
-            j = min(frame_i, len(rows) - 1)
+            j = min(selected_frame_i, len(rows) - 1)
             frame_times.append(float(rows[j]["read_unix_ns"]) * 1e-9)
-        frame_i += 1
         t = float(np.median(frame_times))
         if t < clip_start:
             continue
@@ -330,8 +352,9 @@ def main():
         if state is not None:
             force = state["force"]
             state_source = state["source"]
-            gripper = live.gripper_meshes_world(
-                robot, state["q"], T_world_robot, gripper_hulls)
+            if robot is not None:
+                gripper = live.gripper_meshes_world(
+                    robot, state["q"], T_world_robot, gripper_hulls)
 
         metrics = None
         for panel, camera in enumerate(live.CAMERAS):
@@ -349,15 +372,16 @@ def main():
                 (235, 240, 245), 2)
 
         live.translucent_bar(frame, 0, 72, .78)
-        live.translucent_bar(frame, height - 174, height, .82)
+        live.translucent_bar(frame, height - 226, height, .82)
         stage_index, stage = stage_at(t, xy_report, axis_report)
         put(frame, stage, (24, 47), .88, (255, 255, 255), 2)
         put(frame, "key", (585, 43), .48, (255, 255, 0), 2)
         put(frame, "socket", (655, 43), .48, (255, 0, 255), 2)
         put(frame, "target/axis", (760, 43), .48, (40, 230, 80), 2)
-        put(frame, "Robotiq mesh FK", (910, 43), .48, (0, 165, 255), 2)
+        if args.show_gripper:
+            put(frame, "Robotiq mesh FK", (910, 43), .48, (0, 165, 255), 2)
         put(frame, "residual", (1055, 43), .48, (30, 30, 255), 2)
-        put(frame, f"natural speed  |  correction t = {t-clip_start:04.1f} s",
+        put(frame, f"{args.speedup}x  |  correction t = {t-clip_start:04.1f} s",
             (1450, 45), .55, (210, 220, 230), 2)
 
         if metrics is None:
@@ -372,14 +396,16 @@ def main():
                 f"dY {1000*tip_socket[1]:+.2f} mm  |  "
                 f"rho {1000*np.linalg.norm(tip_socket[:2]):.2f} mm  |  "
                 f"tilt {tilt:.2f} deg")
-        put(frame, residual_text, (24, height - 132), .68,
+        put(frame, residual_text, (24, height - 190), .68,
             (255, 255, 255), 2)
         score = "unavailable" if tracked is None else f"{float(tracked['score']):.3f}"
         force_text = "unavailable" if not np.isfinite(force) else f"{force:.1f} N"
-        put(frame, f"MV-GoTrack {score}  |  Robotiq FK {state_source}  |  FR3 |F| {force_text}",
-            (24, height - 98), .55, (215, 225, 235), 2)
+        state_label = (f"Robotiq FK {state_source}" if args.show_gripper else
+                       f"FR3 state {state_source}")
+        put(frame, f"MV-GoTrack {score}  |  {state_label}  |  FR3 |F| {force_text}",
+            (24, height - 156), .55, (215, 225, 235), 2)
 
-        if stage_index <= 2:
+        if stage_index <= 2 or axis_report is None:
             cmd = 1000. * np.asarray(xy_report["increment_socket_m"], float)
             measured = 1000. * np.asarray(
                 xy_report["measured_increment_socket_m"], float)
@@ -392,20 +418,15 @@ def main():
                 axis_report["measured_rotvec_socket_rad"][:2], float))
             detail = (f"axis command ({cmd[0]:+.2f}, {cmd[1]:+.2f}) deg  ->  "
                       f"measured FK ({measured[0]:+.2f}, {measured[1]:+.2f}) deg")
-        put(frame, detail, (24, height - 64), .56, (80, 220, 255), 2)
+        put(frame, detail, (24, height - 122), .56, (80, 220, 255), 2)
         put(frame, (f"SAVED OBS 1  rho {initial_r:.2f} mm / tilt {initial_tilt:.2f} deg"
-                    f"    ->    OBS 3  rho {final_r:.2f} mm / tilt {final_tilt:.2f} deg"),
-            (24, height - 30), .55, (120, 255, 160), 2)
+                    f"    ->    OBS {len(observations)}  rho {final_r:.2f} mm / tilt {final_tilt:.2f} deg"),
+            (24, height - 88), .55, (120, 255, 160), 2)
         draw_xy_inset(frame, current_tip, tip_history, saved_tips)
 
-        # Five-part timeline, with the active stage highlighted.
-        names = ("MEASURE", "XY MOVE", "RE-OBSERVE", "AXIS MOVE", "VERIFY")
-        bar_y0, bar_y1 = height - 12, height - 2
-        segment = width / len(names)
-        for i, name in enumerate(names):
-            x0, x1 = int(i * segment), int((i + 1) * segment) - 3
-            color = (70, 200, 255) if i == stage_index else (70, 80, 90)
-            cv2.rectangle(frame, (x0, bar_y0), (x1, bar_y1), color, -1)
+        live.draw_pipeline_stage_bar(
+            frame, live.pipeline_stage_index(t, args.attempt_root),
+            height - 52, height)
         writer.write(frame)
         written += 1
 
@@ -413,6 +434,8 @@ def main():
     writer.release()
     print(json.dumps({"output": str(args.output), "frames": written,
                       "fps": fps, "duration_s": written / fps,
+                      "source_frames_read": source_frame_i,
+                      "speedup": args.speedup,
                       "clip_start_unix_s": clip_start,
                       "clip_end_unix_s": clip_end,
                       "crops": crops}, indent=2))
