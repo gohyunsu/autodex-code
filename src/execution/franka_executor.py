@@ -905,21 +905,15 @@ class FrankaExecutor:
         idx = 0.0                                       # float reference index into traj
         k_arm = 0                                       # index the ARM has actually reached
         # A held-object motion is capped independently of endpoint distance.
-        # For a free hand, the 30--15 cm profile may reduce the final motion to
-        # the shared object-safety scale. Size the progress guard for
-        # the slowest valid rate in either case.
         held_cap = self.object_safety_speed_scale if self._holding_object else None
-        min_effective_speed = (
-            min(speed, held_cap) if held_cap is not None else
-            speed * (self.object_safety_speed_scale if slow_targets else 1.0)
-        )
-        base_d_idx = speed * self.ctrl_dt / self.traj_dt
-        max_ticks = int(20 * n / max(
-            min_effective_speed * self.ctrl_dt / self.traj_dt, 1e-3)) + 500
-        # WALL-CLOCK cap. max_ticks alone is not a usable bound: n is the length
-        # of the cuRobo INTERPOLATED traj (thousands of waypoints), so 20*n ticks
-        # is tens of minutes of silent spinning if the arm crawls but never stops
-        # (the stall check only fires when the reference stops advancing).
+        # The hard wall-clock bound and the independent no-progress detector
+        # are the two meaningful termination conditions.  A third limit based
+        # on interpolated waypoint count used to reject valid, slowly tracked
+        # return paths even while their reference was still advancing.  That
+        # happened after release when a 116-point clear-view path progressed
+        # continuously at 1--2 points/s but hit the synthetic tick budget at
+        # waypoint 65.  Let the measured progress run until completion or the
+        # existing wall-clock/stall bound instead.
         t_start = time.time()
         deadline = t_start + self.follow_timeout_s
         t_last_print = t_start
@@ -939,7 +933,7 @@ class FrankaExecutor:
             print(f"[franka] held-object speed cap: {held_cap:.2f}x", flush=True)
         try:
             last_tick_started = None
-            while ticks < max_ticks:
+            while True:
                 ticks += 1
                 tick_started = time.monotonic()
                 tick_dt = (self.ctrl_dt if last_tick_started is None else
@@ -1101,8 +1095,6 @@ class FrankaExecutor:
                 # silently slows both near-object and held-object motion.
                 time.sleep(max(0.0, self.ctrl_dt -
                                (time.monotonic() - tick_started)))
-            else:
-                incomplete_reason = "tick budget exhausted"
         finally:
             print(f"  [follow] loop exit at ref {int(idx)}/{n} "
                   f"({time.time() - t_start:.1f}s) — decelerating", flush=True)

@@ -177,9 +177,9 @@ def test_incomplete_stream_stops_without_final_hand_or_arm_command():
         try:
             executor(exhausted, ctrl_dt=.001)._follow(path, hand)
         except RuntimeError as exc:
-            assert "tick budget exhausted" in str(exc)
+            assert "stalled reference" in str(exc)
         else:
-            raise AssertionError("exhausted stream was treated as complete")
+            raise AssertionError("nonprogressing stream was treated as complete")
         finally:
             module.advance_reference_index = original_advance
         assert exhausted.stops == 1
