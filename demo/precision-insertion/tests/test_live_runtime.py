@@ -117,7 +117,7 @@ def test_default_exp_path_uses_independent_project_runs(monkeypatch, tmp_path):
                                            "gap_mm": 20}}), encoding="utf-8")
     project = tmp_path / "precision_insertion"
     monkeypatch.delenv("PRECISION_RUN_OUTPUT_ROOT", raising=False)
-    monkeypatch.setenv("PRECISION_NAS_PROJECT_ROOT", str(project))
+    monkeypatch.setenv("PRECISION_LOCAL_PROJECT_ROOT", str(project))
     output = run_live.default_run_output(tmp_path / "launch.json",
                                          "precision-insertion")
     assert output.parent.parent == (

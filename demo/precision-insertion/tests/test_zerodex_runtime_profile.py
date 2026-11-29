@@ -37,5 +37,29 @@ def test_machine_profile_keeps_live_outputs_local(tmp_path):
     assert completed.stdout.splitlines() == [
         str(project / "runs/zerodex_capture4"),
         str(project / "runs/zerodex_capture4/_recording_receipts"),
-        str(project / "development/zerodex_capture4"),
+        str(project / "local_runtime/development/zerodex_capture4"),
+    ]
+
+
+def test_machine_profile_never_falls_back_to_nas_for_live_inputs(tmp_path):
+    demo = Path(__file__).resolve().parents[1]
+    profile = demo / "config/zerodex_capture4.env.sh"
+    command = (
+        f"source {profile}; "
+        "printf '%s\n%s\n%s\n%s\n' \"$PRECISION_SHARED_ROOT\" "
+        "\"$PRECISION_SAM_CHECKPOINT\" \"$PRECISION_VLM_MODEL_ID\" "
+        "\"$PRECISION_REQUIRE_LOCAL_RUNTIME_INPUTS:$PRECISION_REQUIRE_LOCAL_RUNTIME_WRITES\"")
+    environment = {**os.environ, "HOME": str(tmp_path)}
+    for name in ("PRECISION_SHARED_ROOT", "PRECISION_SAM_CHECKPOINT",
+                 "PRECISION_VLM_MODEL_ID", "PRECISION_LOCAL_PROJECT_ROOT"):
+        environment.pop(name, None)
+    completed = subprocess.run(
+        ["bash", "-c", command], env=environment,
+        check=True, capture_output=True, text=True)
+    project = tmp_path / "precision_insertion_project"
+    assert completed.stdout.splitlines() == [
+        str(project / "runtime/active_shared_data"),
+        str(project / "cache/models/sam3.pt"),
+        str(project / "cache/models/Qwen3-VL-2B-Instruct"),
+        "1:1",
     ]

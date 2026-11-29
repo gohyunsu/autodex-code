@@ -99,6 +99,19 @@ def local_project_root(value: str | Path | None = None) -> Path:
     return Path(selected).expanduser()
 
 
+def path_is_on_nas(
+    value: str | Path,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    """Return whether a resolved path is below the configured NAS mount."""
+    values = os.environ if environ is None else environ
+    path = Path(value).expanduser().resolve(strict=False)
+    mount = Path(values.get(
+        "PRECISION_NAS_MOUNT_ROOT", "/mnt/paradex2"
+    )).expanduser().resolve(strict=False)
+    return path == mount or mount in path.parents
+
+
 def capture4_project_root(value: str | Path | None = None) -> Path:
     """Return capture4's view of the same project namespace."""
     selected = (value if value is not None else

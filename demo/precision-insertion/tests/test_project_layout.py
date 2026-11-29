@@ -4,8 +4,8 @@ from pathlib import Path
 
 from precision_insertion.project_layout import (
     capture4_project_root, map_main_project_path_to_capture4,
-    local_project_root, nas_project_root, runtime_json_namespace_report,
-    runtime_namespace_report,
+    local_project_root, nas_project_root, path_is_on_nas,
+    runtime_json_namespace_report, runtime_namespace_report,
 )
 
 
@@ -25,6 +25,12 @@ def test_unrelated_path_is_not_rewritten():
     assert map_main_project_path_to_capture4(
         source, main_root="/main/project",
         capture_root="/capture/project") == source
+
+
+def test_nas_path_classification_resolves_mount(monkeypatch):
+    monkeypatch.setenv("PRECISION_NAS_MOUNT_ROOT", "/mnt/paradex2")
+    assert path_is_on_nas("/mnt/paradex2/hyunsu/run") is True
+    assert path_is_on_nas("/home/hyunsu/precision_insertion_project/run") is False
 
 
 def test_runtime_namespace_reports_only_nas_paths_outside_hyunsu():

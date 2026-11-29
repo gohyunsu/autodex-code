@@ -191,6 +191,29 @@ def test_zerodex_profile_rejects_only_nas_paths_outside_hyunsu(tmp_path):
     assert "active cylindrical recipient stage is missing" in allowed.stderr
 
 
+def test_live_profile_rejects_nas_episode_output(tmp_path):
+    demo = Path(__file__).resolve().parents[1]
+    root = demo.parents[1]
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    for name in ("launch.json", "recipient_gap20_endpoint_catalog.json",
+                 "franka_runtime.json"):
+        (stage / name).write_text("{}\n", encoding="utf-8")
+    completed = subprocess.run(
+        ["bash", str(demo / "run_robot_pc.sh"), "--run"],
+        env={
+            **os.environ, "PRECISION_REPO_ROOT": str(root),
+            "PRECISION_STAGE_ROOT": str(stage),
+            "PRECISION_CHECK_PY": sys.executable,
+            "PRECISION_PLANNER_PY": sys.executable,
+            "PRECISION_SCENE_MODE": "charuco_board",
+            "PRECISION_REQUIRE_LOCAL_RUNTIME_WRITES": "1",
+            "PRECISION_RUN_OUTPUT_ROOT": "/mnt/paradex2/hyunsu/live-run",
+        }, capture_output=True, text=True)
+    assert completed.returncode == 2
+    assert "runtime_output must be local" in completed.stderr
+
+
 def test_zerodex_launcher_rejects_legacy_local_asset_override(tmp_path):
     demo = Path(__file__).resolve().parents[1]
     root = demo.parents[1]

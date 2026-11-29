@@ -46,3 +46,20 @@ precision_require_independent_runtime_path() {
     esac
   done
 }
+
+precision_require_local_runtime_path() {
+  local label=$1
+  local value=${2:-}
+  [[ -z $value ]] && return 0
+
+  local mount_root=${PRECISION_NAS_MOUNT_ROOT:-/mnt/paradex2}
+  local resolved mount
+  resolved=$(realpath -m -- "$value")
+  mount=$(realpath -m -- "$mount_root")
+  case "$resolved" in
+    "$mount"|"$mount"/*)
+      echo "$label must be local during a live ZeroDex run: $resolved" >&2
+      return 2
+      ;;
+  esac
+}

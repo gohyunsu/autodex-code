@@ -32,6 +32,17 @@ for precision_path_var in \
     "$precision_path_var" "${!precision_path_var:-}"
 done
 unset precision_path_var
+for precision_path_var in \
+  PRECISION_LOCAL_PROJECT_ROOT PRECISION_SHARED_ROOT PRECISION_STAGE_ROOT \
+  PRECISION_RUN_OUTPUT_ROOT PRECISION_RECORDING_RECEIPT_ROOT \
+  PRECISION_DEV_ROOT PRECISION_TIMING_LOCAL_ROOT \
+  PRECISION_RECORDING_TRIGGER_ROOT PRECISION_SAM_CHECKPOINT \
+  PRECISION_VLM_MODEL_ID PRECISION_TABLE_PLANE_CONFIG \
+  PRECISION_CALIB_DIR PRECISION_C2R_NPY; do
+  precision_require_local_runtime_path \
+    "$precision_path_var" "${!precision_path_var:-}"
+done
+unset precision_path_var
 export PRECISION_GAP_MM=${PRECISION_GAP_MM:-5}
 export PRECISION_SCENE_MODE=${PRECISION_SCENE_MODE:-board_free}
 # A single calibrated RGB-D FoundPose view already yields a full key pose.
@@ -87,6 +98,22 @@ if [[ ${1:-} == --camera-only ]]; then
       camera_only_has_output=1
     fi
   done
+  if [[ $camera_only_has_output -eq 1 ]]; then
+    camera_only_output=
+    camera_only_previous=
+    for camera_only_arg in "$@"; do
+      if [[ $camera_only_previous == --output-dir ]]; then
+        camera_only_output=$camera_only_arg
+        break
+      fi
+      case "$camera_only_arg" in
+        --output-dir=*) camera_only_output=${camera_only_arg#--output-dir=} ; break ;;
+      esac
+      camera_only_previous=$camera_only_arg
+    done
+    precision_require_local_runtime_path --output-dir "$camera_only_output"
+    unset camera_only_output camera_only_previous
+  fi
   if [[ $camera_only_has_output -eq 0 ]]; then
     run_tag="$(date +%Y%m%d_%H%M%S_%N)_$$"
     camera_only_args+=(--output-dir "$PRECISION_DEV_ROOT/camera_only/$run_tag")

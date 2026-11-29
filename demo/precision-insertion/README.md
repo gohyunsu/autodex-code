@@ -126,10 +126,18 @@ needs the existing path-audit limits and is not a measured key-depth test.
 The ZeroDex profile writes live launch controls, attempt PNG/JSON/NPZ,
 timing outputs, and recording receipts under
 `$PRECISION_LOCAL_PROJECT_ROOT/runs/zerodex_capture4` by default. Capture4
-video remains on capture4 local SSD until explicit post-run collection. Static
-runtime assets fall back to the NAS read-only tree only when no complete local
-restored runtime is present; a complete local `active_shared_data` restore is
-selected automatically. No per-attempt evidence write targets NAS by default.
+video remains on capture4 local SSD until explicit post-run collection. Live
+execution has no NAS fallback: launch, calibration, candidates, meshes, SAM,
+Qwen and mutable output must all resolve locally. Prepare or refresh the small
+runtime snapshot before an experiment with:
+
+```bash
+/home/hyunsu/.venvs/precision-vlm/bin/python \
+  demo/precision-insertion/materialize_zerodex_local_runtime.py
+```
+
+NAS access is then limited to this explicit preparation command and the
+separate post-run uploader; it is absent from the camera/robot action path.
 
 In manual-label experiments, the live handler additionally records
 `tip_entry_success` before the final task outcome. It asks whether the tip

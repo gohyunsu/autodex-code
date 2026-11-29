@@ -103,6 +103,24 @@ precision_require_allowed_nas_path PRECISION_CALIB_DIR "$CALIB_DIR"
 precision_require_allowed_nas_path PRECISION_C2R_NPY "$C2R_NPY"
 precision_require_allowed_nas_path PRECISION_TABLE_PLANE_CONFIG \
   "$TABLE_PLANE_CONFIG"
+if [[ ${PRECISION_REQUIRE_LOCAL_RUNTIME_INPUTS:-0} == 1 ]]; then
+  for precision_input in \
+    "$STAGE" "$LAUNCH_TEMPLATE" "$CATALOG" "$ROBOT" \
+    "${PRECISION_REUSE_SESSION_EVIDENCE:-}" "$CALIB_DIR" "$C2R_NPY" \
+    "$TABLE_PLANE_CONFIG"; do
+    precision_require_local_runtime_path runtime_input "$precision_input"
+  done
+  unset precision_input
+fi
+if [[ ${PRECISION_REQUIRE_LOCAL_RUNTIME_WRITES:-0} == 1 ]]; then
+  for precision_output in \
+    "$RUN_OUTPUT_ROOT" "${PRECISION_RECORDING_RECEIPT_ROOT:-}" \
+    "${PRECISION_TIMING_LOCAL_ROOT:-}" \
+    "${PRECISION_RECORDING_TRIGGER_ROOT:-}"; do
+    precision_require_local_runtime_path runtime_output "$precision_output"
+  done
+  unset precision_output
+fi
 for required in "$LAUNCH_TEMPLATE" "$CATALOG" "$ROBOT"; do
   if [[ ! -f "$required" ]]; then
     echo "active recipient-stage input is missing: $required" >&2
@@ -297,6 +315,9 @@ if [[ -n ${PRECISION_REUSE_SESSION_EVIDENCE:-} ]]; then
 fi
 if [[ ${PRECISION_KEY_ALREADY_PLACED:-0} == 1 ]]; then
   EXTRA_ARGS+=(--key-already-placed)
+fi
+if [[ ${PRECISION_EXTRACT_AFTER_SUCCESS:-0} == 1 ]]; then
+  EXTRA_ARGS+=(--extract-after-success)
 fi
 if [[ -n ${PRECISION_INITIAL_CANDIDATE:-} ]]; then
   EXTRA_ARGS+=(--initial-candidate "$PRECISION_INITIAL_CANDIDATE")

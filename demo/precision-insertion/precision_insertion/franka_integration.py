@@ -36,12 +36,13 @@ from .stock_force_insertion import FrankaForceStopInsertionAdapter
 from .stock_failed_return import StockFailedReturnRecorder
 from .stock_repose_execution import StockReposeExecutor
 from .stock_socket_release import StockSocketRelease
+from .successful_key_extraction import StockSuccessfulKeyExtraction
 from .corrected_hold_recovery import StockCorrectedHoldRecovery
 from .live_runtime import LiveRuntimeIntegration, RunLiveOptions
 from .labeling import terminal_label_provider
 from .distributed_qwen import DistributedQwenBackend
 from .observer import MotionOnlyNoLabelBackend, load_vlm_backend
-from .project_layout import local_project_root, nas_project_root
+from .project_layout import local_project_root
 from .runtime_assembly import assemble_live_components
 from .timing_profile import timed
 from .raw_camera_capture import RawCameraCapture
@@ -80,9 +81,6 @@ def _sam_runtime_paths() -> tuple[Path, Path]:
     checkpoint_value = os.environ.get("PRECISION_SAM_CHECKPOINT")
     if checkpoint_value is None:
         checkpoint = local_project_root() / "cache/models/sam3.pt"
-        if not checkpoint.is_file():
-            checkpoint = (nas_project_root() /
-                          "assets/shared_data/AutoDex/weights/sam3/sam3.pt")
     else:
         checkpoint = Path(checkpoint_value)
     python = python.expanduser()
@@ -308,6 +306,7 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
     sam_load_pool = None
     sam_segmentor = None
     mvgotrack_runtime = None
+    successful_extraction = None
     sam_log = (options.run_output_dir.parent /
                f".{options.run_output_dir.name}.sam_roi_worker.{uuid4().hex}.stderr.log"
                if sam_paths is not None else None)
@@ -404,6 +403,7 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
             context.run, preload_local_backend)
 
     def components(live):
+        nonlocal successful_extraction
         nonlocal mvgotrack_runtime
         with timed("startup.robot_pc_stage_factory", phase="startup"):
             parameters = build_stages(core, live, options)
@@ -457,12 +457,10 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
             family=family,
             retain_original=retain_original_value == "1")
         if family == "cylinder" and "retry" in stages:
-            # MV-GoTrack is a live held-object estimator.  After release it is
-            # no longer the failed-trial image estimator; keep that existing
-            # path on its VLM implementation.
-            stages["retry"]["xy_estimator"] = (
-                "vlm" if options.xy_estimator == "mvgotrack" else
-                options.xy_estimator)
+            # The pre-insertion MV-GoTrack pose and every executed correction
+            # are saved before release. Reuse that bound evidence for the next
+            # pickup instead of changing estimators after a failed stroke.
+            stages["retry"]["xy_estimator"] = options.xy_estimator
             if sam_segmentor is not None:
                 stages["retry"]["sam_segmentor"] = sam_segmentor
         if family == "cylinder" and "task" in stages:
@@ -545,10 +543,22 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
                 release_limits = (stages.get("held_return", {}).get("limits")
                                   or shared.get("limits"))
                 if release_limits is not None:
-                    stages["task"]["release_and_clear"] = StockSocketRelease(
-                        executor=core.executor, planner=core.planner,
-                        read_state=core.read_state,
-                        path_limits=release_limits)
+                    if options.extract_after_success:
+                        successful_extraction = StockSuccessfulKeyExtraction(
+                            executor=core.executor, planner=core.planner,
+                            read_state=core.read_state,
+                            path_limits=release_limits)
+                    release_kwargs = {
+                        "executor": core.executor,
+                        "planner": core.planner,
+                        "read_state": core.read_state,
+                        "path_limits": release_limits,
+                    }
+                    if successful_extraction is not None:
+                        release_kwargs["successful_extraction"] = (
+                            successful_extraction)
+                    stages["task"]["release_and_clear"] = (
+                        StockSocketRelease(**release_kwargs))
         if (family == "cylinder" and "held_return" in stages and
                 "record_execution" not in stages["held_return"]):
             stages["held_return"]["record_execution"] = (
@@ -723,6 +733,13 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
         warmup_future = warmup_pool.submit(context.run, prewarm)
         return warmup_future
 
+    def after_success(live, result):
+        if successful_extraction is None:
+            raise RuntimeError(
+                "successful extraction was requested but not prepared")
+        return successful_extraction.execute(
+            live=live, runner=live.opened.runner, result=result)
+
     return LiveRuntimeIntegration(
         core.clear_view, components, close,
         begin_fixed_world_warmup=(
@@ -733,5 +750,6 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
             begin_pre_socket_warmup
             if (os.environ.get("PRECISION_PREWARM_FIXED_WORLD") == "1" and
                 options.launch_snapshot is not None) else None),
+        after_success=(after_success if options.extract_after_success else None),
         key_capture_overlaps_warmup=(
             os.environ.get("PRECISION_PREWARM_FIXED_WORLD") == "1"))

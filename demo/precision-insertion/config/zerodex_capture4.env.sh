@@ -16,6 +16,8 @@ export PRECISION_NAS_MOUNT_ROOT=/mnt/paradex2
 export PRECISION_ALLOWED_NAS_ROOT=/mnt/paradex2/hyunsu
 export PRECISION_LEGACY_ASSET_ROOTS=${PRECISION_LEGACY_ASSET_ROOTS:-$HOME/shared_data/AutoDex:/home/robot/shared_data/AutoDex:$HOME/NAS-ParaDex2/AutoDex}
 export PRECISION_NAS_PROJECT_ROOT=${PRECISION_NAS_PROJECT_ROOT:-/mnt/paradex2/hyunsu/precision_insertion}
+export PRECISION_REQUIRE_LOCAL_RUNTIME_INPUTS=1
+export PRECISION_REQUIRE_LOCAL_RUNTIME_WRITES=1
 source "$precision_profile_dir/zerodex_capture4_calibration.env.sh"
 # The support plane was measured once with the temporary ChArUco board.  Live
 # board-free sessions consume the saved plane and do not require the board to
@@ -23,18 +25,11 @@ source "$precision_profile_dir/zerodex_capture4_calibration.env.sh"
 # profile wrapper and a directly sourced run_robot_pc.sh resolve the same
 # measured surface.
 export PRECISION_TABLE_PLANE_CONFIG=${PRECISION_TABLE_PLANE_CONFIG:-$PRECISION_LOCAL_PROJECT_ROOT/calibration/table_plane/current/table_plane.json}
-# Prefer a complete one-time local restore when present. Until then, read the
-# immutable runtime assets from NAS; live run outputs below are always local
-# by default so PNG/JSON/NPZ persistence cannot stall robot feedback.
+# Live execution never falls back to NAS. Materialize the immutable runtime
+# once with materialize_zerodex_local_runtime.py; NAS is only a source for that
+# explicit preparation step and for a separate post-run upload.
 precision_local_shared="$PRECISION_LOCAL_PROJECT_ROOT/runtime/active_shared_data"
-precision_nas_shared="$PRECISION_NAS_PROJECT_ROOT/runtime/active_shared_data"
-if [[ -f "$precision_local_shared/AutoDex/precision_insertion/zerodex_capture4/launch.json" && \
-      -d "$precision_local_shared/object_processing/precision_key_cylinder_r15_h80" ]]; then
-  precision_default_shared=$precision_local_shared
-else
-  precision_default_shared=$precision_nas_shared
-fi
-export PRECISION_SHARED_ROOT=${PRECISION_SHARED_ROOT:-$precision_default_shared}
+export PRECISION_SHARED_ROOT=${PRECISION_SHARED_ROOT:-$precision_local_shared}
 # The AutoDex directory name inside this project is the v8 asset schema.
 # This profile never reads or writes the old ~/shared_data/AutoDex tree.
 export PRECISION_STAGE_ROOT=${PRECISION_STAGE_ROOT:-$PRECISION_SHARED_ROOT/AutoDex/precision_insertion/zerodex_capture4}
@@ -48,8 +43,12 @@ export PRECISION_PARADEX_ROOT=${PRECISION_PARADEX_ROOT:-$HOME/precision_insertio
 # intentionally omit .git, and this source checkout is never added to the live
 # Python path by this profile.
 export PRECISION_PARADEX_SOURCE_REPO=${PRECISION_PARADEX_SOURCE_REPO:-$HOME/paradex}
-export PRECISION_DEV_ROOT=${PRECISION_DEV_ROOT:-$PRECISION_LOCAL_PROJECT_ROOT/development/zerodex_capture4}
+# The older development/zerodex_capture4 path on this workstation is a NAS
+# symlink. Use a distinct local-only tree so camera-only diagnostics cannot
+# silently write through that historical link.
+export PRECISION_DEV_ROOT=${PRECISION_DEV_ROOT:-$PRECISION_LOCAL_PROJECT_ROOT/local_runtime/development/zerodex_capture4}
 export PRECISION_TIMING_LOCAL_ROOT=${PRECISION_TIMING_LOCAL_ROOT:-/tmp/precision-insertion-timing}
+export PRECISION_RECORDING_TRIGGER_ROOT=${PRECISION_RECORDING_TRIGGER_ROOT:-/tmp/precision-insertion-recording}
 # Continue the human-reviewed episode collection on this rig. VLM answers are
 # still stored beside manual labels; callers can explicitly choose vlm_only.
 export PRECISION_LABEL_MODE=${PRECISION_LABEL_MODE:-manual}
@@ -94,15 +93,9 @@ export PRECISION_PLANNER_PY=${PRECISION_PLANNER_PY:-$HOME/.venvs/precision-vlm/b
 export PRECISION_CHECK_PY=${PRECISION_CHECK_PY:-$PRECISION_PLANNER_PY}
 export PRECISION_SAM_PYTHON=${PRECISION_SAM_PYTHON:-$PRECISION_PLANNER_PY}
 precision_local_sam="$HOME/precision_insertion_project/cache/models/sam3.pt"
-precision_default_sam="$PRECISION_NAS_PROJECT_ROOT/assets/shared_data/AutoDex/weights/sam3/sam3.pt"
-if [[ -f $precision_local_sam ]]; then
-  precision_default_sam=$precision_local_sam
-fi
-export PRECISION_SAM_CHECKPOINT=${PRECISION_SAM_CHECKPOINT:-$precision_default_sam}
+export PRECISION_SAM_CHECKPOINT=${PRECISION_SAM_CHECKPOINT:-$precision_local_sam}
 precision_local_qwen="$PRECISION_LOCAL_PROJECT_ROOT/cache/models/Qwen3-VL-2B-Instruct"
-if [[ -d $precision_local_qwen ]]; then
-  export PRECISION_VLM_MODEL_ID=${PRECISION_VLM_MODEL_ID:-$precision_local_qwen}
-fi
+export PRECISION_VLM_MODEL_ID=${PRECISION_VLM_MODEL_ID:-$precision_local_qwen}
 export PRECISION_FR3_INSPIRE_URDF=${PRECISION_FR3_INSPIRE_URDF:-$precision_profile_root/autodex/planner/src/curobo/content/assets/robot/fr3_inspire_description/fr3_inspire.urdf}
 export PRECISION_FR3_GRIPPER_URDF=${PRECISION_FR3_GRIPPER_URDF:-$precision_profile_root/autodex/planner/src/curobo/content/assets/robot/fr3_gripper_description/fr3_gripper.urdf}
 export PRECISION_FR3_ROBOTIQ_URDF=${PRECISION_FR3_ROBOTIQ_URDF:-$precision_profile_root/autodex/planner/src/curobo/content/assets/robot/fr3_robotiq_2f85_description/fr3_robotiq_2f85.urdf}
@@ -161,4 +154,4 @@ for precision_header_dir in cuda_runtime cusparse cublas cusolver; do
     export CPATH="$precision_include${CPATH:+:$CPATH}"
   fi
 done
-unset precision_profile_dir precision_profile_root precision_cuda_headers precision_header_dir precision_include precision_local_sam precision_default_sam precision_local_qwen precision_local_shared precision_nas_shared precision_default_shared
+unset precision_profile_dir precision_profile_root precision_cuda_headers precision_header_dir precision_include precision_local_sam precision_local_qwen precision_local_shared

@@ -356,11 +356,13 @@ pixels remain in the ordinary run evidence.
 
 The machine profile keeps all live launch controls, attempt evidence,
 timing output and recording receipts on the workstation under
-`$PRECISION_LOCAL_PROJECT_ROOT/runs/zerodex_capture4` by default. Static
-runtime assets use a complete local `active_shared_data` restore when present
-and otherwise fall back to read-only NAS assets. Capture4 keeps videos on its
-own SSD until the explicit post-run collection step. Consequently, ordinary
-per-attempt persistence does not write to NAS.
+`$PRECISION_LOCAL_PROJECT_ROOT/runs/zerodex_capture4`. Static runtime inputs
+also come only from local `active_shared_data`; there is no live NAS fallback.
+Run `materialize_zerodex_local_runtime.py` once before experiments to copy and
+rebind launch, calibration, candidates, scenes, fixtures and object meshes.
+SAM and Qwen use their local model caches. Capture4 keeps videos on its own SSD
+until the explicit post-run collection step. The launcher rejects any live
+input or mutable-output override that resolves below `/mnt/paradex2`.
 
 After closed-loop alignment, the corrected axial handoff first screens and
 plans the canonical 20 mm endpoint. If the hand/socket endpoint or sampled
@@ -667,9 +669,9 @@ accepts `PRECISION_CAPTURE4_SSH_HOST`, `PRECISION_CAPTURE4_SSH_PORT`,
 `PRECISION_CAPTURE4_HOME`, and `PRECISION_CAPTURE4_ADAPTER_DIR`. The ZeroDex
 Franka integration accepts `PRECISION_ZERODEX_FR3_FCI_IP` and
 `PRECISION_ZERODEX_DAEMON_HOST` while comparing against the measured
-clear-view record. The default SAM3 checkpoint resolves to NAS on this PC;
-its persistent worker loads it once per session. The local filesystem has
-insufficient spare capacity for a useful second 3.45 GB copy.
+clear-view record. The current ZeroDex profile requires the verified local
+SAM3 checkpoint and Qwen cache. Their persistent workers load each model once
+per session, and model startup never reads NAS.
 
 The same-trial loop records `trial.same_trial_xy_measure`, per-view
 `vlm.infer`/`sam3.roi_infer`, `trial.same_trial_xy_motion`, the fresh

@@ -43,7 +43,8 @@ from precision_insertion.live_runtime import (  # noqa: E402
 )
 from precision_insertion.config import select_mode  # noqa: E402
 from precision_insertion.project_layout import (  # noqa: E402
-    nas_project_root, runtime_json_namespace_report, runtime_namespace_report,
+    local_project_root, path_is_on_nas, runtime_json_namespace_report,
+    runtime_namespace_report,
 )
 from precision_insertion.timing_profile import (  # noqa: E402
     profile_run, timed, timing_directory,
@@ -64,7 +65,7 @@ def default_run_output(launch_config: Path, exp_name: str) -> Path:
                        record["mode"].get("gap_mm"))
     project_runs = Path(os.environ.get(
         "PRECISION_RUN_OUTPUT_ROOT",
-        str(nas_project_root() / "runs/zerodex_capture4"))).expanduser()
+        str(local_project_root() / "runs/zerodex_capture4"))).expanduser()
     object_root = project_runs / exp_name / "inspire" / mode.key_object
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     return object_root / "_pipeline_runs" / run_id
@@ -77,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--exp-name", "--exp_name", default="precision-insertion",
                         help="experiment name (default: precision-insertion)")
     parser.add_argument("--output-dir", type=Path,
-                        help="new run directory; ZeroDex profile defaults to the NAS project runs tree")
+                        help="new run directory; ZeroDex defaults to local SSD")
     parser.add_argument("--integration",
                         help="importable robot/camera module:factory")
     parser.add_argument("--preflight", action="store_true",
@@ -159,6 +160,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="use previously verified fixed-socket images and calibration")
     parser.add_argument("--key-already-placed", action="store_true",
                         help="skip the initial key-placement prompt")
+    parser.add_argument(
+        "--extract-after-success", action="store_true",
+        help="after a session_success decision, regrasp the inserted key, "
+             "return it to its original tabletop pose, and clear the cameras")
     parser.add_argument("--initial-candidate",
                         help="eligible v8 key for the first pickup plan, e.g. table/0/20237")
     parser.add_argument(
@@ -237,6 +242,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--integration is required for a live run")
     output_dir = args.output_dir or default_run_output(
         args.launch_config, args.exp_name)
+    if (os.environ.get("PRECISION_REQUIRE_LOCAL_RUNTIME_WRITES") == "1" and
+            path_is_on_nas(output_dir)):
+        parser.error(f"live output must be local, not NAS: {output_dir}")
     if args.output_dir is None:
         output_dir.parent.mkdir(parents=True, exist_ok=True)
     # ``PRECISION_SKIP_LABELING`` means the physical episode must not block on
@@ -284,6 +292,7 @@ def main(argv: list[str] | None = None) -> int:
         key_already_placed=args.key_already_placed,
         initial_preferred_candidate=initial_candidate,
         fixed_candidate=args.fixed_candidate,
+        extract_after_success=args.extract_after_success,
         excluded_candidates=tuple(excluded_candidates))
     output = options.run_output_dir.expanduser().resolve()
     report_path = output / "action_loop_result.json"
