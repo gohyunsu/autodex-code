@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from precision_insertion.calibration import SocketObservation  # noqa: E402
 from precision_insertion.board_socket_fit import (  # noqa: E402
-    fit_board_socket_body, fit_support_surface_socket_body,
+    _joint_socket_bore_rim, fit_board_socket_body,
+    fit_support_surface_socket_body,
 )
 from precision_insertion.table_surface import support_frame_from_plane  # noqa: E402
 from precision_insertion.perception_evidence import SocketCaptureEvidence  # noqa: E402
@@ -57,6 +58,46 @@ def _disk_mask_pose(E: np.ndarray, K: np.ndarray, radius: float,
     mask = np.zeros((600, 800), dtype=np.uint8)
     cv2.fillConvexPoly(mask, cv2.convexHull(pixel), 1)
     return mask.astype(bool)
+
+
+def _ring_image(E: np.ndarray, K: np.ndarray, pose: np.ndarray,
+                radius: float, height: float) -> np.ndarray:
+    angles = np.linspace(0, 2 * np.pi, 240, endpoint=False)
+    points = np.column_stack((
+        radius * np.cos(angles), radius * np.sin(angles),
+        np.full_like(angles, height), np.ones_like(angles)))
+    xyz = (E @ pose @ points.T)[:3].T
+    pixel = (K @ xyz.T).T
+    pixel = np.rint(pixel[:, :2] / pixel[:, 2, None]).astype(np.int32)
+    image = np.zeros((600, 800, 3), dtype=np.uint8)
+    cv2.polylines(image, [pixel], True, (255, 255, 255), 3, cv2.LINE_AA)
+    return image
+
+
+def test_bore_rim_joint_fit_recovers_one_shared_multiview_center():
+    K = np.array([[850, 0, 400], [0, 850, 300], [0, 0, 1.0]])
+    cameras = {
+        "left": _camera(np.array([.24, -.28, .42])),
+        "right": _camera(np.array([-.30, -.20, .40])),
+        "rear": _camera(np.array([.27, .30, .44])),
+    }
+    actual = np.eye(4)
+    actual[:2, 3] = [0.0015, -0.001]
+    images = {name: _ring_image(E, K, actual, .02, .055)
+              for name, E in cameras.items()}
+    # A strong inner key edge must not replace the socket-rim edge.
+    for name, E in cameras.items():
+        images[name] = cv2.add(
+            images[name], _ring_image(E, K, actual, .015, .055))
+    refined, report = _joint_socket_bore_rim(
+        pose_robot=np.eye(4), images_bgr=images,
+        intrinsics_undist={name: K for name in cameras},
+        extrinsics_robot_camera=cameras,
+        inner_radius=.02, outer_radius=.025, top_z=.055)
+    assert refined[:2, 3] == pytest.approx(actual[:2, 3], abs=0.0004)
+    assert report["optimized_score"] > report["initial_score"]
+    assert report["radius_is_nuisance_not_task_geometry"] is True
+    assert report["quotiented_dof"] == ["axial_yaw_Cinf"]
 
 
 @pytest.mark.parametrize("limit", [0.8, 0.0])

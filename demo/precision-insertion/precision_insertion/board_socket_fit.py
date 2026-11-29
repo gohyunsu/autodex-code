@@ -49,6 +49,24 @@ def _barrel_dimensions(raw_mesh: Path) -> tuple[float, float, float]:
     return _barrel_dimensions_from_vertices(_mesh_vertices(raw_mesh))
 
 
+def _top_annulus_dimensions_from_vertices(
+    xyz: np.ndarray,
+) -> tuple[float, float, float]:
+    """Return the metric inner/outer radii and height of the open rim."""
+    top_z = float(xyz[:, 2].max())
+    top = xyz[np.isclose(xyz[:, 2], top_z, atol=1e-6)]
+    radii = np.linalg.norm(top[:, :2], axis=1)
+    unique = np.unique(np.round(radii, decimals=7))
+    positive = unique[unique > 1e-7]
+    if len(positive) < 2:
+        raise ValueError("socket mesh top does not contain an annular opening")
+    inner = float(positive.min())
+    outer = float(positive.max())
+    if not 0 < inner < outer:
+        raise ValueError("socket mesh has invalid open-rim radii")
+    return inner, outer, top_z
+
+
 def _region_rings(radius: float, bottom: float, top: float) -> np.ndarray:
     angles = np.linspace(0, 2 * np.pi, 72, endpoint=False)
     return np.asarray([
@@ -89,6 +107,167 @@ def _region_iou(hull: np.ndarray, mask: np.ndarray,
     intersection = np.count_nonzero(silhouette & observed)
     union = np.count_nonzero(silhouette | observed)
     return float(intersection / union) if union else 0.0
+
+
+def _project_ring(
+    *, radius: float, height: float, pose_robot: np.ndarray,
+    robot_camera: np.ndarray, intrinsic: np.ndarray,
+    angles: np.ndarray,
+) -> np.ndarray:
+    points = np.column_stack((
+        radius * np.cos(angles), radius * np.sin(angles),
+        np.full_like(angles, height), np.ones_like(angles)))
+    camera = (robot_camera @ pose_robot @ points.T)[:3].T
+    if np.any(camera[:, 2] <= 0):
+        raise ValueError("socket rim is behind camera")
+    projected = (intrinsic @ camera.T).T
+    return projected[:, :2] / projected[:, 2, None]
+
+
+def _edge_distance_image(image_bgr: np.ndarray) -> np.ndarray:
+    image = np.asarray(image_bgr)
+    if (image.dtype != np.uint8 or image.ndim != 3 or
+            image.shape[2] != 3 or min(image.shape[:2]) < 8):
+        raise ValueError("socket rim refinement needs uint8 BGR images")
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    gray = cv2.GaussianBlur(gray, (0, 0), 1.2)
+    edges = cv2.Canny(gray, 25, 75, L2gradient=True)
+    return cv2.distanceTransform(255 - edges, cv2.DIST_L2, 3)
+
+
+def _sample_image(image: np.ndarray, pixels: np.ndarray) -> np.ndarray:
+    x = pixels[:, 0].astype(np.float32)[None, :]
+    y = pixels[:, 1].astype(np.float32)[None, :]
+    return cv2.remap(
+        image, x, y, interpolation=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_CONSTANT, borderValue=0).reshape(-1)
+
+
+def _joint_socket_bore_rim(
+    *, pose_robot: np.ndarray, images_bgr: Mapping[str, np.ndarray],
+    intrinsics_undist: Mapping[str, np.ndarray],
+    extrinsics_robot_camera: Mapping[str, np.ndarray],
+    inner_radius: float, outer_radius: float, top_z: float,
+) -> tuple[np.ndarray, dict]:
+    """Refine one shared socket centre from the projected open-rim edge.
+
+    The outer-body mask supplies the initial metric pose.  This second fit
+    optimizes one support-plane translation against the *same* 3-D rim in all
+    calibrated images.  A small radius adjustment is a nuisance variable for
+    print/edge blur only; it is recorded and never changes task geometry.
+    Axial yaw remains absent because the circular socket is C-infinity.
+
+    This is an estimator, not an admission gate.  With a flat image objective
+    it deterministically keeps the body-fit pose.
+    """
+    cameras = sorted(images_bgr)
+    if (not cameras or set(cameras) != set(intrinsics_undist) or
+            set(cameras) != set(extrinsics_robot_camera)):
+        raise ValueError("bore-rim fit needs matching calibrated images")
+    initial = validate_se3(pose_robot, name="body-fit socket pose")
+    angles = np.linspace(0, 2 * np.pi, 240, endpoint=False)
+    views = {}
+    for camera in cameras:
+        distance = _edge_distance_image(images_bgr[camera])
+        K = np.asarray(intrinsics_undist[camera], dtype=np.float64)
+        E = validate_se3(
+            extrinsics_robot_camera[camera],
+            name=f"{camera} robot/camera")
+        outer_pixels = _project_ring(
+            radius=outer_radius, height=top_z, pose_robot=initial,
+            robot_camera=E, intrinsic=K, angles=angles)
+        if (np.any(outer_pixels[:, 0] < 0) or
+                np.any(outer_pixels[:, 0] >= distance.shape[1]) or
+                np.any(outer_pixels[:, 1] < 0) or
+                np.any(outer_pixels[:, 1] >= distance.shape[0])):
+            raise ValueError(f"socket rim leaves image in view {camera}")
+        views[camera] = (distance, K, E)
+
+    evaluations = 0
+
+    def evaluate(state: np.ndarray):
+        nonlocal evaluations
+        dx, dy, radius = map(float, state)
+        candidate = initial.copy()
+        candidate[:3, 3] += dx * initial[:3, 0] + dy * initial[:3, 1]
+        per_view = {}
+        for camera, (distance, K, E) in views.items():
+            pixels = _project_ring(
+                radius=radius, height=top_z, pose_robot=candidate,
+                robot_camera=E, intrinsic=K, angles=angles)
+            values = np.minimum(_sample_image(distance, pixels), 8.0)
+            # Chamfer distance uses the entire projected annulus.  A trimmed
+            # term preserves the visible circumference if a key or finger
+            # hides one sector without letting a single short edge dominate.
+            supported = np.sort(values)[:max(1, int(0.75 * len(values)))]
+            cost = 0.65 * np.mean(values) + 0.35 * np.mean(supported)
+            per_view[camera] = -float(cost)
+        evaluations += 1
+        return float(np.mean(list(per_view.values()))), per_view
+
+    radius_margin = min(0.003, max(0.0005, (outer_radius-inner_radius)*0.75))
+    radius_seeds = np.arange(
+        inner_radius - radius_margin,
+        inner_radius + radius_margin + 0.00025, 0.0005)
+    coarse_xy = np.arange(-0.004, 0.0041, 0.001)
+    seeds = [np.array([dx, dy, radius], dtype=np.float64)
+             for dx in coarse_xy for dy in coarse_xy
+             for radius in radius_seeds]
+    seed_results = [(evaluate(seed), seed) for seed in seeds]
+    (best_score, best_per_view), best = max(
+        seed_results, key=lambda item: item[0][0])
+    initial_score, initial_per_view = evaluate(np.array(
+        [0.0, 0.0, inner_radius], dtype=np.float64))
+
+    xy_limit = 0.004
+    radius_min = inner_radius - radius_margin
+    radius_max = inner_radius + radius_margin
+    xy_step, radius_step = 0.001, 0.0005
+    directions = np.asarray([
+        [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0],
+        [1, 1, 0], [1, -1, 0], [-1, 1, 0], [-1, -1, 0],
+        [0, 0, 1], [0, 0, -1],
+    ], dtype=np.float64)
+    directions[4:8, :2] /= np.sqrt(2.0)
+    while xy_step >= 0.0000625:
+        candidates = []
+        for direction in directions:
+            delta = direction * np.array([xy_step, xy_step, radius_step])
+            candidate = best + delta
+            if (np.max(np.abs(candidate[:2])) > xy_limit or
+                    not radius_min <= candidate[2] <= radius_max):
+                continue
+            candidates.append((evaluate(candidate), candidate))
+        if not candidates:
+            break
+        (score, per_view), state = max(
+            candidates, key=lambda item: item[0][0])
+        if score > best_score + 1e-12:
+            best_score, best_per_view, best = score, per_view, state
+        else:
+            xy_step *= 0.5
+            radius_step *= 0.5
+
+    refined = initial.copy()
+    refined[:3, 3] += (
+        best[0] * initial[:3, 0] + best[1] * initial[:3, 1])
+    return validate_se3(refined, name="bore-refined socket pose"), {
+        "method": "joint_multiview_projected_inner_rim_chamfer",
+        "camera_ids": cameras,
+        "initial_inner_radius_m": inner_radius,
+        "optimized_edge_radius_m": float(best[2]),
+        "radius_is_nuisance_not_task_geometry": True,
+        "translation_delta_socket_xy_mm": (best[:2] * 1000.0).tolist(),
+        "initial_score": initial_score,
+        "optimized_score": best_score,
+        "initial_per_view_score": initial_per_view,
+        "optimized_per_view_score": best_per_view,
+        "evaluation_count": evaluations,
+        "optimized_dof": ["socket_x", "socket_y", "visual_edge_radius"],
+        "fixed_dof": ["support_height", "support_normal_axis"],
+        "quotiented_dof": ["axial_yaw_Cinf"],
+        "scope": "pose_refinement_not_acceptance_or_task_geometry_update",
+    }
 
 
 def _joint_socket_xy(
@@ -199,6 +378,7 @@ def fit_support_surface_socket_body(
     intrinsics_undist: Mapping[str, np.ndarray],
     extrinsics_camera_world: Mapping[str, np.ndarray],
     c2r: np.ndarray, support_pose_robot: np.ndarray, raw_mesh: Path,
+    images_bgr: Mapping[str, np.ndarray] | None = None,
     support_source: str = "measured_support_surface",
 ) -> tuple[np.ndarray, dict]:
     """Return world socket pose and per-view wall IoU from saved frame masks.
@@ -224,6 +404,9 @@ def fit_support_surface_socket_body(
     with timed("socket.body_mesh_dimensions", phase="socket", kind="geometry"):
         xyz = _mesh_vertices(raw_mesh)
         radius, bottom, top = _barrel_dimensions_from_vertices(xyz)
+        bore_dimensions = (
+            _top_annulus_dimensions_from_vertices(xyz)
+            if images_bgr is not None else None)
         radii = np.linalg.norm(xyz[:, :2], axis=1)
         flange_radius = float(radii.max())
         flange_vertices = xyz[np.isclose(radii, flange_radius, atol=1e-6)]
@@ -314,6 +497,31 @@ def fit_support_surface_socket_body(
         pose_robot[:3, 3] = (support[:3, 3] + optimized_xy[0] * x_axis
                              + optimized_xy[1] * y_axis)
 
+    bore_rim = None
+    if images_bgr is not None:
+        assert bore_dimensions is not None
+        bore_radius, rim_outer_radius, rim_top_z = bore_dimensions
+        if set(images_bgr) != set(masks):
+            raise ValueError("socket rim images must match socket mask views")
+        robot_camera = {
+            camera: (validate_se3(
+                extrinsics_camera_world[camera],
+                name=f"{camera} camera/world") @ world_robot)
+            for camera in sorted(masks)
+        }
+        with timed("socket.bore_rim_joint_multiview", phase="socket",
+                   kind="geometry", camera_count=len(images_bgr)):
+            pose_robot, bore_rim = _joint_socket_bore_rim(
+                pose_robot=pose_robot,
+                images_bgr=images_bgr,
+                intrinsics_undist=intrinsics_undist,
+                extrinsics_robot_camera=robot_camera,
+                inner_radius=bore_radius, outer_radius=rim_outer_radius,
+                top_z=rim_top_z)
+        delta = np.asarray(
+            bore_rim["translation_delta_socket_xy_mm"], dtype=np.float64)
+        optimized_xy = optimized_xy + delta / 1000.0
+
     per_view = {}
     for camera, mask, K, E, mask_bounds in views:
         with timed("socket.body_wall_iou", phase="socket", kind="geometry",
@@ -342,6 +550,7 @@ def fit_support_surface_socket_body(
         },
         "support_xy_m": optimized_xy.tolist(),
         "joint_multiview_optimization": joint,
+        "bore_rim_refinement": bore_rim,
     }
     return validate_se3(world_robot @ pose_robot,
                         name="support-constrained socket pose"), diagnostics
@@ -490,6 +699,7 @@ def fit_board_socket_body(
     intrinsics_undist: Mapping[str, np.ndarray],
     extrinsics_camera_world: Mapping[str, np.ndarray],
     c2r: np.ndarray, board_pose_robot: np.ndarray, raw_mesh: Path,
+    images_bgr: Mapping[str, np.ndarray] | None = None,
 ) -> tuple[np.ndarray, dict]:
     """Compatibility wrapper for the ChArUco-supported cylinder route."""
     board = validate_se3(board_pose_robot, name="measured board pose")
@@ -503,6 +713,7 @@ def fit_board_socket_body(
         masks=masks, intrinsics_undist=intrinsics_undist,
         extrinsics_camera_world=extrinsics_camera_world, c2r=c2r,
         support_pose_robot=support, raw_mesh=raw_mesh,
+        images_bgr=images_bgr,
         support_source="measured_charuco_board")
     # Preserve legacy diagnostic keys for saved AutoDex/board evidence.
     diagnostics["method"] = "board_normal_mesh_region_mask_all_view_median"

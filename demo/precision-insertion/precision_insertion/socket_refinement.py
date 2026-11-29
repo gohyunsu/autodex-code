@@ -94,6 +94,10 @@ def refine_socket_capture(
             raise ValueError("support-constrained socket fit needs C2R")
         common = dict(
             masks={camera: capture.masks[camera]["mask"] for camera in accepted},
+            images_bgr=(
+                {camera: capture.images_bgr[camera] for camera in accepted}
+                if all(camera in capture.images_bgr for camera in accepted)
+                else None),
             intrinsics_undist={camera: stock.intrinsics_undist[camera]
                                for camera in accepted},
             extrinsics_camera_world={camera: stock.extrinsics[camera]
