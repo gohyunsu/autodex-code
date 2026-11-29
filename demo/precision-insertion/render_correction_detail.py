@@ -301,6 +301,14 @@ def main():
     indices = {camera: live.read_jsonl(live.frame_index_path(
         args.frame_index_root, camera))
         for camera in live.CAMERAS}
+    episode_stage_starts = live.pipeline_stage_starts(args.attempt_root)
+    episode_start_s = next(
+        value for value in episode_stage_starts if value is not None)
+    episode_end_s = float(np.median([
+        float(indices[camera][-1]["read_unix_ns"]) * 1e-9
+        for camera in live.CAMERAS]))
+    episode_stage_durations = live.pipeline_stage_durations(
+        args.attempt_root, episode_end_s)
     robot_rows = live.load_robot_samples(args.run_root)
     robot_times = [row[0] for row in robot_rows]
     crops = compute_crops(calibration, T_world_socket, tracker_rows,
@@ -426,7 +434,9 @@ def main():
 
         live.draw_pipeline_stage_bar(
             frame, live.pipeline_stage_index(t, args.attempt_root),
-            height - 52, height)
+            height - 52, height, durations_s=episode_stage_durations,
+            progress=((t - episode_start_s) /
+                      max(episode_end_s - episode_start_s, 1e-9)))
         writer.write(frame)
         written += 1
 

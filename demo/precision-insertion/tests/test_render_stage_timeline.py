@@ -41,11 +41,19 @@ def test_stage_timeline_uses_execution_evidence_and_accepts_partial_attempt(
     assert MODULE.phase_at(20.5, tmp_path) == "CORRECTION"
     assert MODULE.phase_at(23.5, tmp_path) == "INSERTION"
     assert MODULE.phase_at(25.0, tmp_path) == "RELEASE / RETURN"
+    assert MODULE.pipeline_stage_durations(tmp_path, 30.0) == [
+        3.0, 3.0, 2.0, 2.0, 3.0, 1.0, 6.0]
 
 
 def test_stage_bar_draws_without_changing_frame_shape():
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    MODULE.draw_pipeline_stage_bar(frame, active=4)
+    durations = [16.0, 35.0, 3.0, 16.0, 13.0, 3.5, 83.0]
+    MODULE.draw_pipeline_stage_bar(
+        frame, active=4, durations_s=durations, progress=.52)
     assert frame.shape == (1080, 1920, 3)
     assert np.any(frame[-48:] != 0)
-
+    # The 35-second lift segment must be wider than the 3-second transfer.
+    total = sum(durations)
+    lift_width = 1920 * durations[1] / total
+    transfer_width = 1920 * durations[2] / total
+    assert lift_width > transfer_width

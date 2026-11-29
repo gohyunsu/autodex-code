@@ -222,13 +222,39 @@ def pipeline_stage_index(t: float, attempt: Path) -> int:
     return active
 
 
+def pipeline_stage_durations(attempt: Path, episode_end_s: float) -> list[float]:
+    """Return observed wall-clock duration for every pipeline stage.
+
+    Boundaries come from :func:`pipeline_stage_starts`; the final segment ends
+    at the last recorded camera frame.  A stage that did not execute has zero
+    duration instead of receiving an arbitrary equal-width placeholder.
+    """
+    starts = pipeline_stage_starts(attempt)
+    finite = [value for value in starts if value is not None]
+    if not finite or not np.isfinite(episode_end_s):
+        return [0.0] * len(PIPELINE_STAGES)
+    if episode_end_s < finite[-1]:
+        raise ValueError("episode end precedes the final executed stage")
+    durations = []
+    for index, start in enumerate(starts):
+        if start is None:
+            durations.append(0.0)
+            continue
+        following = next((value for value in starts[index + 1:]
+                          if value is not None), episode_end_s)
+        durations.append(max(0.0, float(following) - float(start)))
+    return durations
+
+
 def phase_at(t: float, attempt: Path) -> str:
     return PIPELINE_STAGES[pipeline_stage_index(t, attempt)][0]
 
 
 def draw_pipeline_stage_bar(image: np.ndarray, active: int,
                             y0: int | None = None,
-                            y1: int | None = None) -> None:
+                            y1: int | None = None, *,
+                            durations_s: list[float] | None = None,
+                            progress: float | None = None) -> None:
     """Draw a labeled, colored pipeline bar with past/current/future state."""
     height, width = image.shape[:2]
     y0 = height - 48 if y0 is None else int(y0)
@@ -239,10 +265,21 @@ def draw_pipeline_stage_bar(image: np.ndarray, active: int,
     cv2.rectangle(overlay, (0, y0), (width, y1), (7, 10, 15), -1)
     cv2.addWeighted(overlay, .88, image, .12, 0., image)
     gap = 4
-    segment = width / len(PIPELINE_STAGES)
+    if durations_s is None:
+        weights = np.ones(len(PIPELINE_STAGES), dtype=float)
+    else:
+        weights = np.asarray(durations_s, dtype=float)
+        if (weights.shape != (len(PIPELINE_STAGES),) or
+                not np.isfinite(weights).all() or np.any(weights < 0) or
+                float(weights.sum()) <= 0):
+            raise ValueError("stage durations must be finite nonnegative values")
+    edges = np.rint(np.r_[0.0, np.cumsum(weights) / weights.sum() * width]
+                    ).astype(int)
     for index, (label, color) in enumerate(PIPELINE_STAGES):
-        left = int(index * segment) + gap // 2
-        right = int((index + 1) * segment) - gap // 2
+        left = int(edges[index]) + gap // 2
+        right = int(edges[index + 1]) - gap // 2
+        if right <= left:
+            continue
         if index < active:
             fill = tuple(int(.52 * channel) for channel in color)
         elif index == active:
@@ -256,12 +293,20 @@ def draw_pipeline_stage_bar(image: np.ndarray, active: int,
         font_scale = .39 if len(label) < 14 else .34
         (text_width, text_height), _ = cv2.getTextSize(
             label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)
+        if text_width + 8 > right - left:
+            continue
         text_x = left + max(4, (right - left - text_width) // 2)
         text_y = y0 + (y1 - y0 + text_height) // 2
         cv2.putText(image, label, (text_x, text_y),
                     cv2.FONT_HERSHEY_SIMPLEX, font_scale,
                     (250, 250, 250) if index <= active else (155, 160, 168),
                     1, cv2.LINE_AA)
+    if progress is not None:
+        if not np.isfinite(progress):
+            raise ValueError("pipeline progress must be finite")
+        marker_x = int(np.clip(progress, 0.0, 1.0) * (width - 1))
+        cv2.line(image, (marker_x, y0), (marker_x, y1 - 1),
+                 (255, 255, 255), 2, cv2.LINE_AA)
 
 
 def draw_socket(image, camera, panel, T_world_socket, calibration):
@@ -390,6 +435,14 @@ def main():
 
     indices = {camera: read_jsonl(frame_index_path(
         args.frame_index_root, camera)) for camera in CAMERAS}
+    episode_stage_starts = pipeline_stage_starts(args.attempt_root)
+    episode_start_s = next(
+        value for value in episode_stage_starts if value is not None)
+    episode_end_s = float(np.median([
+        float(indices[camera][-1]["read_unix_ns"]) * 1e-9
+        for camera in CAMERAS]))
+    episode_stage_durations = pipeline_stage_durations(
+        args.attempt_root, episode_end_s)
     robot_rows = load_robot_samples(args.run_root)
     pickup = read_optional_json(args.attempt_root / "pickup_execution.json")
     trial_npz = args.run_root / "trial_preflights/0000/planned_trajectories.npz"
@@ -548,7 +601,9 @@ def main():
                         cv2.LINE_AA)
         draw_pipeline_stage_bar(
             frame, pipeline_stage_index(t, args.attempt_root),
-            height - 48, height)
+            height - 48, height, durations_s=episode_stage_durations,
+            progress=((t - episode_start_s) /
+                      max(episode_end_s - episode_start_s, 1e-9)))
         writer.write(frame)
         written += 1
 
