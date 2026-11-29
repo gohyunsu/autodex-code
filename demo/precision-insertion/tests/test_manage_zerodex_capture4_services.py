@@ -39,6 +39,17 @@ def test_namespaced_perception_asset_root_comes_from_profile(monkeypatch):
         "precision")
 
 
+def test_precision_service_maps_fallback_capture_to_local_nvme(monkeypatch):
+    monkeypatch.setenv(
+        "PRECISION_CAPTURE4_RUNTIME_ROOT", "/home/capture4/local-precision")
+    command = services._command("precision")
+    assert (
+        "PRECISION_CAPTURE4_PROJECT_ROOT=/home/capture4/local-precision"
+        in command)
+    assert "mkdir -p /home/capture4/local-precision" in command
+    assert "/home/capture4/shared_data" not in command
+
+
 def test_sam3_auto_mode_only_changes_namespaced_precision_service(monkeypatch):
     monkeypatch.delenv("PRECISION_SAM3_BATCH", raising=False)
     assert "PRECISION_SAM3_BATCH=auto" in services._command("precision")

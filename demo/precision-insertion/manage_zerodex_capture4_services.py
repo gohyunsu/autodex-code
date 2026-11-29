@@ -180,19 +180,26 @@ def _command(kind: str, *, exposure_us: float | None = None) -> str:
     stage = Path(os.environ.get(
         "PRECISION_CAPTURE4_ASSET_ROOT",
         str(CACHE / "shared_data")))
-    capture_project = capture4_project_root()
+    # `capture4_project_root()` is the NAS view used only while explicitly
+    # materializing immutable assets.  Live fallback captures must never map
+    # into that NFS tree: the normal inline-frame path already writes on the
+    # main PC, and this local root covers the fallback path as well.
+    capture_runtime = Path(os.environ.get(
+        "PRECISION_CAPTURE4_RUNTIME_ROOT",
+        str(REMOTE / "local_runtime/main_mirror")))
     sam3_batch = os.environ.get("PRECISION_SAM3_BATCH", "auto")
     if sam3_batch not in ("auto", "0", "1"):
         raise ValueError("PRECISION_SAM3_BATCH must be auto, 0, or 1")
     # This capture4 GPU cannot execute FoundPose's DINOv2 float32 xFormers
     # attention kernel. The vendored DINOv2 uses PyTorch SDPA when disabled;
     # keep this setting local to the ZeroDex precision service, not stock.
-    return (f"exec env HF_HUB_OFFLINE=1 XFORMERS_DISABLED=1 "
+    return (f"mkdir -p {shlex.quote(str(capture_runtime))} && "
+            f"exec env HF_HUB_OFFLINE=1 XFORMERS_DISABLED=1 "
             f"HF_HOME={CACHE / 'huggingface'} TORCH_HOME={CACHE / 'torch'} "
             f"PRECISION_SAM3_BATCH={sam3_batch} AUTODEX_STOCK_ROOT={REMOTE} "
             f"PRECISION_CAPTURE_ASSET_ROOT={stage} "
             f"PRECISION_MAIN_PROJECT_ROOT={PROJECT} "
-            f"PRECISION_CAPTURE4_PROJECT_ROOT={capture_project} "
+            f"PRECISION_CAPTURE4_PROJECT_ROOT={capture_runtime} "
             f"PYTHONPATH={pythonpath} "
             f"{python} {module_root}/precision_init_daemon.py "
             "--port-mask 15006 --port-pose 15007 --port-cmd 16893")

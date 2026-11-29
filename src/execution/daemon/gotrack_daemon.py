@@ -371,8 +371,13 @@ class GoTrackDaemon:
         logger.info("[daemon] exit")
 
     def _upload_debug_crops(self) -> None:
-        """rsync local /tmp/gotrack_crops/ to NAS, then wipe local."""
+        """Optionally rsync local debug crops after tracking has stopped."""
         import os, shutil, subprocess, threading
+        if os.environ.get("PRECISION_LIVE_LOCAL_ONLY") == "1":
+            logger.info(
+                "[diag-crops] live local-only mode; retaining local crops "
+                "without NAS upload")
+            return
         local_root = "/tmp/gotrack_crops"
         if not os.path.isdir(local_root):
             return

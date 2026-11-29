@@ -358,6 +358,10 @@ The machine profile keeps all live launch controls, attempt evidence,
 timing output and recording receipts on the workstation under
 `$PRECISION_LOCAL_PROJECT_ROOT/runs/zerodex_capture4`. Static runtime inputs
 also come only from local `active_shared_data`; there is no live NAS fallback.
+The capture4 service receives a separate local
+`$PRECISION_CAPTURE4_RUNTIME_ROOT` for any non-inline capture fallback, and
+`PRECISION_LIVE_LOCAL_ONLY=1` suppresses the legacy tracker's automatic debug
+crop upload. Neither path changes perception or motion decisions.
 Run `materialize_zerodex_local_runtime.py` once before experiments to copy and
 rebind launch, calibration, candidates, scenes, fixtures and object meshes.
 SAM and Qwen use their local model caches. Capture4 keeps videos on its own SSD

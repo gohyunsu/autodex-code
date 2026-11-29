@@ -18,6 +18,10 @@ export PRECISION_LEGACY_ASSET_ROOTS=${PRECISION_LEGACY_ASSET_ROOTS:-$HOME/shared
 export PRECISION_NAS_PROJECT_ROOT=${PRECISION_NAS_PROJECT_ROOT:-/mnt/paradex2/hyunsu/precision_insertion}
 export PRECISION_REQUIRE_LOCAL_RUNTIME_INPUTS=1
 export PRECISION_REQUIRE_LOCAL_RUNTIME_WRITES=1
+# Live episodes are write-local by contract.  This flag also suppresses the
+# legacy GoTrack daemon's end-of-run debug-crop rsync; NAS publication is an
+# explicit post-run operation through upload_zerodex_recording.py.
+export PRECISION_LIVE_LOCAL_ONLY=1
 source "$precision_profile_dir/zerodex_capture4_calibration.env.sh"
 # The support plane was measured once with the temporary ChArUco board.  Live
 # board-free sessions consume the saved plane and do not require the board to
@@ -108,7 +112,11 @@ export PRECISION_CAPTURE4_IP=${PRECISION_CAPTURE4_IP:-147.46.219.136}
 export PRECISION_CAPTURE4_HOME=${PRECISION_CAPTURE4_HOME:-/home/capture4}
 export PRECISION_CAPTURE4_ADAPTER_DIR=${PRECISION_CAPTURE4_ADAPTER_DIR:-$PRECISION_CAPTURE4_HOME/precision_insertion_capture4_20261027}
 export PRECISION_CAPTURE4_ASSET_ROOT=${PRECISION_CAPTURE4_ASSET_ROOT:-$PRECISION_CAPTURE4_ADAPTER_DIR/cache/shared_data}
+# Keep the project NAS view for one-time deployment/materialization only.
 export PRECISION_CAPTURE4_PROJECT_ROOT=${PRECISION_CAPTURE4_PROJECT_ROOT:-$PRECISION_CAPTURE4_HOME/shared_data/hyunsu/precision_insertion}
+# Any capture fallback and tracker session created while the pipeline is live
+# belongs on capture4's local NVMe, never under its NFS-mounted shared_data.
+export PRECISION_CAPTURE4_RUNTIME_ROOT=${PRECISION_CAPTURE4_RUNTIME_ROOT:-$PRECISION_CAPTURE4_ADAPTER_DIR/local_runtime/main_mirror}
 # The capture4 rig is a shared, continuously running camera service owned by
 # its teleoperation controller. Precision insertion reads the same SHM frames
 # and health PUB without registering, rearming, stopping, or changing it.

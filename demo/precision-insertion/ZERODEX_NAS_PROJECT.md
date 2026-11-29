@@ -301,7 +301,11 @@ path that resolves below `/mnt/paradex2`.
 snapshots, controls and recording receipt remain under
 `$PRECISION_LOCAL_PROJECT_ROOT/runs/zerodex_capture4`; high-frequency timing
 stays under `/tmp/precision-insertion-timing`; and camera video remains on
-capture4's local SSD. After the pipeline exits, an operator may explicitly
+capture4's local SSD. `PRECISION_LIVE_LOCAL_ONLY=1` also disables the legacy
+GoTrack daemon's end-of-run debug-crop rsync. Capture4's inline-frame fallback
+maps to `$PRECISION_CAPTURE4_RUNTIME_ROOT` under the namespaced adapter on its
+local NVMe, rather than `/home/capture4/shared_data` (NFS). After the pipeline
+exits, an operator may explicitly
 publish a finished run with:
 
 ```bash
