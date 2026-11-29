@@ -210,10 +210,16 @@ def test_stock_release_executes_preplanned_axis_exit_then_clear_view(
     decision = SimpleNamespace(action="await_guarded_insertion_and_observation")
     live = SimpleNamespace(opened=SimpleNamespace(runner=runner),
                            clear_view=clear)
+    extraction_prepares = []
+    successful_extraction = SimpleNamespace(
+        prepare=lambda **kwargs: extraction_prepares.append(kwargs))
     callback = stock_socket_release.StockSocketRelease(
         executor=Executor(), planner=planner,
-        read_state=state, path_limits=limits)
+        read_state=state, path_limits=limits,
+        successful_extraction=successful_extraction)
     plan_path = callback.prepare(live, runner, decision, handoff)
+    assert extraction_prepares == [{
+        "runner": runner, "release_plan_path": plan_path}]
     report = json.loads(plan_path.read_text(encoding="utf-8"))
     execution = {
         "safety_abort": False, "grasp_held": True,
@@ -226,6 +232,85 @@ def test_stock_release_executes_preplanned_axis_exit_then_clear_view(
     assert actions[0] == "open"
     assert actions.count("verify") == 2
     np.testing.assert_allclose(q[:7], FR3_CLEAR_VIEW)
+
+
+def test_repeat_mode_opens_at_force_stop_then_retraces_visited_axis(
+        tmp_path, monkeypatch):
+    runner, handoff, limits, planner, axial = _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(socket_release, "_check_path", lambda *_: {
+        "all_feasible": True, "first_invalid_index": None,
+        "status": None, "backend": "fake_stock_rollout"})
+    monkeypatch.setattr(stock_socket_release,
+                        "is_demo_completion_checked_executor", lambda _: True)
+    now = time.time()
+    metric = runner._attempt_dir / "stock_force_metric.json"
+    metric.write_text(json.dumps({"completed_at_s": now - 1.}),
+                      encoding="utf-8")
+    metric_ref = {"path": str(metric),
+                  "sha256": hashlib.sha256(metric.read_bytes()).hexdigest()}
+    monkeypatch.setattr(stock_socket_release, "_metric_record",
+                        lambda *_a, **_k: ({
+                            "schema": (
+                                "precision_insertion_stock_force_execution_v1"),
+                            "force_limit_action": "release_and_continue",
+                            "measurement": {"safety_abort": True}},
+                            now - 2., now - 1.))
+    q = axial[2].copy()
+    contact = q.copy()
+    actions = []
+    followed = []
+
+    def state():
+        stamp = time.time()
+        return LiveRobotState(
+            q.copy(), np.zeros(7), stamp, stamp, 10., stamp,
+            np.zeros(6), np.zeros(6), 0., np.zeros(6))
+
+    class Executor:
+        def release(self, *_args, **_kwargs):
+            actions.append("open")
+            q[7:] = INSPIRE_INIT
+
+        def stop_and_acknowledge(self):
+            return {"acknowledged": True}
+
+    def follow(path):
+        followed.append(np.asarray(path).copy())
+        q[:] = path[-1]
+
+    clear = SimpleNamespace(
+        _verify_release_waypoint=lambda *_a, **_k: None,
+        wait_for_open_hand=lambda target, **_k:
+            np.testing.assert_allclose(target[:7], contact[:7]),
+        _follow_autodex=follow,
+        verify_state=lambda measured, **_: measured)
+    decision = SimpleNamespace(action="await_guarded_insertion_and_observation")
+    runner.current_decision = lambda: decision
+    live = SimpleNamespace(opened=SimpleNamespace(runner=runner),
+                           clear_view=clear)
+    callback = stock_socket_release.StockSocketRelease(
+        executor=Executor(), planner=planner,
+        read_state=state, path_limits=limits)
+    plan_path = callback.prepare(live, runner, decision, handoff)
+    report = json.loads(plan_path.read_text(encoding="utf-8"))
+    execution = {
+        "safety_abort": True, "grasp_held": True,
+        "force_limit_exceeded": True,
+        "force_limit_action": "release_and_continue",
+        "retreat_completed": False,
+        "post_state": state().to_record(),
+        "axial_handoff": report["handoff"],
+        "metric_record": metric_ref,
+    }
+    release_path = callback(live, runner, decision, execution)
+    saved = json.loads(release_path.read_text(encoding="utf-8"))
+    assert actions == ["open"]
+    assert saved["release_origin"] == "force_limit_contact_pose"
+    assert saved["force_limit_exceeded"] is True
+    assert len(followed) == 2
+    np.testing.assert_allclose(followed[0][0, :7], contact[:7])
+    np.testing.assert_allclose(followed[0][-1, :7], axial[0, :7])
+    np.testing.assert_allclose(followed[1][-1, :7], FR3_CLEAR_VIEW)
 
 
 @pytest.mark.parametrize("failed_follow,expected_phase", [

@@ -56,6 +56,8 @@ def test_board9_binding_assembles_all_current_actions_without_hardware():
     assert parameters["stages"]["retry"]["retry_limits"].max_total_offset_m is None
     assert parameters["stages"]["task"]["insertion_limits"].max_execution_duration_s == 90
     assert parameters["stages"]["task"]["handoff_parameters"] == {}
+    assert parameters["stages"]["task"]["insertion_parameters"] == {
+        "force_limit_action": "retreat"}
     assert not parameters["stages"]["task"]["preinsert_parameters"]["render_audit_overlay"]
     assert parameters["stages"]["lift"]["post_lift_settle_s"] == .5
     assert parameters["shared"]["motion_interlock"]()
@@ -92,6 +94,22 @@ def test_capture4_profile_can_skip_unused_preinsert_renderer(monkeypatch):
     parameters = configure(core, live, options)
     assert not parameters["stages"]["task"]["preinsert_parameters"]["render_audit_overlay"]
     assert calls == []
+
+
+def test_repeated_experiment_selects_release_and_continue(monkeypatch):
+    monkeypatch.setenv("PRECISION_FORCE_LIMIT_ACTION", "release_and_continue")
+    core, live, options, calls = _fixture(gap=5)
+    parameters = configure(core, live, options)
+    assert parameters["stages"]["task"]["insertion_parameters"] == {
+        "force_limit_action": "release_and_continue"}
+    assert calls == []
+
+
+def test_unknown_force_limit_action_is_rejected(monkeypatch):
+    monkeypatch.setenv("PRECISION_FORCE_LIMIT_ACTION", "guess")
+    core, live, options, _calls = _fixture(gap=5)
+    with pytest.raises(ValueError, match="force limit action"):
+        configure(core, live, options)
 
 
 def test_checkpoint_capture_policy_is_forwarded(monkeypatch):

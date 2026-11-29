@@ -23,12 +23,23 @@ source "$precision_profile_dir/zerodex_capture4_calibration.env.sh"
 # profile wrapper and a directly sourced run_robot_pc.sh resolve the same
 # measured surface.
 export PRECISION_TABLE_PLANE_CONFIG=${PRECISION_TABLE_PLANE_CONFIG:-$PRECISION_LOCAL_PROJECT_ROOT/calibration/table_plane/current/table_plane.json}
-export PRECISION_SHARED_ROOT=${PRECISION_SHARED_ROOT:-$PRECISION_NAS_PROJECT_ROOT/runtime/active_shared_data}
+# Prefer a complete one-time local restore when present. Until then, read the
+# immutable runtime assets from NAS; live run outputs below are always local
+# by default so PNG/JSON/NPZ persistence cannot stall robot feedback.
+precision_local_shared="$PRECISION_LOCAL_PROJECT_ROOT/runtime/active_shared_data"
+precision_nas_shared="$PRECISION_NAS_PROJECT_ROOT/runtime/active_shared_data"
+if [[ -f "$precision_local_shared/AutoDex/precision_insertion/zerodex_capture4/launch.json" && \
+      -d "$precision_local_shared/object_processing/precision_key_cylinder_r15_h80" ]]; then
+  precision_default_shared=$precision_local_shared
+else
+  precision_default_shared=$precision_nas_shared
+fi
+export PRECISION_SHARED_ROOT=${PRECISION_SHARED_ROOT:-$precision_default_shared}
 # The AutoDex directory name inside this project is the v8 asset schema.
 # This profile never reads or writes the old ~/shared_data/AutoDex tree.
 export PRECISION_STAGE_ROOT=${PRECISION_STAGE_ROOT:-$PRECISION_SHARED_ROOT/AutoDex/precision_insertion/zerodex_capture4}
 export PRECISION_ROBOT_CONFIG=${PRECISION_ROBOT_CONFIG:-$PRECISION_STAGE_ROOT/franka_runtime.json}
-export PRECISION_RUN_OUTPUT_ROOT=${PRECISION_RUN_OUTPUT_ROOT:-$PRECISION_NAS_PROJECT_ROOT/runs/zerodex_capture4}
+export PRECISION_RUN_OUTPUT_ROOT=${PRECISION_RUN_OUTPUT_ROOT:-$PRECISION_LOCAL_PROJECT_ROOT/runs/zerodex_capture4}
 export PRECISION_RECORDING_RECEIPT_ROOT=${PRECISION_RECORDING_RECEIPT_ROOT:-$PRECISION_RUN_OUTPUT_ROOT/_recording_receipts}
 export PRECISION_PARADEX_ROOT=${PRECISION_PARADEX_ROOT:-$HOME/precision_insertion_project/vendor/paradex}
 # The live importer uses the project-owned ParaDex working tree above. The
@@ -37,14 +48,14 @@ export PRECISION_PARADEX_ROOT=${PRECISION_PARADEX_ROOT:-$HOME/precision_insertio
 # intentionally omit .git, and this source checkout is never added to the live
 # Python path by this profile.
 export PRECISION_PARADEX_SOURCE_REPO=${PRECISION_PARADEX_SOURCE_REPO:-$HOME/paradex}
-export PRECISION_DEV_ROOT=${PRECISION_DEV_ROOT:-$PRECISION_NAS_PROJECT_ROOT/development/zerodex_capture4}
+export PRECISION_DEV_ROOT=${PRECISION_DEV_ROOT:-$PRECISION_LOCAL_PROJECT_ROOT/development/zerodex_capture4}
 export PRECISION_TIMING_LOCAL_ROOT=${PRECISION_TIMING_LOCAL_ROOT:-/tmp/precision-insertion-timing}
 # Continue the human-reviewed episode collection on this rig. VLM answers are
 # still stored beside manual labels; callers can explicitly choose vlm_only.
 export PRECISION_LABEL_MODE=${PRECISION_LABEL_MODE:-manual}
 # ZeroDex runs reobserve and correct XY at pre-insertion by default. An
 # explicitly empty value disables this mode for a baseline run.
-export PRECISION_SAME_TRIAL_XY_TOLERANCE_MM=${PRECISION_SAME_TRIAL_XY_TOLERANCE_MM-2.5}
+export PRECISION_SAME_TRIAL_XY_TOLERANCE_MM=${PRECISION_SAME_TRIAL_XY_TOLERANCE_MM-1.0}
 # Take a new image after each held-key correction; one correction may move up
 # to 10 mm, while the loop has no cumulative XY cap.
 export PRECISION_SAME_TRIAL_MAX_STEP_MM=${PRECISION_SAME_TRIAL_MAX_STEP_MM-10}
@@ -56,7 +67,7 @@ export PRECISION_SAME_TRIAL_ALIGNMENT_SOURCE=${PRECISION_SAME_TRIAL_ALIGNMENT_SO
 # Align the symmetry-reduced cylinder axis in the same photograph/move/
 # rephotograph loop. These values are convergence and motion-step settings,
 # not extra grasp/insertion rejection criteria.
-export PRECISION_SAME_TRIAL_AXIS_TOLERANCE_DEG=${PRECISION_SAME_TRIAL_AXIS_TOLERANCE_DEG-2}
+export PRECISION_SAME_TRIAL_AXIS_TOLERANCE_DEG=${PRECISION_SAME_TRIAL_AXIS_TOLERANCE_DEG-1}
 export PRECISION_SAME_TRIAL_MAX_TILT_STEP_DEG=${PRECISION_SAME_TRIAL_MAX_TILT_STEP_DEG-3}
 # A straight raise still leaves the downward-facing key tip hidden in all
 # four calibrated views of the saved 5/10 mm holds. Keep this extra motion
@@ -72,6 +83,12 @@ export PRECISION_SAME_TRIAL_OBSERVATION_YAW_DEG=${PRECISION_SAME_TRIAL_OBSERVATI
 # insertion.  This is an observation action, not a random insertion search.
 export PRECISION_SAME_TRIAL_OBSERVATION_LATERAL_MM=${PRECISION_SAME_TRIAL_OBSERVATION_LATERAL_MM-10}
 export PRECISION_SAME_TRIAL_OBSERVATION_LATERAL_ATTEMPTS=${PRECISION_SAME_TRIAL_OBSERVATION_LATERAL_ATTEMPTS-1}
+# Contact behavior is an experiment-mode choice, not a task-success label.
+# `retreat` verifies recovery by reversing the actually visited axial path.
+# Repeated collections can explicitly set `release_and_continue`: a 12 N
+# incremental force stop is recorded, the stationary gripper opens at that
+# pose, and final clear-view observation continues independently.
+export PRECISION_FORCE_LIMIT_ACTION=${PRECISION_FORCE_LIMIT_ACTION:-retreat}
 export PRECISION_EXTRA_PYTHONPATH=${PRECISION_EXTRA_PYTHONPATH:-$precision_profile_root/demo/precision-insertion/compat}
 export PRECISION_PLANNER_PY=${PRECISION_PLANNER_PY:-$HOME/.venvs/precision-vlm/bin/python}
 export PRECISION_CHECK_PY=${PRECISION_CHECK_PY:-$PRECISION_PLANNER_PY}
@@ -144,4 +161,4 @@ for precision_header_dir in cuda_runtime cusparse cublas cusolver; do
     export CPATH="$precision_include${CPATH:+:$CPATH}"
   fi
 done
-unset precision_profile_dir precision_profile_root precision_cuda_headers precision_header_dir precision_include precision_local_sam precision_default_sam precision_local_qwen
+unset precision_profile_dir precision_profile_root precision_cuda_headers precision_header_dir precision_include precision_local_sam precision_default_sam precision_local_qwen precision_local_shared precision_nas_shared precision_default_shared

@@ -1071,6 +1071,44 @@ def test_stock_force_stop_records_failure_then_reuses_ascent_for_return(
     assert release_calls == []
 
 
+def test_repeat_mode_force_stop_releases_and_reaches_final_observation(
+        tmp_path, monkeypatch):
+    bound, runner, *_ = _handler(tmp_path)
+    runner.decision = SessionDecision(
+        "await_guarded_insertion_and_observation", "hold_observed", "table/0/3")
+    bound._preinsert_attempt_id = runner.active_attempt.attempt_id
+    bound._preinsert_bundle = tmp_path / "preinsert_bundle"
+    released = []
+
+    def release(_live, _runner, _decision, execution):
+        released.append(execution.copy())
+        return tmp_path / "release.json"
+
+    bound.release_and_clear = release
+    metric = tmp_path / "metric.json"
+    monkeypatch.setattr(
+        live_task_handlers, "execute_bound_guarded_insertion",
+        lambda **_: {
+            "safety_abort": True, "grasp_held": True,
+            "retreat_completed": False,
+            "force_limit_exceeded": True,
+            "force_limit_action": "release_and_continue",
+            "withdrawal_record_path": None,
+            "metric_record": {"path": str(metric)},
+        })
+    monkeypatch.setattr(live_task_handlers, "write_raw_camera_capture",
+                        lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(live_task_handlers, "verify_post_insertion_release",
+                        lambda *_args, **_kwargs: {})
+    bound.insert_and_observe(runner, runner.current_decision())
+    assert len(released) == 1
+    assert released[0]["force_limit_exceeded"] is True
+    assert [row[0] for row in runner.events] == ["handoff", "assess_insertion"]
+    final = runner.events[-1][1]
+    assert final["metric_record_path"] == metric
+    assert final["release_record_path"] == tmp_path / "release.json"
+
+
 def test_motion_disabled_before_transfer_or_insertion(tmp_path):
     bound, runner, *_ = _handler(tmp_path, enabled=False)
     with pytest.raises(PermissionError, match="not enabled"):

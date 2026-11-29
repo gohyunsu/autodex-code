@@ -82,3 +82,38 @@ def test_stock_normal_completion_does_not_withdraw(monkeypatch):
     assert result["safety_abort"] is False
     assert result["retreat_completed"] is False
     assert len(calls) == 1
+
+
+def test_repeated_experiment_force_stop_holds_for_release(monkeypatch):
+    calls = []
+    contact_q = np.array([.02, .01, 0., 0., 0., 0., 0.])
+    arm_state = {
+        "qpos": contact_q.copy(),
+        "wrench": np.array([0., 0., 13., 0., 0., 0.]),
+    }
+    executor = SimpleNamespace(
+        arm=SimpleNamespace(get_data=lambda: arm_state),
+        _last_stop_on_contact=False)
+
+    def follow(path, **kwargs):
+        calls.append((np.asarray(path).copy(), kwargs))
+        executor._last_stop_on_contact = True
+
+    executor._follow = follow
+    executor.stop_and_acknowledge = lambda: pytest.fail(
+        "completion-checked follower already acknowledged the force stop")
+    monkeypatch.setattr(stock, "is_demo_completion_checked_executor", lambda _: True)
+    axial = np.zeros((5, 13))
+    axial[:, 0] = np.linspace(0., .08, 5)
+    result = stock.FrankaForceStopInsertionAdapter(
+        executor).follow_stock_force_insertion(
+            axial, baseline_force_robot_n=np.array([0., 0., 0.]),
+            force_axis_robot=np.array([0., 0., 1.]),
+            force_limit_action="release_and_continue")
+    assert len(calls) == 1
+    assert result["safety_abort"] is True
+    assert result["force_limit_exceeded"] is True
+    assert result["force_limit_action"] == "release_and_continue"
+    assert result["retreat_completed"] is False
+    assert result["contact_handling"] == "held_at_contact_for_release"
+    np.testing.assert_allclose(result["terminal_arm_q"], contact_q)

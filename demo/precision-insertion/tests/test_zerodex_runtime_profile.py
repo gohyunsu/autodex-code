@@ -17,3 +17,25 @@ def test_machine_profile_defaults_to_saved_board_free_table_plane(tmp_path):
         tmp_path / "precision_insertion_project/calibration/table_plane/"
         "current/table_plane.json")
 
+
+def test_machine_profile_keeps_live_outputs_local(tmp_path):
+    demo = Path(__file__).resolve().parents[1]
+    profile = demo / "config/zerodex_capture4.env.sh"
+    command = (
+        f"source {profile}; "
+        "printf '%s\n%s\n%s\n' \"$PRECISION_RUN_OUTPUT_ROOT\" "
+        "\"$PRECISION_RECORDING_RECEIPT_ROOT\" \"$PRECISION_DEV_ROOT\"")
+    environment = {**os.environ, "HOME": str(tmp_path)}
+    for name in ("PRECISION_RUN_OUTPUT_ROOT",
+                 "PRECISION_RECORDING_RECEIPT_ROOT", "PRECISION_DEV_ROOT",
+                 "PRECISION_LOCAL_PROJECT_ROOT"):
+        environment.pop(name, None)
+    completed = subprocess.run(
+        ["bash", "-c", command], env=environment,
+        check=True, capture_output=True, text=True)
+    project = tmp_path / "precision_insertion_project"
+    assert completed.stdout.splitlines() == [
+        str(project / "runs/zerodex_capture4"),
+        str(project / "runs/zerodex_capture4/_recording_receipts"),
+        str(project / "development/zerodex_capture4"),
+    ]

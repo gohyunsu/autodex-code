@@ -347,12 +347,20 @@ fixed-`table/0/20195` timing traces, image persistence was a repeated cost.
 In the latest complete trace, 16 PNG batches occupied 12.30 s in aggregate,
 with a 0.375 s per-batch median; background writers left only 0.001 s total in
 `evidence.pending_capture_write_wait`. The new setting therefore removes
-duplicate NAS bytes and shortens the synchronous initial/final checkpoint
+duplicate bytes and shortens the synchronous initial/final checkpoint
 writes, while the repeated closed-loop writes were already almost completely
 overlapped with inference. Its physical-run latency has not yet been measured.
 Set the value to `1` for a dedicated camera-undistortion derivation audit.
 Frozen calibration, exposure/frame metadata, and the actual undistorted VLM
 pixels remain in the ordinary run evidence.
+
+The machine profile keeps all live launch controls, attempt evidence,
+timing output and recording receipts on the workstation under
+`$PRECISION_LOCAL_PROJECT_ROOT/runs/zerodex_capture4` by default. Static
+runtime assets use a complete local `active_shared_data` restore when present
+and otherwise fall back to read-only NAS assets. Capture4 keeps videos on its
+own SSD until the explicit post-run collection step. Consequently, ordinary
+per-attempt persistence does not write to NAS.
 
 After closed-loop alignment, the corrected axial handoff first screens and
 plans the canonical 20 mm endpoint. If the hand/socket endpoint or sampled
@@ -362,10 +370,13 @@ and planned once. The fallback depth is an explicit experiment setting,
 forwarded through the launcher and live runtime rather than embedded in the
 planner function. The handoff records the requested and effective depths plus
 both attempt reports, so release and outcome labelling use the path that was
-actually executed. This is a pre-motion geometric/path fallback; a physical
-force stop during an already executing stroke retains the normal ascent and
-recovery route rather than silently changing depth. Offline grasp admission
-still requires the canonical 20 mm endpoint.
+actually executed. This is a pre-motion geometric/path fallback. A physical
+force stop during an already executing stroke follows the explicit
+`PRECISION_FORCE_LIMIT_ACTION`: verification uses `retreat`, while repeated
+collection may use `release_and_continue` to record the crossing, open at the
+stationary contact pose, and continue final clear-view outcome capture. It
+never silently changes depth. Offline grasp admission still requires the
+canonical 20 mm endpoint.
 
 The live force stop is relative to the pre-insertion hold, not an absolute
 wrist-Z reading. Let `f0` be the force already present at the hold, `f(t)` the

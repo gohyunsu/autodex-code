@@ -22,6 +22,7 @@ import time
 from precision_insertion.config import CYLINDER_RADIAL_GAPS_MM
 from precision_insertion.pickup_execution import PickupExecutionLimits
 from precision_insertion.stage_policy import load_zerodex_stage_policy
+from precision_insertion.stock_force_insertion import validate_force_limit_action
 
 
 def _recording_event_marker(
@@ -107,6 +108,12 @@ def _motion_limits(policy=None):
     # Stock executor runs at its default speed. These bounds check feedback;
     # they do not change the executor's arm_speed_scale or traj_speed.
     return (policy or load_zerodex_stage_policy()).motion_limits
+
+
+def _force_limit_action() -> str:
+    """Select verification retreat or repeated-run release explicitly."""
+    return validate_force_limit_action(os.environ.get(
+        "PRECISION_FORCE_LIMIT_ACTION", "retreat"))
 
 
 def _key_capture(policy=None) -> dict:
@@ -272,7 +279,9 @@ def configure(core, live, options) -> dict:
                     **stationary,
                 },
                 "handoff_parameters": {},
-                "insertion_parameters": {},
+                "insertion_parameters": {
+                    "force_limit_action": _force_limit_action(),
+                },
                 "final_parameters": dict(policy.final),
             },
             "retry": {

@@ -177,7 +177,8 @@ class LiveTaskHandlers:
                        attempt_id=attempt.attempt_id):
                 execute_bound_held_transfer(
                     runner=runner, adapter=self.transfer_adapter,
-                    pre_state=self.read_state(), read_post_state=self.read_state,
+                    pre_state=self.read_state(), read_pre_state=self.read_state,
+                    read_post_state=self.read_state,
                     limits=self.transfer_limits,
                     commissioning_record_path=self.transfer_commissioning_path,
                     motion_interlock=self.motion_interlock,
@@ -1048,10 +1049,16 @@ class LiveTaskHandlers:
                 evidence_refs={"force_trace": str(metric),
                                "axial_withdrawal": str(withdrawal)})
             return
-        if (execution.get("safety_abort") is not False or
+        release_after_force_limit = (
+            execution.get("safety_abort") is True and
+            execution.get("force_limit_exceeded") is True and
+            execution.get("force_limit_action") == "release_and_continue" and
+            execution.get("retreat_completed") is False)
+        if ((execution.get("safety_abort") is not False and
+             not release_after_force_limit) or
                 execution.get("grasp_held") is not True):
             raise RuntimeError(
-                "insertion ended without a verified force-stop ascent; "
+                "insertion ended without its requested contact response; "
                 "supervised recovery is required")
         # The real executor has already replay-verified this report.  The
         # fallback depth belongs to the path that was actually executed, not

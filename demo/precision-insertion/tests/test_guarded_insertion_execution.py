@@ -231,8 +231,10 @@ def test_stock_force_stroke_needs_no_contact_review_and_saves_ascent(
             self.calls = 0
 
         def follow_stock_force_insertion(
-                self, path, *, baseline_force_robot_n, force_axis_robot):
+                self, path, *, baseline_force_robot_n, force_axis_robot,
+                force_limit_action):
             self.calls += 1
+            assert force_limit_action == "retreat"
             np.testing.assert_array_equal(path, axial)
             np.testing.assert_array_equal(
                 baseline_force_robot_n, args["pre_state"].wrench[:3])
@@ -241,8 +243,13 @@ def test_stock_force_stroke_needs_no_contact_review_and_saves_ascent(
                 "schema": "precision_insertion_stock_force_result_v1",
                 "started_at_s": 102.55, "completed_at_s": 102.65,
                 "safety_abort": contact, "retreat_completed": contact,
+                "force_limit_exceeded": contact,
+                "force_limit_action": force_limit_action,
                 "terminal_hold_acknowledged": True,
                 "force_threshold_n": 12., "contact_wrench": None,
+                "force_metric": (
+                    "increment_from_preinsert_along_socket_axis"),
+                "terminal_arm_q": post_q.tolist(),
                 "speed_source": "stock_franka_traj_speed",
             }
 
@@ -267,6 +274,11 @@ def test_stock_force_stroke_needs_no_contact_review_and_saves_ascent(
     assert record["safety_abort"] is contact
     metric = Path(record["metric_record"]["path"])
     assert json.loads(metric.read_text())["measurement"]["key_depth_interval_m"] is None
+    force_quality = json.loads((args["runner"]._attempt_dir /
+                                "insertion_force_quality.json").read_text())
+    assert force_quality["force_limit_exceeded"] is contact
+    assert force_quality["smooth_insertion"] is (not contact)
+    assert force_quality["insertion_success"] is None
     handoff_path = args["handoff_report_path"]
     handoff_path.write_text(json.dumps({
         "schema": "precision_insertion_guarded_axial_handoff_v1"}),
@@ -290,6 +302,59 @@ def test_stock_force_stroke_needs_no_contact_review_and_saves_ascent(
             "stock_franka_force_stop_follow")
     else:
         assert record["withdrawal_record_path"] is None
+
+
+def test_repeat_mode_records_force_limit_without_withdrawal(
+        tmp_path, monkeypatch):
+    args = _setup(tmp_path, monkeypatch)
+    with np.load(tmp_path / "axial.npz", allow_pickle=False) as archive:
+        axial = archive["axial"]
+    contact_q = (axial[0, :7] + axial[-1, :7]) / 2.
+    args["read_post_state"] = lambda: _state(102.64, contact_q)
+    ticks = itertools.count(102.5, .01)
+    monkeypatch.setattr(execution, "_wall_time", lambda: next(ticks))
+
+    class Stock:
+        calls = 0
+
+        def follow_stock_force_insertion(
+                self, path, *, baseline_force_robot_n, force_axis_robot,
+                force_limit_action):
+            self.calls += 1
+            assert force_limit_action == "release_and_continue"
+            return {
+                "schema": "precision_insertion_stock_force_result_v1",
+                "started_at_s": 102.55, "completed_at_s": 102.63,
+                "safety_abort": True, "retreat_completed": False,
+                "force_limit_exceeded": True,
+                "force_limit_action": force_limit_action,
+                "terminal_hold_acknowledged": True,
+                "terminal_arm_q": contact_q.tolist(),
+                "force_threshold_n": 12.,
+                "force_metric": (
+                    "increment_from_preinsert_along_socket_axis"),
+                "contact_force_increment_axis_n": 12.4,
+            }
+
+        def stop_and_acknowledge(self):
+            return {"acknowledged": True}
+
+    args.update(
+        adapter=Stock(), contact_limits=None,
+        contact_commissioning_path=tmp_path / "absent_contact_review.json",
+        watchdog_commissioning_path=tmp_path / "absent_review.json")
+    record = execute_bound_guarded_insertion(
+        **args, enable_robot_motion=True,
+        force_limit_action="release_and_continue")
+    assert record["safety_abort"] is True
+    assert record["retreat_completed"] is False
+    assert record["force_limit_exceeded"] is True
+    assert record["force_limit_action"] == "release_and_continue"
+    assert record["withdrawal_record_path"] is None
+    quality = json.loads(Path(
+        record["force_quality_record"]["path"]).read_text())
+    assert quality["smooth_insertion"] is False
+    assert quality["insertion_success"] is None
 
 
 def test_guarded_insertion_stops_on_changed_metric(tmp_path, monkeypatch):

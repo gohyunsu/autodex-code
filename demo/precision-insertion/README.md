@@ -77,13 +77,27 @@ reference and the detector projects only the subsequent force increment onto
 the measured robot-frame socket axis. Static held-key/adapter load therefore
 does not consume the 12 N contact margin. The follower reuses the FR3 state
 packet already read for path tracking; there is no second ZMQ state read per
-tick. On detected incremental force, it stops the
-stream, follows the already planned socket-axis path backward to preinsert
-with the key gripped, records `force_abort`, and sends the held key through
-the existing return-to-original-pose action. The FR3 integration now records
+tick. Contact response is selected explicitly with
+`PRECISION_FORCE_LIMIT_ACTION`:
+
+- `retreat` (default verification mode) stops the stream, follows only the
+  actually visited socket-axis path backward to preinsert with the key
+  gripped, records `force_abort`, and sends the held key through the existing
+  return-to-original-pose action.
+- `release_and_continue` (repeated experiment mode) records the same force
+  crossing, stays at the measured contact pose, opens the gripper, retraces
+  only the visited open-hand axis segment, reaches clear view, and continues
+  final outcome capture. This allows release-assisted seating without calling
+  the force trace a task success.
+
+Every stroke writes `insertion_force_quality.json`. `smooth_insertion` is
+true exactly when no sample crosses the incremental 12 N criterion;
+`insertion_success` remains null there because final visual/manual outcome is
+stored independently. The FR3 integration now records
 that planned held transfer, descent, hand opening and clear-view exit from
 measured stock AutoDex waypoints before a fresh landing image. That failure
-does not open the hand at the socket. Once the returned key is observed in its
+does not open the hand at the socket in `retreat` mode. Once the returned key
+is observed in its
 original tabletop pose, the failed attempt reads its saved pre-contact
 preinsert frames for next-trial XY diagnosis. The diagnosis never moves the
 held key or treats the force stop itself as a measured XY error. Use
@@ -108,6 +122,14 @@ route. The FR3 integration also supplies stock v8 restoration/repose callbacks
 from the board-9 `robot_pc_stages:configure` motion interlock. Its ten stages
 and camera callbacks now assemble offline. The built-in release callback
 needs the existing path-audit limits and is not a measured key-depth test.
+
+The ZeroDex profile writes live launch controls, attempt PNG/JSON/NPZ,
+timing outputs, and recording receipts under
+`$PRECISION_LOCAL_PROJECT_ROOT/runs/zerodex_capture4` by default. Capture4
+video remains on capture4 local SSD until explicit post-run collection. Static
+runtime assets fall back to the NAS read-only tree only when no complete local
+restored runtime is present; a complete local `active_shared_data` restore is
+selected automatically. No per-attempt evidence write targets NAS by default.
 
 In manual-label experiments, the live handler additionally records
 `tip_entry_success` before the final task outcome. It asks whether the tip

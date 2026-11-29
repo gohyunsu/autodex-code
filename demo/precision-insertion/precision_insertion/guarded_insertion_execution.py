@@ -30,7 +30,9 @@ from .lift_execution import (
 from .live_robot_state import LiveRobotState
 from .pickup_execution import _reject_known_stock_follower
 from .session_runner import SessionRunner
-from .stock_force_insertion import FrankaForceStopInsertionAdapter
+from .stock_force_insertion import (
+    FrankaForceStopInsertionAdapter, validate_force_limit_action,
+)
 
 
 def _sha(path: Path) -> str:
@@ -84,6 +86,7 @@ def execute_bound_guarded_insertion(
     motion_interlock: Callable[[], bool],
     enable_robot_motion: bool = False,
     observed_xy_retry: bool = False,
+    force_limit_action: str = "retreat",
 ) -> dict:
     """Run one bound axial stroke; never infer physical key insertion.
 
@@ -106,6 +109,10 @@ def execute_bound_guarded_insertion(
             not callable(getattr(adapter, "stop_and_acknowledge", None))):
         raise ValueError("guarded insertion needs an observed hold and safe adapter")
     stock_force = callable(getattr(adapter, "follow_stock_force_insertion", None))
+    force_action = validate_force_limit_action(force_limit_action)
+    if not stock_force and force_action != "retreat":
+        raise ValueError(
+            "release_and_continue is implemented only by the stock force follower")
     if not stock_force:
         contact_limits.validate(family=runner.mode.family)
         _reject_known_stock_follower(adapter)
@@ -178,7 +185,8 @@ def execute_bound_guarded_insertion(
             read_post_state=read_post_state, limits=limits,
             output=output, started_path=started_path, failure_path=failure_path,
             motion_interlock=motion_interlock,
-            enable_robot_motion=enable_robot_motion)
+            enable_robot_motion=enable_robot_motion,
+            force_limit_action=force_action)
     pre_state.validate(
         max_arm_hand_skew_s=limits.max_arm_hand_skew_s,
         max_hand_command_error_raw=limits.max_hand_command_error_raw,
@@ -300,8 +308,9 @@ def _execute_stock_force_stroke(
     limits: GuardedInsertionExecutionLimits, output: Path,
     started_path: Path, failure_path: Path,
     motion_interlock: Callable[[], bool], enable_robot_motion: bool,
+    force_limit_action: str,
 ) -> dict:
-    """Use stock force stop; a contact failure includes its immediate ascent."""
+    """Use stock force stop with an explicit verification/experiment action."""
     if enable_robot_motion is not True or motion_interlock() is not True:
         raise PermissionError("stock insertion needs the enabled motion interlock")
     attempt = runner.active_attempt
@@ -313,7 +322,11 @@ def _execute_stock_force_stroke(
         "axial_handoff": binding,
         "trajectory_archive_sha256": handoff["trajectory_archive_sha256"],
         "pre_state": pre_state.to_record(),
-        "scope": "stock_force_stop_and_reverse_path_not_physical_key_depth",
+        "scope": (
+            "stock_force_stop_then_reverse_not_physical_key_depth"
+            if force_limit_action == "retreat" else
+            "stock_force_stop_then_release_pending_not_task_success"),
+        "force_limit_action": force_limit_action,
         "robot_ready": False,
     }
     _write_new(started_path, {
@@ -324,16 +337,26 @@ def _execute_stock_force_stroke(
             axial.copy(),
             baseline_force_robot_n=pre_state.wrench[:3].copy(),
             force_axis_robot=np.asarray(
-                runner.calibration.socket_pose_robot, dtype=np.float64)[:3, 2])
+                runner.calibration.socket_pose_robot, dtype=np.float64)[:3, 2],
+            force_limit_action=force_limit_action)
+        expected_retreat = bool(
+            isinstance(result, dict) and
+            result.get("safety_abort") is True and
+            force_limit_action == "retreat")
         if (not isinstance(result, dict) or
                 result.get("schema") !=
                 "precision_insertion_stock_force_result_v1" or
                 type(result.get("safety_abort")) is not bool or
+                result.get("force_limit_exceeded") is not
+                result.get("safety_abort") or
+                result.get("force_limit_action") != force_limit_action or
                 result.get("terminal_hold_acknowledged") is not True or
-                (result["safety_abort"] and
-                 result.get("retreat_completed") is not True) or
+                result.get("retreat_completed") is not expected_retreat or
+                np.asarray(result.get("terminal_arm_q"), dtype=np.float64).shape !=
+                (7,) or
                 not started_path.is_file()):
-            raise RuntimeError("stock force follower lacks a stopped ascent result")
+            raise RuntimeError(
+                "stock force follower lacks the requested contact response")
         post = read_post_state()
         if not isinstance(post, LiveRobotState):
             raise RuntimeError("stock force follower lacks measured end state")
@@ -347,8 +370,8 @@ def _execute_stock_force_stroke(
                     _wall_time() - post.sample_timestamp_s >
                     limits.max_end_state_age_s or
                     np.max(np.abs(post.full_q[:7] -
-                                  (axial[0, :7] if result["safety_abort"] else
-                                   axial[-1, :7]))) >
+                                  np.asarray(result["terminal_arm_q"],
+                                             dtype=np.float64))) >
                     limits.max_end_joint_error_rad):
                 raise RuntimeError(
                     "stock force result differs from measured stopped pose")
@@ -368,8 +391,30 @@ def _execute_stock_force_stroke(
             "stock_result": result,
         }
         _write_new(metric_path, metric)
+        force_quality_path = output.with_name("insertion_force_quality.json")
+        force_quality = {
+            "schema": "precision_insertion_force_quality_v1",
+            "attempt_id": attempt.attempt_id,
+            "candidate_id": attempt.candidate_id,
+            "session_calibration_sha256": runner.session_sha256,
+            "criterion": result["force_metric"],
+            "threshold_n": result["force_threshold_n"],
+            "force_limit_exceeded": result["force_limit_exceeded"],
+            "smooth_insertion": not result["force_limit_exceeded"],
+            "contact_force_increment_axis_n": result.get(
+                "contact_force_increment_axis_n"),
+            "force_limit_action": force_limit_action,
+            "insertion_success": None,
+            "insertion_success_source": (
+                "separate_final_clear_view_label_or_later_manual_review"),
+            "metric_record": {"path": str(metric_path),
+                              "sha256": _sha(metric_path)},
+            "scope": (
+                "binary_force_process_quality_separate_from_task_outcome"),
+        }
+        _write_new(force_quality_path, force_quality)
         withdrawal = None
-        if result["safety_abort"]:
+        if result["safety_abort"] and result["retreat_completed"]:
             withdrawal = output.with_name("stock_force_withdrawal.json")
             _write_new(withdrawal, {
                 "schema": "precision_insertion_guarded_withdrawal_v1",
@@ -393,6 +438,10 @@ def _execute_stock_force_stroke(
             "safety_abort": result["safety_abort"],
             "grasp_held": True,
             "retreat_completed": result["retreat_completed"],
+            "force_limit_exceeded": result["force_limit_exceeded"],
+            "force_limit_action": force_limit_action,
+            "force_quality_record": {"path": str(force_quality_path),
+                                     "sha256": _sha(force_quality_path)},
             "metric_record": {"path": str(metric_path),
                               "sha256": _sha(metric_path)},
             "withdrawal_record_path": (str(withdrawal) if withdrawal else None),

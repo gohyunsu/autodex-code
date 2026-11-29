@@ -1,10 +1,13 @@
-"""AutoDex FR3 force-stop stroke and immediate reverse-path withdrawal.
+"""AutoDex FR3 force-stop stroke with an explicit contact response.
 
 The 20 mm axial path is planned elsewhere. This adapter uses the stock
 Franka follower with a 12 N *incremental* force stop along the measured
 socket axis and the configured held speed cap. The pre-insertion wrench is
 the reference, so carried load and sensor bias are not mistaken for contact.
-It never labels physical key depth or visual task success.
+Verification runs reverse the visited stroke after a force stop. Repeated
+task experiments may instead keep the stopped pose so the separate release
+callback can open the gripper and let the key settle. It never labels physical
+key depth or visual task success.
 """
 
 from __future__ import annotations
@@ -19,6 +22,14 @@ from .end_effector import end_effector_spec
 
 
 STOCK_PLACE_FORCE_N = 12.0
+FORCE_LIMIT_ACTIONS = frozenset({"retreat", "release_and_continue"})
+
+
+def validate_force_limit_action(value: str) -> str:
+    if value not in FORCE_LIMIT_ACTIONS:
+        raise ValueError(
+            "force limit action must be retreat or release_and_continue")
+    return value
 
 
 def reverse_executed_path(axial_arm: np.ndarray, measured_arm: np.ndarray,
@@ -61,7 +72,8 @@ class FrankaForceStopInsertionAdapter:
     def follow_stock_force_insertion(self, axial: np.ndarray, *,
                                      baseline_force_robot_n: np.ndarray,
                                      force_axis_robot: np.ndarray,
-                                     force_threshold_n: float = STOCK_PLACE_FORCE_N) -> dict:
+                                     force_threshold_n: float = STOCK_PLACE_FORCE_N,
+                                     force_limit_action: str = "retreat") -> dict:
         path = np.asarray(axial, dtype=np.float64)
         spec = end_effector_spec(getattr(self.executor, "hand_name", "inspire"))
         baseline = np.asarray(baseline_force_robot_n, dtype=np.float64)
@@ -74,6 +86,7 @@ class FrankaForceStopInsertionAdapter:
                 axis_norm <= 0 or
                 not math.isfinite(force_threshold_n) or force_threshold_n <= 0):
             raise ValueError("stock insertion needs a finite full-joint axial path")
+        action = validate_force_limit_action(force_limit_action)
         axis = axis / axis_norm
         started = time.time()
         # Deliberately omit speed: stock traj_speed and the executor's
@@ -93,16 +106,31 @@ class FrankaForceStopInsertionAdapter:
             contact_state = self.executor.arm.get_data()
             if not isinstance(contact_state, dict):
                 raise RuntimeError("contact stop lacks FR3 feedback")
-            retreat = reverse_executed_path(
-                path[:, :7], np.asarray(contact_state.get("qpos")))
-            # Reverse the already checked axis stroke immediately, while the
-            # key remains gripped. A reflex/error or failed ascent propagates.
-            self.executor._follow(retreat, abort_on_contact=True)
+            if action == "retreat":
+                retreat = reverse_executed_path(
+                    path[:, :7], np.asarray(contact_state.get("qpos")))
+                # Reverse the already checked axis stroke immediately, while
+                # the key remains gripped. A reflex/error or failed ascent
+                # propagates. Repeated experiments deliberately skip this
+                # branch and hand the stationary contact pose to release.
+                self.executor._follow(retreat, abort_on_contact=True)
+        contact_handling = (
+            "stroke_completed_without_force_limit" if not contact else
+            "retreated_to_preinsert" if action == "retreat" else
+            "held_at_contact_for_release")
+        terminal_arm_q = (
+            path[0, :7] if contact and action == "retreat" else
+            np.asarray(contact_state["qpos"], dtype=np.float64)
+            if contact else path[-1, :7])
         return {
             "schema": "precision_insertion_stock_force_result_v1",
             "started_at_s": started, "completed_at_s": time.time(),
             "safety_abort": contact,
             "retreat_completed": contact and retreat is not None,
+            "force_limit_exceeded": contact,
+            "force_limit_action": action,
+            "contact_handling": contact_handling,
+            "terminal_arm_q": terminal_arm_q.tolist(),
             "force_threshold_n": force_threshold_n,
             "force_metric": "increment_from_preinsert_along_socket_axis",
             "baseline_force_robot_n": baseline.tolist(),
