@@ -163,12 +163,14 @@ def draw_key_and_residual(frame, camera, panel, T_world_key,
     return tip_socket, tilt_deg
 
 
-def draw_gripper(frame, camera, panel, points_world, calibration, crops):
-    uv = focused_uv(points_world, camera, panel, calibration, crops)
-    for a, b in live.GRIPPER_EDGES:
-        live.line(frame, uv[[a, b]], (0, 165, 255), 4)
-    for value in uv:
-        live.point(frame, value, (0, 165, 255), 5)
+def draw_gripper(frame, camera, panel, meshes_world, calibration, crops):
+    """Project the complete Robotiq visual meshes as image-space borders."""
+    for vertices in meshes_world:
+        uv = focused_uv(vertices, camera, panel, calibration, crops)
+        if len(uv) < 3 or not np.isfinite(uv).all():
+            continue
+        hull = cv2.convexHull(np.rint(uv).astype(np.int32))
+        cv2.polylines(frame, [hull], True, (0, 165, 255), 3, cv2.LINE_AA)
 
 
 def put(frame, text, xy, scale=.60, color=(255, 255, 255), width=2):
@@ -291,7 +293,8 @@ def main():
                           clip_start, clip_end)
 
     robot = URDF.load(str(args.robot_urdf), build_scene_graph=True,
-                      load_meshes=False)
+                      load_meshes=True)
+    gripper_hulls = live.gripper_mesh_local_hulls(robot)
     cap = cv2.VideoCapture(str(args.input))
     fps = cap.get(cv2.CAP_PROP_FPS) or 10.
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
@@ -327,7 +330,8 @@ def main():
         if state is not None:
             force = state["force"]
             state_source = state["source"]
-            gripper = live.gripper_points(robot, state["q"], T_world_robot)
+            gripper = live.gripper_meshes_world(
+                robot, state["q"], T_world_robot, gripper_hulls)
 
         metrics = None
         for panel, camera in enumerate(live.CAMERAS):
@@ -351,7 +355,7 @@ def main():
         put(frame, "key", (585, 43), .48, (255, 255, 0), 2)
         put(frame, "socket", (655, 43), .48, (255, 0, 255), 2)
         put(frame, "target/axis", (760, 43), .48, (40, 230, 80), 2)
-        put(frame, "gripper FK", (910, 43), .48, (0, 165, 255), 2)
+        put(frame, "Robotiq mesh FK", (910, 43), .48, (0, 165, 255), 2)
         put(frame, "residual", (1055, 43), .48, (30, 30, 255), 2)
         put(frame, f"natural speed  |  correction t = {t-clip_start:04.1f} s",
             (1450, 45), .55, (210, 220, 230), 2)

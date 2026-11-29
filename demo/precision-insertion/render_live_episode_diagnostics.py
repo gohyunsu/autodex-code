@@ -190,26 +190,46 @@ def draw_key(image, camera, panel, T, calibration):
                          panel), (0, 255, 255), 3)
 
 
-GRIPPER_LINKS = (
-    "robotiq_85_base_link", "robotiq_85_left_knuckle_link",
-    "robotiq_85_left_finger_link", "robotiq_85_left_finger_tip_link",
-    "robotiq_85_right_knuckle_link", "robotiq_85_right_finger_link",
-    "robotiq_85_right_finger_tip_link")
-GRIPPER_EDGES = ((0, 1), (1, 2), (2, 3), (0, 4), (4, 5), (5, 6))
+ROBOTIQ_VISUAL_TOKENS = (
+    "robotiq", "knuckle", "finger", "finger_tip")
 
 
-def gripper_points(robot: URDF, q: np.ndarray, T_world_robot: np.ndarray):
+def gripper_mesh_local_hulls(robot: URDF) -> dict[str, np.ndarray]:
+    """Cache the actual Robotiq visual-mesh hulls in geometry coordinates."""
+    hulls = {}
+    for node in robot.scene.graph.nodes_geometry:
+        if not any(token in node.lower() for token in ROBOTIQ_VISUAL_TOKENS):
+            continue
+        _, geometry_name = robot.scene.graph[node]
+        mesh = robot.scene.geometry[geometry_name]
+        # One projected contour per visual submesh preserves the base, outer
+        # knuckles, inner links and fingertips instead of reducing the hand to
+        # a seven-joint stick figure.  A 3-D convex hull is sufficient for its
+        # 2-D outer border and removes duplicated DAE vertices up front.
+        hulls[node] = np.asarray(mesh.convex_hull.vertices, float)
+    if not hulls:
+        raise ValueError("Robotiq URDF exposes no visual gripper meshes")
+    return hulls
+
+
+def gripper_meshes_world(robot: URDF, q: np.ndarray,
+                         T_world_robot: np.ndarray,
+                         local_hulls: dict[str, np.ndarray]):
     robot.update_cfg(np.asarray(q[:8], float))
-    return np.asarray([(T_world_robot @ robot.get_transform(
-        link, "fr3_link0"))[:3, 3] for link in GRIPPER_LINKS])
+    meshes = []
+    for node, vertices in local_hulls.items():
+        T_robot_geometry, _ = robot.scene.graph[node]
+        meshes.append(transform(T_world_robot @ T_robot_geometry, vertices))
+    return meshes
 
 
-def draw_gripper(image, camera, panel, points_world, calibration):
-    uv = panel_uv(project(points_world, camera, calibration), panel)
-    for a, b in GRIPPER_EDGES:
-        line(image, uv[[a, b]], (0, 165, 255), 4)
-    for value in uv:
-        point(image, value, (0, 165, 255), 5)
+def draw_gripper(image, camera, panel, meshes_world, calibration):
+    for vertices in meshes_world:
+        uv = panel_uv(project(vertices, camera, calibration), panel)
+        if len(uv) < 3 or not np.isfinite(uv).all():
+            continue
+        hull = cv2.convexHull(np.rint(uv).astype(np.int32))
+        cv2.polylines(image, [hull], True, (0, 165, 255), 3, cv2.LINE_AA)
 
 
 def translucent_bar(image, y0, y1, alpha=.72):
@@ -286,7 +306,8 @@ def main():
     writer = cv2.VideoWriter(str(args.output), cv2.VideoWriter_fourcc(*"mp4v"),
                              fps, (width, height))
     robot = URDF.load(str(args.robot_urdf), build_scene_graph=True,
-                      load_meshes=False)
+                      load_meshes=True)
+    gripper_hulls = gripper_mesh_local_hulls(robot)
     frame_i = 0
     while True:
         ok, frame = cap.read()
@@ -307,7 +328,8 @@ def main():
         if state is not None:
             force = state["force"]
             state_source = state["source"]
-            grip = gripper_points(robot, state["q"], T_world_robot)
+            grip = gripper_meshes_world(
+                robot, state["q"], T_world_robot, gripper_hulls)
 
         for panel, camera in enumerate(CAMERAS):
             draw_socket(frame, camera, panel, T_world_socket, calibration)
