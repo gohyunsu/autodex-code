@@ -208,6 +208,10 @@ class FrankaExecutor:
         # Finger config (planner order, radians) the hand was last commanded to.
         # reset() plans its retract from this, so it must track reality.
         self._last_hand_qpos = self._hand_init.copy()
+        # Populated by `_close_parallel_gripper`.  It is evidence only; stock
+        # pickup behavior is unchanged.  Post-success extraction uses the
+        # Robotiq terminal state to avoid withdrawing with empty jaws.
+        self._last_parallel_grasp_state = None
         # Last command actually sent to the hand (controller units) — the start
         # point for _ramp_hand, so a ramp never jumps from a stale value.
         self._last_hand_action = (
@@ -357,6 +361,8 @@ class FrankaExecutor:
         """Close once and return the measured planner-space joint state."""
         if self._is_robotiq:
             q = self.hand.close_until_contact()
+            self._last_parallel_grasp_state = dict(
+                getattr(self.hand, "last_close_state", None) or {})
         else:
             response = self.arm.grasp(
                 force=self.gripper_force_n, speed=self.gripper_speed_m_s,
@@ -371,6 +377,10 @@ class FrankaExecutor:
                          if isinstance(response, dict) else 0.03)
             q = np.asarray([np.clip(width * 0.5, 0.0, 0.04)] * 2,
                            dtype=np.float64)
+            self._last_parallel_grasp_state = {
+                "gripper_grasping": bool(state.get("gripper_grasping", False)),
+                "gripper_width": width,
+            }
         self._last_hand_qpos = q.copy()
         self._last_hand_action = q.copy()
         return q

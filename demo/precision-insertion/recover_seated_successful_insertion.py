@@ -209,12 +209,12 @@ def _plan(
     selected = None
 
     # A fully seated 80 mm key exposes only its upper 25 mm above the 55 mm
-    # socket.  The Robotiq fingertip collision bodies extend below their
-    # nominal pinch centre, so a centre at or below +40 mm still meets the
-    # rim.  Start just above the CAD key centre/end plane: the lower part of
-    # each long fingertip remains alongside the exposed key while the normal
-    # AutoDex world check keeps the fingertip bodies clear of the rim.
-    for offset in (0.040, 0.045, 0.050, 0.035, 0.030):
+    # socket.  Prefer the lowest pinch centre that passes the normal AutoDex
+    # whole-gripper/socket collision and full reset-path checks: the earlier
+    # +40 mm choice was plan-feasible but closed above the physical key.  Low
+    # offsets that really meet the rim are rejected by those existing checks,
+    # after which the search naturally moves upward.
+    for offset in (0.030, 0.035, 0.040, 0.045, 0.050):
         for variant in range(UPRIGHT_APPROACH_VARIANTS):
             identifier = ("table", "0", f"{variant:03d}")
             analytic = analytic_franka_gripper_grasp_for_candidate(
@@ -495,7 +495,20 @@ def _execute(attempt: Path, report_path: Path,
             follow(resume_tail, speed=.25)
         phase = "close_on_exposed_key"
         grasp_q = np.asarray(executor._close_parallel_gripper(), dtype=float)
-        grasp_state = dict(executor.hand.get_data())
+        grasp_state = dict(
+            getattr(executor, "_last_parallel_grasp_state", None) or {})
+        if int(grasp_state.get("object_state", -1)) != 2:
+            # Do not infer a held key from the command.  Return along the
+            # already checked open-hand pickup path so another lower/rotated
+            # plan can be tried without moving the socket or pretending reset
+            # succeeded.
+            phase = "empty_close_return_to_clear"
+            executor._holding_object = False
+            executor.release(None, open_to_init=True)
+            follow(paths["pickup_approach"][::-1], hand_q=0.0)
+            raise RuntimeError(
+                "Robotiq closed without key contact during seated extraction "
+                f"(object_state={grasp_state.get('object_state')})")
         executor._holding_object = True
         for name in ("axis_withdrawal", "held_transfer"):
             phase = name

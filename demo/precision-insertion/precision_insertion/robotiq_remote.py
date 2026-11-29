@@ -54,6 +54,12 @@ class RobotiqRemote:
         self._state.setsockopt(zmq.LINGER, 0)
         self._state.connect(f"tcp://{self.host}:{self.state_port}")
         self._last_command_position = 0
+        # Exact terminal status returned by the most recent close command.
+        # `object_state == 2` means the fingers stopped on an object while
+        # closing; `3` means they reached the requested fully-closed position.
+        # Keep this state beside the measured planner joint so reset logic can
+        # distinguish a real regrasp from an empty close.
+        self.last_close_state: dict[str, Any] | None = None
         self.save_path: str | None = None
 
     def _new_command_socket(self):
@@ -155,6 +161,7 @@ class RobotiqRemote:
     def close_until_contact(self, *, speed: int | None = None,
                             force: int | None = None,
                             timeout_s: float = 5.0) -> np.ndarray:
+        self.last_close_state = None
         state = self._set_position(
             255, speed=self.speed if speed is None else speed,
             force=self.force if force is None else force)
@@ -162,6 +169,7 @@ class RobotiqRemote:
         while True:
             if int(state.get("object_state", 0)) in (1, 2, 3) or not bool(
                     state.get("go_to", False)):
+                self.last_close_state = dict(state)
                 return robotiq_q_from_position(state["position"])
             if time.monotonic() >= deadline:
                 raise TimeoutError("Robotiq close did not finish within timeout")

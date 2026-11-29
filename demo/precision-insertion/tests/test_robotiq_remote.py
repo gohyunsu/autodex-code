@@ -51,6 +51,17 @@ def test_close_until_contact_returns_measured_not_requested_joint():
 
     assert client.sent == [(255, 255, 255)]
     np.testing.assert_allclose(measured, robotiq_q_from_position(166))
+    assert client.last_close_state == contact
+
+
+def test_close_records_full_close_without_mislabeling_contact():
+    empty = {"position": 255, "requested_position": 255,
+             "object_state": 3, "go_to": True}
+    client = _client([empty])
+
+    client.close_until_contact()
+
+    assert client.last_close_state == empty
 
 
 def test_feedback_and_motion_requests_share_one_req_socket_serially():

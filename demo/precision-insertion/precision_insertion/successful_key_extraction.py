@@ -434,8 +434,11 @@ class StockSuccessfulKeyExtraction:
                 self.read_state(), phase="before_successful_extraction")
             self.executor._holding_object = False
 
-            def follow(name: str, *, hand_q: float | None = None) -> None:
+            def follow(name: str, *, hand_q: float | None = None,
+                       reverse: bool = False) -> None:
                 command = np.asarray(paths[name], dtype=np.float64).copy()
+                if reverse:
+                    command = command[::-1].copy()
                 if hand_q is not None:
                     command[:, 7] = float(hand_q)
                 hand = np.asarray([
@@ -460,10 +463,22 @@ class StockSuccessfulKeyExtraction:
                 else:
                     raise RuntimeError(
                         "radial seated-key reset currently needs Robotiq")
-                self.executor._holding_object = True
-                evidence.append({"name": "regrasp_commanded",
+                grasp_state = dict(getattr(
+                    self.executor, "_last_parallel_grasp_state", None) or {})
+                evidence.append({"name": "regrasp_terminal_state",
                                  "hand_q": grasp_q.tolist(),
+                                 "robotiq_state": grasp_state,
                                  "timestamp_s": time.time()})
+                if int(grasp_state.get("object_state", -1)) != 2:
+                    phase = "empty_close_return_to_clear"
+                    self.executor._holding_object = False
+                    self.executor.release(None, open_to_init=True)
+                    follow("pickup_approach", hand_q=0.0, reverse=True)
+                    raise RuntimeError(
+                        "Robotiq closed without key contact during seated "
+                        "extraction (object_state="
+                        f"{grasp_state.get('object_state')})")
+                self.executor._holding_object = True
             phase = "withdraw_key"
             with timed("trial.extraction.socket_axis_withdraw", phase="trial",
                        kind="motion", attempt_id=attempt.attempt_id):
@@ -512,6 +527,7 @@ class StockSuccessfulKeyExtraction:
                 "phase": phase,
                 "error_type": type(exc).__name__,
                 "error": str(exc),
+                "evidence": evidence,
                 "stop_acknowledgement": stopped,
             })
             raise
