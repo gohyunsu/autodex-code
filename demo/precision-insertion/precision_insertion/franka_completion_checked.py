@@ -66,8 +66,16 @@ class CompletionCheckedFrankaMixin:
             deferred.append(np.asarray(target, dtype=np.float64).copy())
 
         self._precision_follow_active = True
+        # ZeroDex loads its commissioned clear-view joint pose into the stock
+        # executor's ``_clear_view`` field.  Comparing only against AutoDex's
+        # module constant misclassified the last empty-hand reset segment and
+        # disabled the stock landing move, even though that path ended at the
+        # correct ZeroDex clear view.
+        clear_target = np.asarray(
+            getattr(self, "_clear_view", FR3_CLEAR_VIEW), dtype=np.float64)
         clear_return = (not bool(getattr(self, "_holding_object", False)) and
-                        np.max(np.abs(path[-1, :7] - FR3_CLEAR_VIEW)) <= 1e-3)
+                        clear_target.shape == (7,) and
+                        np.max(np.abs(path[-1, :7] - clear_target)) <= 1e-3)
         # Stock landing is useful after the object has been released: the
         # last clear-view residual must not strand an otherwise completed
         # insertion. Keep it disabled while carrying a key or near contact.

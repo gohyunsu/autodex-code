@@ -150,6 +150,20 @@ def test_empty_hand_clear_view_uses_stock_landing_then_measured_completion(
     assert arm.stops == 1
 
 
+def test_zero_dex_custom_clear_view_uses_stock_landing(monkeypatch):
+    monkeypatch.setattr(_Stock, "_follow", _stock_follow_stub)
+    goal = np.asarray(FR3_CLEAR_VIEW, dtype=float) + np.array(
+        [.15, 0, 0, 0, 0, 0, 0])
+    arm = _Arm(goal + np.array([.073, 0, 0, 0, 0, 0, 0]))
+    executor = _wrapper(arm)
+    executor._clear_view = goal.copy()
+    executor._holding_object = False
+    executor._follow(np.vstack([goal + .1, goal]))
+    assert len(arm.moves) == 1
+    np.testing.assert_allclose(arm.moves[0], goal)
+    np.testing.assert_allclose(arm.q, goal)
+
+
 def test_held_clear_view_path_does_not_make_stock_landing(monkeypatch):
     monkeypatch.setattr(_Stock, "_follow", _stock_follow_stub)
     goal = np.asarray(FR3_CLEAR_VIEW, dtype=float)
