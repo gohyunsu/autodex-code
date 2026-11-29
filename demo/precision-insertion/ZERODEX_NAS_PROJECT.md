@@ -248,12 +248,12 @@ candidate ID or general-purpose conservative filter.
 ## Record each pipeline run without NAS I/O
 
 `run_zerodex_capture4.sh --run` and `--plan-only` start a local capture4
-recorder for camera `26053248`, then run the pipeline. The recorder reads
+recorder for the configured capture4 views, then run the pipeline. The recorder reads
 the existing camera shared memory without claiming the camera. It writes a
 full-resolution 10 fps MJPG AVI, source frame IDs and read timestamps to
 `/home/capture4/precision_insertion_capture4_20261027/recordings/YYYYMMDD/RUN_ID/video/`.
-The local PC writes
-`runs/zerodex_capture4/_recording_receipts/RUN_ID/recording_ref.json`.
+The local main PC writes
+`$PRECISION_LOCAL_PROJECT_ROOT/runs/zerodex_capture4/_recording_receipts/RUN_ID/recording_ref.json`.
 A recording failure is visible there but does not change the pipeline's grasp
 or insertion decisions. Launch files and socket-session evidence for the same
 ID live under `runs/zerodex_capture4/_control/RUN_ID`; the episode ledger uses
@@ -278,26 +278,25 @@ anything still misplaced; on 2026-11-03 it found 10 capture directories
 read-only. Re-running `link_zerodex_nas_runtime.py` no longer creates a
 mutable `runs/` directory inside `runtime/active_shared_data`.
 
-A file-access trace of `run_zerodex_capture4.sh --check` on 2026-10-30
-observed 196 NAS pathname operations over 40 unique resolved prefixes/files.
-All asset files were below `/mnt/paradex2/hyunsu/precision_insertion`; the
-only `/mnt/paradex2` operations were ancestor-directory `lstat` calls made by
-path resolution. No old `/home/hyunsu/shared_data/AutoDex` or
-`/home/robot/shared_data` path was opened. The project asset/runtime views had
-93 symlinks, zero broken targets, and zero targets outside the project root.
-This proves the static preflight path scope, not every future live callback;
-live traces should be checked again after the next full episode.
+A historical 2026-10-30 trace still read immutable assets from NAS. That is no
+longer the live contract. `materialize_zerodex_local_runtime.py` explicitly
+copies the required immutable inputs to
+`$PRECISION_LOCAL_PROJECT_ROOT/runtime/active_shared_data`, resolves copied
+symlinks to regular local files, and rewrites active JSON paths. The live
+launcher rejects a shared root, stage root, output root, receipt root,
+development root, timing root, model checkpoint, calibration, or table-plane
+path that resolves below `/mnt/paradex2`.
 
-**No full-video NAS upload happens while the pipeline runs.** The main-PC run
-ledger and small snapshots are written to the NAS project during the trial;
-the camera video remains on capture4 until the separate upload command. The
-high-frequency timing trace is written to `/tmp/precision-insertion-timing`
-during the run and copied once beside the NAS run ledger on orderly exit.
-After the pipeline exits, use:
+**No NAS read or write is part of live execution.** The main-PC run ledger,
+snapshots, controls and recording receipt remain under
+`$PRECISION_LOCAL_PROJECT_ROOT/runs/zerodex_capture4`; high-frequency timing
+stays under `/tmp/precision-insertion-timing`; and camera video remains on
+capture4's local SSD. After the pipeline exits, an operator may explicitly
+publish a finished run with:
 
 ```bash
 python3 demo/precision-insertion/upload_zerodex_recording.py \
-  --receipt /mnt/paradex2/hyunsu/precision_insertion/runs/zerodex_capture4/_recording_receipts/RUN_ID/recording_ref.json
+  --receipt "$PRECISION_LOCAL_PROJECT_ROOT/runs/zerodex_capture4/_recording_receipts/RUN_ID/recording_ref.json"
 ```
 
 The uploader copies the finished recording into
