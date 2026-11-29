@@ -26,6 +26,43 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def recording_entries(recording: dict) -> list[dict]:
+    """Return the videos described by either recorder manifest version."""
+    if recording.get("schema") == (
+            "precision_insertion_multiview_recording_manifest_v1"):
+        missing = recording.get("missing_camera_ids", [])
+        if missing:
+            raise ValueError(
+                "finished multi-view recording is incomplete: " +
+                ",".join(str(value) for value in missing))
+        camera_ids = recording.get("camera_ids")
+        views = recording.get("views")
+        if not isinstance(camera_ids, list) or not isinstance(views, dict):
+            raise ValueError("invalid multi-view recording manifest")
+        entries = []
+        for camera_id in camera_ids:
+            view = views.get(str(camera_id))
+            if not isinstance(view, dict) or not view.get("video"):
+                raise ValueError(
+                    f"multi-view recording lacks camera {camera_id}")
+            entries.append({
+                "camera_id": str(camera_id),
+                "relative_path": str(
+                    Path("video") / str(camera_id) / view["video"]),
+                "video_sha256": view["video_sha256"],
+                "frame_count": int(view["frame_count"]),
+            })
+        return entries
+    if recording.get("video"):
+        return [{
+            "camera_id": str(recording.get("camera_id", "selected")),
+            "relative_path": str(Path("video") / recording["video"]),
+            "video_sha256": recording["video_sha256"],
+            "frame_count": int(recording["frame_count"]),
+        }]
+    raise ValueError("finished run has no recorded video")
+
+
 def upload(receipt_path: Path, nas_root: Path, *, ssh_port: int = 77) -> Path:
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     if receipt.get("schema") != "precision_insertion_zerodex_recording_receipt_v1":
@@ -34,8 +71,9 @@ def upload(receipt_path: Path, nas_root: Path, *, ssh_port: int = 77) -> Path:
     if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id) or len(run_id) < 8:
         raise ValueError("invalid run ID")
     recording = receipt.get("recording")
-    if not isinstance(recording, dict) or not recording.get("video"):
-        raise ValueError("finished run has no recorded video")
+    if not isinstance(recording, dict):
+        raise ValueError("finished run has no recording manifest")
+    entries = recording_entries(recording)
     day = run_id[:8]
     if not re.fullmatch(r"\d{8}", day):
         raise ValueError("run ID does not begin with YYYYMMDD")
@@ -49,16 +87,22 @@ def upload(receipt_path: Path, nas_root: Path, *, ssh_port: int = 77) -> Path:
         ["rsync", "-a", "--no-owner", "--no-group", "--no-perms",
          "-e", f"ssh -p {ssh_port} -o BatchMode=yes",
          source, str(destination) + "/"], check=True)
-    video = destination / "video" / recording["video"]
-    if _sha256(video) != recording["video_sha256"]:
-        raise ValueError(f"uploaded video hash differs from recorder: {video}")
+    for entry in entries:
+        video = destination / entry["relative_path"]
+        if _sha256(video) != entry["video_sha256"]:
+            raise ValueError(
+                f"uploaded video hash differs from recorder: {video}")
     shutil.copy2(receipt_path, destination / "recording_ref.json")
     summary = {
         "schema": "precision_insertion_zerodex_nas_run_v1",
         "run_id": run_id, "rig": "zerodex_capture4",
-        "recording": str(video.relative_to(nas_root.resolve())),
-        "video_sha256": recording["video_sha256"],
-        "frame_count": recording["frame_count"],
+        "recordings": [{
+            "camera_id": entry["camera_id"],
+            "path": str((destination / entry["relative_path"]).relative_to(
+                nas_root.resolve())),
+            "video_sha256": entry["video_sha256"],
+            "frame_count": entry["frame_count"],
+        } for entry in entries],
         "pipeline_exit_code": receipt["pipeline_exit_code"],
         "code_commit": receipt.get("code_commit"),
     }

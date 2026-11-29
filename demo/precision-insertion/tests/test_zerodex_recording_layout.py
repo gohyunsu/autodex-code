@@ -18,6 +18,17 @@ def _module():
     return module
 
 
+def _upload_module():
+    source = (Path(__file__).resolve().parents[1] /
+              "upload_zerodex_recording.py")
+    spec = importlib.util.spec_from_file_location(
+        "upload_zerodex_recording", source)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_recording_receipt_uses_run_tree(tmp_path):
     path = _module().recording_receipt_directory(
         tmp_path / "runs/zerodex_capture4/_recording_receipts",
@@ -29,6 +40,37 @@ def test_recording_receipt_uses_run_tree(tmp_path):
 def test_recording_receipt_rejects_path_components(tmp_path):
     with pytest.raises(ValueError, match="path-safe"):
         _module().recording_receipt_directory(tmp_path, "../other")
+
+
+def test_post_run_uploader_accepts_all_view_manifest():
+    recording = {
+        "schema": "precision_insertion_multiview_recording_manifest_v1",
+        "camera_ids": ["100", "101"],
+        "missing_camera_ids": [],
+        "views": {
+            "100": {"video": "100.avi", "video_sha256": "a" * 64,
+                    "frame_count": 12},
+            "101": {"video": "101.avi", "video_sha256": "b" * 64,
+                    "frame_count": 13},
+        },
+    }
+    assert _upload_module().recording_entries(recording) == [
+        {"camera_id": "100", "relative_path": "video/100/100.avi",
+         "video_sha256": "a" * 64, "frame_count": 12},
+        {"camera_id": "101", "relative_path": "video/101/101.avi",
+         "video_sha256": "b" * 64, "frame_count": 13},
+    ]
+
+
+def test_post_run_uploader_rejects_incomplete_all_view_manifest():
+    recording = {
+        "schema": "precision_insertion_multiview_recording_manifest_v1",
+        "camera_ids": ["100", "101"],
+        "missing_camera_ids": ["101"],
+        "views": {"100": {"video": "100.avi"}},
+    }
+    with pytest.raises(ValueError, match="incomplete"):
+        _upload_module().recording_entries(recording)
 
 
 def test_all_view_recording_spans_first_motion_to_final_capture(
