@@ -8,7 +8,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from precision_insertion.held_reverse_route import (  # noqa: E402
-    assemble_reverse_held_trajectory,
+    _egress_audit_wrist_samples, assemble_reverse_held_trajectory,
 )
 from precision_insertion.path_audit import PathAuditLimits  # noqa: E402
 from precision_insertion.corrected_hold_recovery import (  # noqa: E402
@@ -65,3 +65,15 @@ def test_fresh_joint_feedback_moves_held_key_hypothesis_with_wrist():
         planner=LinearFK(), failed_key_pose=key,
         failed_q=failed, current_q=current)
     assert np.isclose(moved[0, 3], .05)
+
+
+def test_recovery_audit_omits_only_already_occupied_start_sample():
+    first = _path(4, 3, .7)
+    second = _path(3, 2, .7)
+    samples = _egress_audit_wrist_samples(
+        planner=LinearFK(), parts=[("join_to_reverse_xy", first),
+                                   ("reverse_xy", second)])
+    assert len(samples["join_to_reverse_xy"]) == 1
+    assert np.isclose(samples["join_to_reverse_xy"][0][0, 3], .03)
+    assert len(samples["reverse_xy"]) == 2
+    assert np.isclose(samples["reverse_xy"][0][0, 3], .03)

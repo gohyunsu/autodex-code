@@ -60,6 +60,15 @@ def test_motion_only_backend_accepts_close_hand_binary_checkpoint():
     ) == "YES"
 
 
+def test_motion_only_backend_delegates_non_label_correction_prompt():
+    delegate = FakeBackend("{\"box_2d\": [10, 20, 30, 40]}")
+    backend = MotionOnlyNoLabelBackend(correction_backend=delegate)
+    prompt = "Locate the visible circular key end. Return box_2d only."
+    assert backend.infer([_image()], prompt) == (
+        "{\"box_2d\": [10, 20, 30, 40]}")
+    assert delegate.calls[0][1] == prompt
+
+
 def test_local_classification_resizes_only_model_inputs_and_records_mapping():
     class StubQwen:
         model_id = "local-test"

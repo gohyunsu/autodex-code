@@ -436,17 +436,6 @@ def test_checkpoint_reinit_uses_measured_fk_delta_and_post_bootstrap_frame(
     second_T = first_T.copy()
     second_T[0, 3] += .01
 
-    class Pose:
-        def __init__(self, seq, T):
-            self.seq = seq
-            self.pose_world = T
-            self.calibration_session = None
-
-        def to_record(self):
-            return {"schema": "forgehand.tracked_pose.v1", "seq": self.seq,
-                    "T": self.pose_world.tolist()}
-
-    poses = iter((Pose(41, first_T), Pose(51, second_T)))
     waits = []
 
     class Subscriber:
@@ -457,7 +446,7 @@ def test_checkpoint_reinit_uses_measured_fk_delta_and_post_bootstrap_frame(
         @staticmethod
         def wait_for_valid(**kwargs):
             waits.append(kwargs)
-            return next(poses)
+            raise AssertionError("exact checkpoint optimizer pose must be used")
 
     runtime = mvgotrack_runtime.MVGoTrackRuntime(
         mvgotrack_runtime.MVGoTrackRuntimeConfig(
@@ -470,21 +459,25 @@ def test_checkpoint_reinit_uses_measured_fk_delta_and_post_bootstrap_frame(
     runtime._remote_session = Path("/remote/session")
     runtime._remote_mesh = Path("/remote/session/key.obj")
     runtime._tracked_object = "key"
-    manager_frames = iter((40, 50))
+    manager_results = iter((
+        {"ok": True, "frame_index": 40, "t": 100.,
+         "T_w_o": first_T.tolist(),
+         "bootstrap": [{"fit_status": "converged", "score": .7}]},
+        {"ok": True, "frame_index": 50, "t": 101.,
+         "T_w_o": second_T.tolist(),
+         "bootstrap": [{"fit_status": "converged", "score": .8}]},
+    ))
     monkeypatch.setattr(runtime, "_scp", lambda *_args: None)
     monkeypatch.setattr(runtime, "_ssh", lambda *_args, **_kwargs:
-                        SimpleNamespace(stdout=json.dumps({
-                            "ok": True, "frame_index": next(manager_frames)}) + "\n"))
+                        SimpleNamespace(stdout=json.dumps(
+                            next(manager_results)) + "\n"))
     monkeypatch.setattr(
         mvgotrack_runtime, "alignment_from_tracker",
         lambda **kwargs: {"seq": kwargs["pose"].seq})
 
-    assert runtime.measure(runner=runner) == {"seq": 41}
-    assert runtime.measure(runner=runner) == {"seq": 51}
-    assert waits == [
-        {"after_seq": 40, "timeout_s": 4.},
-        {"after_seq": 50, "timeout_s": 4.},
-    ]
+    assert runtime.measure(runner=runner) == {"seq": 40}
+    assert runtime.measure(runner=runner) == {"seq": 50}
+    assert waits == []
     first_prediction = np.loadtxt(
         runner.output_dir / "mvgotrack/checkpoint_reinitializations/000/"
         "T_world_key_prediction.txt")
@@ -496,6 +489,12 @@ def test_checkpoint_reinit_uses_measured_fk_delta_and_post_bootstrap_frame(
     expected_second[0, 3] = .01
     expected_second = expected_second @ first_T
     np.testing.assert_allclose(second_prediction, expected_second)
+    first_result = json.loads((
+        runner.output_dir / "mvgotrack/checkpoint_reinitializations/000/"
+        "result.json").read_text())
+    assert first_result["pose_source"] == (
+        "exact_stopped_frame_multiview_optimization")
+    assert first_result["tracker_pose"]["score"] == .7
 
 
 def test_checkpoint_reinit_appends_after_prior_trial_directories(

@@ -11,11 +11,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import time
 from uuid import uuid4
 
 import numpy as np
 
 from .assets import AssetPaths
+from .geometry import validate_se3
 from .live_key_trial import ObservedLiveKey, PreparedLiveKeyTrial
 from .mvgotrack import MVGoTrackSubscriber, alignment_from_tracker
 from .timing_profile import timed
@@ -23,6 +25,71 @@ from .timing_profile import timed
 
 DEFAULT_CAPTURE4_CAMERAS = (
     "26053248", "25322639", "25305462", "25322642")
+
+
+@dataclass(frozen=True)
+class MVGoTrackCheckpointPose:
+    """Exact stopped-frame pose returned by capture4 reinitialization.
+
+    The resident tracker resumes publishing immediately after a checkpoint
+    optimization.  Using the *next* publication can therefore replace the
+    stopped-frame multiview solution with an occluded in-motion update.  The
+    capture4 manager already returns the optimized matrix and its grouped
+    frame index; preserve that result as the checkpoint measurement itself.
+    """
+
+    seq: int
+    object_name: str
+    pose_world: np.ndarray
+    score: float | None
+    frame_ids: dict[str, int]
+    stamp_publish: float
+    calibration_session: str | None
+    fit_status: str
+
+    @classmethod
+    def from_manager_record(
+        cls, record: dict, *, object_name: str,
+        camera_ids: tuple[str, ...], calibration_session: str | None,
+    ) -> "MVGoTrackCheckpointPose":
+        frame = record.get("frame_index")
+        if type(frame) is not int or frame < 0 or record.get("ok") is not True:
+            raise ValueError("checkpoint result lacks a successful frame index")
+        pose = validate_se3(
+            record.get("T_w_o"), name="checkpoint optimized T_world_key")
+        bootstrap = record.get("bootstrap")
+        final = (bootstrap[-1] if isinstance(bootstrap, list) and bootstrap and
+                 isinstance(bootstrap[-1], dict) else {})
+        raw_score = final.get("score")
+        score = None if raw_score is None else float(raw_score)
+        if score is not None and not np.isfinite(score):
+            score = None
+        stamp = float(record.get("t", time.time()))
+        if not np.isfinite(stamp):
+            stamp = time.time()
+        return cls(
+            seq=frame, object_name=object_name, pose_world=pose,
+            score=score,
+            frame_ids={camera: frame for camera in camera_ids},
+            stamp_publish=stamp, calibration_session=calibration_session,
+            fit_status=str(final.get("fit_status", "checkpoint_reinit")))
+
+    def to_record(self) -> dict:
+        return {
+            "schema": "precision_insertion_mvgotrack_checkpoint_pose_v1",
+            "seq": self.seq,
+            "object": self.object_name,
+            "frame": "world",
+            "T": self.pose_world.tolist(),
+            "valid": True,
+            "status": "checkpoint_multiview_optimized",
+            "fit_status": self.fit_status,
+            "score": self.score,
+            "frame_ids": dict(self.frame_ids),
+            "stamp_publish": self.stamp_publish,
+            "calib_session": self.calibration_session,
+            "source": "capture4_start_or_reinit_response",
+        }
 
 
 def _camera_subset_sha256(path: Path, camera_ids: tuple[str, ...]) -> str:
@@ -175,7 +242,7 @@ class MVGoTrackRuntime:
             timeout=max(20., self.config.timeout_s + 10.))
 
     @staticmethod
-    def _manager_frame_index(stdout: str) -> int | None:
+    def _manager_result(stdout: str) -> dict | None:
         """Read the frame optimized by an in-place tracker reinitialization.
 
         The resident tracker publishes continuously.  Waiting merely for a
@@ -190,11 +257,16 @@ class MVGoTrackRuntime:
             except json.JSONDecodeError:
                 continue
             if isinstance(row, dict) and type(row.get("frame_index")) is int:
-                return row["frame_index"]
+                return row
         return None
 
+    @classmethod
+    def _manager_frame_index(cls, stdout: str) -> int | None:
+        row = cls._manager_result(stdout)
+        return None if row is None else row["frame_index"]
+
     def _remote_reinitialize(self, *, pose: Path, remote_pose: Path,
-                             local_log: Path) -> int:
+                             local_log: Path) -> tuple[int, dict | None]:
         if (self._remote_session is None or self._remote_mesh is None or
                 self._tracked_object is None or self._subscriber is None):
             raise RuntimeError("MV-GoTrack remote session is not initialized")
@@ -208,8 +280,11 @@ class MVGoTrackRuntime:
             "--init-pose", str(remote_pose),
             "--endpoint", self.config.endpoint)
         local_log.write_text(result.stdout, encoding="utf-8")
-        optimized_frame = self._manager_frame_index(result.stdout)
-        return max(before, -1 if optimized_frame is None else optimized_frame)
+        optimized = self._manager_result(result.stdout)
+        optimized_frame = (None if optimized is None else
+                           optimized["frame_index"])
+        return (max(before, -1 if optimized_frame is None else optimized_frame),
+                optimized)
 
     def _checkpoint_prediction(self, *, runner) -> tuple[np.ndarray, np.ndarray]:
         """Predict the stopped key pose from the last optimized pose and FK.
@@ -265,13 +340,24 @@ class MVGoTrackRuntime:
             f"checkpoint_{checkpoint_index:03d}_T_world_key.txt")
         with timed("mvgotrack.checkpoint_reinit", phase="tracker", kind="gpu",
                    iteration=checkpoint_index):
-            barrier = self._remote_reinitialize(
+            barrier, optimized = self._remote_reinitialize(
                 pose=pose_path, remote_pose=remote_pose,
                 local_log=local / "manager_stdout.txt")
-        with timed("mvgotrack.checkpoint_pose", phase="tracker", kind="wait",
-                   iteration=checkpoint_index):
-            pose = self._subscriber.wait_for_valid(
-                after_seq=barrier, timeout_s=self.config.timeout_s)
+        if optimized is not None and optimized.get("T_w_o") is not None:
+            pose = MVGoTrackCheckpointPose.from_manager_record(
+                optimized, object_name=self._tracked_object,
+                camera_ids=self.config.camera_ids,
+                calibration_session=self.config.expected_calibration_session)
+            pose_source = "exact_stopped_frame_multiview_optimization"
+        else:
+            # Compatibility with older capture4 managers that returned only
+            # the frame barrier.  New deployments return T_w_o and avoid this
+            # extra continuously tracked frame.
+            with timed("mvgotrack.checkpoint_pose", phase="tracker", kind="wait",
+                       iteration=checkpoint_index):
+                pose = self._subscriber.wait_for_valid(
+                    after_seq=barrier, timeout_s=self.config.timeout_s)
+            pose_source = "first_published_pose_after_checkpoint"
         require_matching_camera_world(
             self.config.expected_calibration_session,
             pose.calibration_session)
@@ -285,6 +371,7 @@ class MVGoTrackRuntime:
             "tracker_pose": pose.to_record(),
             "sequence_barrier": barrier,
             "method": "multiview_reoptimization_from_measured_fk_prediction",
+            "pose_source": pose_source,
             "scope": "pose_estimation_not_task_success_gate",
         }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         return pose

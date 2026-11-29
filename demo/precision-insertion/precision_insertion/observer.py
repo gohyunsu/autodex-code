@@ -42,6 +42,13 @@ class MotionOnlyNoLabelBackend:
     model = "motion_only_no_label"
     preferred_image_batch_size = 2
 
+    def __init__(self, correction_backend: ImageVLM | None = None):
+        # Outcome checkpoints can be bypassed while an image-grounded
+        # correction estimator still uses its real VLM.  Keeping the delegate
+        # explicit avoids fabricating a key-tip box merely because the run was
+        # launched with PRECISION_SKIP_LABELING=1.
+        self.correction_backend = correction_backend
+
     @staticmethod
     def _camera(prompt: str) -> str:
         marker = "Valid camera IDs: "
@@ -66,6 +73,8 @@ class MotionOnlyNoLabelBackend:
         elif "answer INSIDE" in prompt or "Reply A or B" in prompt:
             return "INSIDE" if "answer INSIDE" in prompt else "B"
         else:
+            if self.correction_backend is not None:
+                return self.correction_backend.infer(_images, prompt)
             raise ValueError("motion-only backend received an unknown checkpoint")
         return json.dumps({
             field: value,

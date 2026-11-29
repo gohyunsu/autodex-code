@@ -350,7 +350,11 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
         raise
 
     def configured_backend(launch):
-        if os.environ.get("PRECISION_SKIP_LABELING") == "1":
+        skip_labels = os.environ.get("PRECISION_SKIP_LABELING") == "1"
+        # MV-GoTrack produces metric correction without a VLM.  The
+        # SAM-half-ellipse route still needs Qwen to localize the visible key
+        # face, even when outcome labels are intentionally skipped.
+        if skip_labels and options.xy_estimator != "sam_half_ellipse":
             return MotionOnlyNoLabelBackend()
         height, width = launch.image_hw
         native_ceiling = (
@@ -364,7 +368,7 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
             if set(assessment_cameras(launch.camera_ids)) != set(vlm["workers"]):
                 raise ValueError(
                     "selected VLM cameras differ from distributed workers")
-            return DistributedQwenBackend(
+            result = DistributedQwenBackend(
                 model_id=model_id,
                 worker_root=Path(vlm["worker_root"]),
                 workers=vlm["workers"],
@@ -372,14 +376,18 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
                 max_new_tokens=vlm["max_new_tokens"],
                 classification_image_size=image_size,
                 log_path=options.run_output_dir / "distributed_qwen.jsonl")
-        return load_vlm_backend(
-            mode=vlm["mode"], model_id=model_id,
-            max_input_size=native_ceiling,
-            max_new_tokens=vlm["max_new_tokens"],
-            require_native_pixels=vlm["require_native_pixels"],
-            parallel_views=vlm["parallel_views"],
-            **({"classification_image_size": image_size}
-               if image_size is not None else {}))
+        else:
+            result = load_vlm_backend(
+                mode=vlm["mode"], model_id=model_id,
+                max_input_size=native_ceiling,
+                max_new_tokens=vlm["max_new_tokens"],
+                require_native_pixels=vlm["require_native_pixels"],
+                parallel_views=vlm["parallel_views"],
+                **({"classification_image_size": image_size}
+                   if image_size is not None else {}))
+        if skip_labels:
+            return MotionOnlyNoLabelBackend(correction_backend=result)
+        return result
 
     # cuRobo records CUDA graphs during the provisional-world warmup.  A
     # simultaneous local Qwen weight load allocates on the same CUDA context

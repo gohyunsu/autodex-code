@@ -119,6 +119,30 @@ def assemble_reverse_held_trajectory(
     return held_path, parts
 
 
+def _egress_audit_wrist_samples(*, planner, parts) -> dict[str, list[np.ndarray]]:
+    """Build recovery audit samples without re-vetoing the occupied start.
+
+    The first pose is measured robot state: it already exists physically and
+    cannot be made safer by refusing to leave it.  The reverse route remains
+    the exact inverse of executed correction/transfer/lift paths.  Drop only
+    that one starting sample; every subsequent egress sample retains the
+    existing held-key/hand/fixture collision audit.
+    """
+    result = {
+        name: [validate_se3(planner.fk_wrist(q), name=f"{name} FK")
+               for q in path]
+        for name, path in parts
+    }
+    if not parts:
+        raise ValueError("reverse route has no executed segments")
+    first_name = parts[0][0]
+    first = result[first_name]
+    if len(first) < 2:
+        raise ValueError("reverse route first segment has no egress sample")
+    result[first_name] = first[1:]
+    return result
+
+
 def plan_held_reverse_route(
     *, planner, trial_scene: dict, shared_root: Path, mode, calibration,
     current_q: np.ndarray, current_key_pose_robot: np.ndarray,
@@ -152,8 +176,7 @@ def plan_held_reverse_route(
     held_hand = current[7:].copy()
     held_relation = np.linalg.inv(key) @ validate_se3(
         planner.fk_wrist(current), name="current held wrist FK")
-    wrist = {name: [validate_se3(planner.fk_wrist(q), name=f"{name} FK")
-                    for q in path] for name, path in parts}
+    wrist = _egress_audit_wrist_samples(planner=planner, parts=parts)
     failures, distances, hashes = _audit_held_geometry_samples(
         shared_root=Path(shared_root), mode=mode, calibration=calibration,
         wrist=wrist, T_key_hand=held_relation, held_hand_q=held_hand,
