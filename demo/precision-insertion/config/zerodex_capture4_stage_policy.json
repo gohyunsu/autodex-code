@@ -1,6 +1,6 @@
 {
   "schema": "precision_insertion_zerodex_stage_policy_v1",
-  "key_prompt": "small white solid peg",
+  "key_prompt": "white plastic cylindrical key",
   "tabletop_pose_error_deg": 20.0,
   "post_lift_settle_s": 0.5,
   "axial_waypoint_step_m": 0.005,

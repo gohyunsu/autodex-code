@@ -167,13 +167,13 @@ def _capture_admitted_key(
         intrinsics_undist=init_orchestrator.intrinsics_undist,
         extrinsics_full=init_orchestrator.extrinsics,
         calibrated_camera_ids=calibrated_camera_ids)
-    # A transient SAM3 socket-as-key mask should not end an otherwise ready
-    # trial. Only retry the specific insufficient-view result, and only for
-    # pose-only capture so no saved source-frame directory is reused.
+    # A transient empty or socket-as-key SAM3 response should not end an
+    # otherwise ready trial. Each request has its own request-id directory,
+    # so the image-bearing planning capture can safely retry the same scene
+    # without reusing the first request's source frames.
     prompts = [key_prompt]
-    if pose_only:
-        prompts.append("white plastic cylindrical key" if key_prompt ==
-                       "small white solid peg" else "small white solid peg")
+    prompts.append("white plastic cylindrical key" if key_prompt ==
+                   "small white solid peg" else "small white solid peg")
     admission_ready = False
     for attempt, prompt in enumerate(prompts):
         with timed("key.capture", phase="key", kind="camera",

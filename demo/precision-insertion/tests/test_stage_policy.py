@@ -17,7 +17,7 @@ def test_default_stage_policy_records_current_runtime_values(monkeypatch):
     policy = load_zerodex_stage_policy()
     assert isinstance(policy, ZeroDexStagePolicy)
     assert policy.source == DEFAULT_POLICY_PATH.resolve()
-    assert policy.key_prompt == "small white solid peg"
+    assert policy.key_prompt == "white plastic cylindrical key"
     assert policy.path_limits.minimum_hand_clearance_m == 0
     assert policy.retry_limits.max_total_offset_m is None
     assert policy.alignment_limits.minimum_views == 2
