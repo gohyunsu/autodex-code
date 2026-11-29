@@ -221,22 +221,50 @@ def draw_xy_inset(frame: np.ndarray, current_tip: np.ndarray | None,
     put(frame, "target", (1815, 937), .38, (80, 240, 110), 1)
 
 
-def stage_at(t, xy_report, axis_report=None):
-    xy_start = float(xy_report["started_at_s"])
-    xy_end = float(xy_report["completed_at_s"])
-    if t < xy_start:
-        return 0, "1  MEASURE KEY TIP"
-    if t <= xy_end:
-        return 1, "2  APPLY XY CORRECTION"
-    if axis_report is None:
-        return 2, "3  VERIFY XY CORRECTION"
-    axis_start = float(axis_report["started_at_s"])
-    axis_end = float(axis_report["completed_at_s"])
-    if t < axis_start:
-        return 2, "3  RE-OBSERVE"
-    if t <= axis_end:
-        return 3, "4  ALIGN KEY AXIS"
-    return 4, "5  VERIFY CORRECTION"
+def correction_kind(report: dict) -> str:
+    """Classify a saved shift from its command, not its directory name."""
+    tilt = np.asarray(report.get("tilt_rotvec_socket_rad", [0., 0., 0.]),
+                      dtype=float)
+    backend = str(report.get("planning_backend", ""))
+    return "axis" if np.linalg.norm(tilt) > 1e-10 or "axis" in backend else "xy"
+
+
+def load_shift_reports(attempt_root: Path) -> list[dict]:
+    """Load the executed correction sequence in timestamp order.
+
+    Older recordings named XY first and axis second.  The current controller
+    may align the axis first and execute more than one XY correction, so the
+    renderer must follow saved execution timestamps rather than fixed folder
+    names.
+    """
+    reports = []
+    for path in (attempt_root / "same_trial_xy/shifts").glob("*/report.json"):
+        report = live.read_json(path)
+        report["_path"] = str(path)
+        report["_kind"] = correction_kind(report)
+        reports.append(report)
+    reports.sort(key=lambda row: float(row["started_at_s"]))
+    if not reports:
+        raise ValueError("focused correction render needs an executed shift")
+    return reports
+
+
+def stage_at(t: float, reports: list[dict]) -> tuple[int, str, dict]:
+    """Return the actual correction stage and the command relevant to it."""
+    first = reports[0]
+    if t < float(first["started_at_s"]):
+        return 0, "1  MEASURE KEY TIP AND AXIS", first
+    for index, report in enumerate(reports):
+        start = float(report["started_at_s"])
+        end = float(report["completed_at_s"])
+        if start <= t <= end:
+            action = ("ALIGN KEY AXIS" if report["_kind"] == "axis"
+                      else "APPLY XY CORRECTION")
+            return 2 * index + 1, f"{2 * index + 2}  {action}", report
+        if index + 1 < len(reports) and t < float(
+                reports[index + 1]["started_at_s"]):
+            return 2 * index + 2, f"{2 * index + 3}  RE-OBSERVE", report
+    return 2 * len(reports), f"{2 * len(reports) + 1}  VERIFY CORRECTION", reports[-1]
 
 
 def main():
@@ -281,11 +309,7 @@ def main():
     clip_start = observation_times[0] - args.lead_s
     clip_end = observation_times[-1] + args.tail_s
 
-    xy_report = live.read_json(
-        args.attempt_root / "same_trial_xy/shifts/000/report.json")
-    axis_report = live.read_optional_json(
-        args.attempt_root /
-        "same_trial_xy/shifts/001_axis_alignment/report.json")
+    shift_reports = load_shift_reports(args.attempt_root)
     initial_T = np.asarray(observations[0]["alignment"]["tracker_pose"]["T"],
                            float)
     final_T = np.asarray(observations[-1]["alignment"]["tracker_pose"]["T"],
@@ -381,7 +405,7 @@ def main():
 
         live.translucent_bar(frame, 0, 72, .78)
         live.translucent_bar(frame, height - 226, height, .82)
-        stage_index, stage = stage_at(t, xy_report, axis_report)
+        stage_index, stage, active_report = stage_at(t, shift_reports)
         put(frame, stage, (24, 47), .88, (255, 255, 255), 2)
         put(frame, "key", (585, 43), .48, (255, 255, 0), 2)
         put(frame, "socket", (655, 43), .48, (255, 0, 255), 2)
@@ -413,17 +437,18 @@ def main():
         put(frame, f"MV-GoTrack {score}  |  {state_label}  |  FR3 |F| {force_text}",
             (24, height - 156), .55, (215, 225, 235), 2)
 
-        if stage_index <= 2 or axis_report is None:
-            cmd = 1000. * np.asarray(xy_report["increment_socket_m"], float)
+        if active_report["_kind"] == "xy":
+            cmd = 1000. * np.asarray(
+                active_report["increment_socket_m"], float)
             measured = 1000. * np.asarray(
-                xy_report["measured_increment_socket_m"], float)
+                active_report["measured_increment_socket_m"], float)
             detail = (f"XY command ({cmd[0]:+.2f}, {cmd[1]:+.2f}) mm  ->  "
                       f"measured FK ({measured[0]:+.2f}, {measured[1]:+.2f}) mm")
         else:
             cmd = np.degrees(np.asarray(
-                axis_report["tilt_rotvec_socket_rad"][:2], float))
+                active_report["tilt_rotvec_socket_rad"][:2], float))
             measured = np.degrees(np.asarray(
-                axis_report["measured_rotvec_socket_rad"][:2], float))
+                active_report["measured_rotvec_socket_rad"][:2], float))
             detail = (f"axis command ({cmd[0]:+.2f}, {cmd[1]:+.2f}) deg  ->  "
                       f"measured FK ({measured[0]:+.2f}, {measured[1]:+.2f}) deg")
         put(frame, detail, (24, height - 122), .56, (80, 220, 255), 2)

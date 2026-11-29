@@ -74,6 +74,7 @@ class MVGoTrackRuntimeConfig:
     stop_on_close: bool = True
     calibration_dir: Path | None = None
     camera_ids: tuple[str, ...] = DEFAULT_CAPTURE4_CAMERAS
+    reinitialize_at_checkpoint: bool = False
 
     @classmethod
     def from_environment(cls) -> "MVGoTrackRuntimeConfig":
@@ -102,6 +103,8 @@ class MVGoTrackRuntimeConfig:
                 value.strip() for value in os.environ.get(
                     "PRECISION_CAPTURE4_CAMERA_IDS",
                     ",".join(DEFAULT_CAPTURE4_CAMERAS)).split(",")))),
+            reinitialize_at_checkpoint=(os.environ.get(
+                "PRECISION_MVGOTRACK_CHECKPOINT_REINIT", "1") == "1"),
         )
 
     def validate(self) -> None:
@@ -131,6 +134,8 @@ class MVGoTrackRuntime:
 
     config: MVGoTrackRuntimeConfig
     runner: object
+    planner: object | None = None
+    read_state: object | None = None
     _subscriber: MVGoTrackSubscriber | None = field(default=None, init=False)
     _last_seq: int = field(default=-1, init=False)
     _remote_session: Path | None = field(default=None, init=False)
@@ -138,6 +143,13 @@ class MVGoTrackRuntime:
     _initialization_pool: ThreadPoolExecutor | None = field(
         default=None, init=False)
     _initialization_future: Future | None = field(default=None, init=False)
+    _remote_mesh: Path | None = field(default=None, init=False)
+    _tracked_object: str | None = field(default=None, init=False)
+    _checkpoint_index: int = field(default=0, init=False)
+    _last_checkpoint_key_robot: np.ndarray | None = field(
+        default=None, init=False, repr=False)
+    _last_checkpoint_hand_robot: np.ndarray | None = field(
+        default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.config.validate()
@@ -161,6 +173,121 @@ class MVGoTrackRuntime:
              f"{self.config.ssh_host}:{destination}"],
             check=True, text=True, capture_output=True,
             timeout=max(20., self.config.timeout_s + 10.))
+
+    @staticmethod
+    def _manager_frame_index(stdout: str) -> int | None:
+        """Read the frame optimized by an in-place tracker reinitialization.
+
+        The resident tracker publishes continuously.  Waiting merely for a
+        sequence newer than the pre-command barrier can therefore consume a
+        buffered pose produced *before* reinitialization.  The capture4
+        manager returns the exact bootstrap frame index; that index is the
+        temporal boundary for the first post-reinitialization measurement.
+        """
+        for line in reversed(str(stdout).splitlines()):
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row, dict) and type(row.get("frame_index")) is int:
+                return row["frame_index"]
+        return None
+
+    def _remote_reinitialize(self, *, pose: Path, remote_pose: Path,
+                             local_log: Path) -> int:
+        if (self._remote_session is None or self._remote_mesh is None or
+                self._tracked_object is None or self._subscriber is None):
+            raise RuntimeError("MV-GoTrack remote session is not initialized")
+        before = self._subscriber.newest_seq()
+        self._scp(pose, str(remote_pose))
+        result = self._ssh(
+            str(self.config.remote_manager), "start-or-reinit",
+            "--session", str(self._remote_session),
+            "--object", self._tracked_object,
+            "--mesh", str(self._remote_mesh),
+            "--init-pose", str(remote_pose),
+            "--endpoint", self.config.endpoint)
+        local_log.write_text(result.stdout, encoding="utf-8")
+        optimized_frame = self._manager_frame_index(result.stdout)
+        return max(before, -1 if optimized_frame is None else optimized_frame)
+
+    def _checkpoint_prediction(self, *, runner) -> tuple[np.ndarray, np.ndarray]:
+        """Predict the stopped key pose from the last optimized pose and FK.
+
+        This is a deterministic rigid-motion prior, not a success/failure
+        criterion.  The first checkpoint starts from the planned key pose.
+        Later checkpoints apply the measured hand SE(3) delta to the previous
+        multiview-optimized key pose, then MV-GoTrack optimizes all views again.
+        """
+        if self.planner is None or not callable(self.read_state):
+            raise RuntimeError(
+                "checkpoint reinitialization needs planner FK and robot state")
+        state = self.read_state()
+        full_q = np.asarray(getattr(state, "full_q", None), dtype=float)
+        if full_q.ndim != 1 or not np.all(np.isfinite(full_q)):
+            raise ValueError("MV-GoTrack checkpoint needs finite robot joints")
+        hand_robot = np.asarray(self.planner.fk_wrist(full_q), dtype=float)
+        if hand_robot.shape != (4, 4) or not np.all(np.isfinite(hand_robot)):
+            raise ValueError("MV-GoTrack checkpoint FK is not a finite SE(3)")
+        if (self._last_checkpoint_key_robot is None or
+                self._last_checkpoint_hand_robot is None):
+            predicted_robot = np.asarray(
+                runner._postlift_preflight.targets.T_robot_key_preinsert,
+                dtype=float)
+        else:
+            predicted_robot = (
+                hand_robot @ np.linalg.inv(self._last_checkpoint_hand_robot) @
+                self._last_checkpoint_key_robot)
+        world_robot = np.asarray(runner.calibration.record["c2r"], dtype=float)
+        return world_robot @ predicted_robot, hand_robot
+
+    def _reinitialize_checkpoint(self, *, runner):
+        predicted_world, hand_robot = self._checkpoint_prediction(runner=runner)
+        root = (Path(self.runner.output_dir) / "mvgotrack" /
+                "checkpoint_reinitializations")
+        checkpoint_index = self._checkpoint_index
+        while True:
+            local = root / f"{checkpoint_index:03d}"
+            try:
+                local.mkdir(parents=True, exist_ok=False)
+            except FileExistsError:
+                # The directory is session evidence, not an attempt-local
+                # scratch path.  A later trial (or a resumed process) must
+                # append rather than overwrite the preceding trial's
+                # checkpoint reinitializations.
+                checkpoint_index += 1
+                continue
+            break
+        self._checkpoint_index = checkpoint_index + 1
+        pose_path = local / "T_world_key_prediction.txt"
+        np.savetxt(pose_path, predicted_world, fmt="%.12g")
+        remote_pose = self._remote_session / (
+            f"checkpoint_{checkpoint_index:03d}_T_world_key.txt")
+        with timed("mvgotrack.checkpoint_reinit", phase="tracker", kind="gpu",
+                   iteration=checkpoint_index):
+            barrier = self._remote_reinitialize(
+                pose=pose_path, remote_pose=remote_pose,
+                local_log=local / "manager_stdout.txt")
+        with timed("mvgotrack.checkpoint_pose", phase="tracker", kind="wait",
+                   iteration=checkpoint_index):
+            pose = self._subscriber.wait_for_valid(
+                after_seq=barrier, timeout_s=self.config.timeout_s)
+        require_matching_camera_world(
+            self.config.expected_calibration_session,
+            pose.calibration_session)
+        world_robot = np.asarray(runner.calibration.record["c2r"], dtype=float)
+        self._last_checkpoint_key_robot = (
+            np.linalg.inv(world_robot) @ pose.pose_world)
+        self._last_checkpoint_hand_robot = hand_robot
+        (local / "result.json").write_text(json.dumps({
+            "schema": "precision_insertion_mvgotrack_checkpoint_reinit_v1",
+            "prediction_T_world_key": predicted_world.tolist(),
+            "tracker_pose": pose.to_record(),
+            "sequence_barrier": barrier,
+            "method": "multiview_reoptimization_from_measured_fk_prediction",
+            "scope": "pose_estimation_not_task_success_gate",
+        }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return pose
 
     def initialize(self, prepared: ObservedLiveKey | PreparedLiveKeyTrial) -> None:
         observation = prepared.observation
@@ -205,6 +332,10 @@ class MVGoTrackRuntime:
         # Cleanup owns this remote session even when start-or-reinit reports an
         # error after partially starting capture4 processes.
         self._remote_session = remote
+        self._remote_mesh = remote / mesh.name
+        self._tracked_object = observation.key_object
+        self._last_checkpoint_key_robot = None
+        self._last_checkpoint_hand_robot = None
         before = self._subscriber.newest_seq()
         with timed("mvgotrack.start_or_reinit", phase="tracker", kind="gpu"):
             result = self._ssh(
@@ -216,9 +347,11 @@ class MVGoTrackRuntime:
                 "--endpoint", self.config.endpoint)
         (local / "manager_stdout.txt").write_text(
             result.stdout, encoding="utf-8")
+        optimized_frame = self._manager_frame_index(result.stdout)
+        barrier = max(before, -1 if optimized_frame is None else optimized_frame)
         with timed("mvgotrack.first_pose", phase="tracker", kind="wait"):
             first = self._subscriber.wait_for_valid(
-                after_seq=before, timeout_s=self.config.timeout_s)
+                after_seq=barrier, timeout_s=self.config.timeout_s)
         require_matching_camera_world(
             self.config.expected_calibration_session,
             getattr(first, "calibration_session", None))
@@ -263,12 +396,15 @@ class MVGoTrackRuntime:
     def measure(self, *, runner) -> dict:
         if runner is not self.runner or self._subscriber is None:
             raise RuntimeError("MV-GoTrack has not been initialized for this session")
-        # The caller invokes this only after the FR3 endpoint is measured.
-        # Establish the sequence barrier now so a buffered in-motion frame
-        # cannot be mistaken for the stopped pre-insertion observation.
-        barrier = max(self._last_seq, self._subscriber.newest_seq())
-        pose = self._subscriber.wait_for_valid(
-            after_seq=barrier, timeout_s=self.config.timeout_s)
+        if self.config.reinitialize_at_checkpoint:
+            pose = self._reinitialize_checkpoint(runner=runner)
+        else:
+            # The caller invokes this only after the FR3 endpoint is measured.
+            # Establish the sequence barrier now so a buffered in-motion frame
+            # cannot be mistaken for the stopped pre-insertion observation.
+            barrier = max(self._last_seq, self._subscriber.newest_seq())
+            pose = self._subscriber.wait_for_valid(
+                after_seq=barrier, timeout_s=self.config.timeout_s)
         self._last_seq = pose.seq
         return alignment_from_tracker(runner=runner, pose=pose)
 

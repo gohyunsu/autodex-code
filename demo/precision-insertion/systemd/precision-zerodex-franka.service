@@ -1,0 +1,17 @@
+[Unit]
+Description=ZeroDex precision-insertion Franka daemon
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Environment="LD_LIBRARY_PATH=/home/hyunsu/vive-teleop/.local/franka-runtime/prefix/usr/lib/x86_64-linux-gnu:/home/hyunsu/vive-teleop/.local/franka-runtime/prefix/usr/lib"
+ExecStart=/home/hyunsu/vive-teleop/franka_control/franka_daemon/build/franka_daemon 172.16.1.11 --command_port 5555 --state_port 5556
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=5
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=default.target

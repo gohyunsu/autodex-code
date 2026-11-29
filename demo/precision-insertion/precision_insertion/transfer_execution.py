@@ -91,6 +91,7 @@ def verify_transfer_controller_result(
 
 def execute_bound_held_transfer(
     *, runner: SessionRunner, adapter, pre_state: LiveRobotState,
+    read_pre_state: Callable[[], LiveRobotState] | None = None,
     read_post_state: Callable[[], LiveRobotState],
     limits: TransferExecutionLimits, commissioning_record_path: Path | None,
     motion_interlock: Callable[[], bool],
@@ -108,6 +109,7 @@ def execute_bound_held_transfer(
             runner.current_decision().action !=
             "transfer_execution_gate_required" or
             not isinstance(pre_state, LiveRobotState) or
+            (read_pre_state is not None and not callable(read_pre_state)) or
             not callable(read_post_state) or
             not callable(motion_interlock) or
             not callable(getattr(adapter, "follow_transfer", None)) or
@@ -175,14 +177,23 @@ def execute_bound_held_transfer(
     failure_path = attempt_dir / "transfer_failure.json"
     if any(path.exists() for path in (output, started_path, failure_path)):
         raise FileExistsError("this attempt already started a held transfer")
-    pre_state.validate(
+    # Loading and verifying the immutable post-lift bundle can take longer
+    # than the live-state freshness window.  Refresh only after those reads;
+    # the stopped robot still has to agree with the planned start joints.
+    command_pre_state = (pre_state if read_pre_state is None
+                         else read_pre_state())
+    if not isinstance(command_pre_state, LiveRobotState):
+        raise TypeError("held transfer pre-state feedback is missing")
+    if command_pre_state.end_effector != spec.name:
+        raise ValueError("held transfer feedback end-effector changed")
+    command_pre_state.validate(
         max_arm_hand_skew_s=limits.max_arm_hand_skew_s,
         max_hand_command_error_raw=limits.max_hand_command_error_raw,
         max_arm_velocity_rad_s=limits.max_arm_velocity_rad_s)
     now = _wall_time()
-    start_age_s = now - pre_state.sample_timestamp_s
+    start_age_s = now - command_pre_state.sample_timestamp_s
     start_joint_error_rad = float(np.max(np.abs(
-        pre_state.full_q[:7] - transfer[0, :7])))
+        command_pre_state.full_q[:7] - transfer[0, :7])))
     if (start_age_s < -limits.max_arm_hand_skew_s or
             start_age_s > limits.max_start_age_s or
             start_joint_error_rad > limits.max_start_joint_error_rad):
@@ -209,7 +220,7 @@ def execute_bound_held_transfer(
         "postlift_report_sha256": _sha(report_path),
         "trajectory_sha256": _sha(trajectory_file),
         "commissioning": commissioning,
-        "pre_state": pre_state.to_record(),
+        "pre_state": command_pre_state.to_record(),
         "scope": "external_guarded_transfer_not_arrival_or_insertion_success",
         "robot_ready": False,
     }
@@ -220,7 +231,7 @@ def execute_bound_held_transfer(
     try:
         result = adapter.follow_transfer(
             transfer.copy(), max_duration_s=limits.max_execution_duration_s,
-            expected_hand_raw=pre_state.hand_raw_commanded.copy(),
+            expected_hand_raw=command_pre_state.hand_raw_commanded.copy(),
             trajectory_sha256=base["trajectory_sha256"])
         requested = json.loads(started_path.read_text(encoding="utf-8"))["requested_at_s"]
         begun, completed, sources = verify_transfer_controller_result(

@@ -202,6 +202,32 @@ def test_transfer_accepts_fresh_endpoint_after_slow_evidence_write(
     assert kwargs["adapter"].stops == 0
 
 
+def test_transfer_refreshes_stale_matching_start_after_bundle_io(
+        tmp_path, monkeypatch):
+    kwargs = _setup(tmp_path, monkeypatch)
+    stale = kwargs["pre_state"]
+    kwargs["pre_state"] = replace(stale, sample_timestamp_s=100.)
+    fresh = replace(
+        stale, sample_timestamp_s=102.29, arm_timestamp_s=102.29,
+        hand_timestamp_s=102.29)
+    kwargs["read_pre_state"] = lambda: fresh
+    record = execute_bound_held_transfer(**kwargs, enable_robot_motion=True)
+    assert record["pre_state"]["sample_timestamp_s"] == 102.29
+    assert kwargs["adapter"].calls == 1
+
+
+def test_transfer_refresh_still_rejects_real_start_mismatch(
+        tmp_path, monkeypatch):
+    kwargs = _setup(tmp_path, monkeypatch)
+    fresh = kwargs["pre_state"]
+    moved = fresh.full_q[:7].copy()
+    moved[0] += .03
+    kwargs["read_pre_state"] = lambda: _state(102.29, moved)
+    with pytest.raises(ValueError, match="joint_error_rad"):
+        execute_bound_held_transfer(**kwargs, enable_robot_motion=True)
+    assert kwargs["adapter"].calls == 0
+
+
 def test_transfer_accepts_stationary_endpoint_sampled_just_before_completion(
         tmp_path, monkeypatch):
     kwargs = _setup(tmp_path, monkeypatch)

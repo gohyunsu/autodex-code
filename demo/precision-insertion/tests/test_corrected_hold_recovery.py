@@ -34,9 +34,15 @@ def _state():
         np.zeros(6), np.zeros(6), 0., np.zeros(6))
 
 
-@pytest.mark.parametrize("failure_kind", ["axial", "xy"])
+@pytest.mark.parametrize(
+    ("failure_kind", "evidence_key"),
+    [("axial", "corrected_axial_plan_failure"),
+     ("xy", "corrected_xy_plan_failure"),
+     ("xy", "axis_alignment_plan_failure"),
+     ("xy", "observation_return_plan_failure")],
+)
 def test_corrected_return_uses_attempt_sources_and_opens_after_held_motion(
-        tmp_path, monkeypatch, failure_kind):
+        tmp_path, monkeypatch, failure_kind, evidence_key):
     attempt_id = "attempt_123"
     failure_dir = (tmp_path / "guarded_axial_handoffs" / "000"
                    if failure_kind == "axial" else
@@ -58,7 +64,7 @@ def test_corrected_return_uses_attempt_sources_and_opens_after_held_motion(
         attempt_id=attempt_id, candidate_id="table/0/1",
         failure_code="preinsert_path_unavailable",
         events=[{"evidence_refs": {
-            f"corrected_{failure_kind}_plan_failure": str(failure_path)}}])
+            evidence_key: str(failure_path)}}])
     runner = SimpleNamespace(
         active_attempt=attempt, current_decision=lambda: decision,
         _attempt_dir=tmp_path, _measured_lift_report_path=lift,

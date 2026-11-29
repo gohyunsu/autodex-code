@@ -79,6 +79,7 @@ def _reject_known_stock_follower(executor) -> None:
 def execute_bound_pickup(
     *, runner: SessionRunner, executor, planner,
     pre_state: LiveRobotState,
+    read_pre_state: Callable[[], LiveRobotState] | None = None,
     read_post_state: Callable[[], LiveRobotState],
     limits: PickupExecutionLimits,
     motion_interlock: Callable[[], bool],
@@ -97,6 +98,7 @@ def execute_bound_pickup(
     spec = end_effector_spec(getattr(executor, "hand_name", None))
     if (not isinstance(runner, SessionRunner) or
             runner.current_decision().action != "await_lift_observation" or
+            (read_pre_state is not None and not callable(read_pre_state)) or
             not callable(read_post_state) or not callable(motion_interlock)):
         raise ValueError("pickup needs an active attempt and live interlock")
     _reject_known_stock_follower(executor)
@@ -164,18 +166,27 @@ def execute_bound_pickup(
                 trial.pickup_plan.wrist_se3, dtype=np.float64)) or
             not np.allclose(planned[0], trial.live_start_q, atol=1e-4, rtol=0)):
         raise ValueError("pickup command differs from its saved v8 plan/start")
-    if not isinstance(pre_state, LiveRobotState):
+    # ``pre_state`` is the sample bound to the caller's attempt transition.
+    # Loading and hashing the saved trajectory above can take longer than the
+    # configured freshness window without the robot moving.  Live callers
+    # therefore read once more here, after all file work and immediately
+    # before the motion gate.  The actual planned-start joint comparison is
+    # unchanged; elapsed local validation time no longer rejects a matching
+    # robot pose.
+    command_pre_state = (pre_state if read_pre_state is None
+                         else read_pre_state())
+    if not isinstance(command_pre_state, LiveRobotState):
         raise TypeError(f"pickup requires measured FR3/{spec.name} feedback")
-    if pre_state.end_effector != spec.name:
+    if command_pre_state.end_effector != spec.name:
         raise ValueError("pickup feedback end-effector differs from executor")
-    pre_state.validate(
+    command_pre_state.validate(
         max_arm_hand_skew_s=limits.max_arm_hand_skew_s,
         max_hand_command_error_raw=limits.max_hand_command_error_raw,
         max_arm_velocity_rad_s=limits.max_arm_velocity_rad_s)
     now = _wall_time()
-    start_age_s = now - pre_state.sample_timestamp_s
+    start_age_s = now - command_pre_state.sample_timestamp_s
     start_joint_error_rad = float(np.max(np.abs(
-        pre_state.full_q - planned[0])))
+        command_pre_state.full_q - planned[0])))
     if (not math.isfinite(now) or
             start_age_s < -limits.max_arm_hand_skew_s or
             start_age_s > limits.max_start_age_s or
@@ -198,7 +209,7 @@ def execute_bound_pickup(
         "preflight_report": str(report_path),
         "preflight_report_sha256": verified["report_sha256"],
         "planned_trajectories_sha256": _hash(path),
-        "pre_state": pre_state.to_record(),
+        "pre_state": command_pre_state.to_record(),
         "command": "stock_franka_execute_skip_lift_start_from_current",
         "scope": "approach_grasp_squeeze_only_not_lift_or_grasp_label",
     }
@@ -228,7 +239,7 @@ def execute_bound_pickup(
             max_arm_hand_skew_s=limits.max_arm_hand_skew_s,
             max_hand_command_error_raw=limits.max_hand_command_error_raw,
             max_arm_velocity_rad_s=limits.max_arm_velocity_rad_s)
-        if (post.sample_timestamp_s <= pre_state.sample_timestamp_s or
+        if (post.sample_timestamp_s <= command_pre_state.sample_timestamp_s or
                 not np.allclose(post.hand_raw_commanded, raw,
                                 atol=limits.max_hand_command_error_raw,
                                 rtol=0)):

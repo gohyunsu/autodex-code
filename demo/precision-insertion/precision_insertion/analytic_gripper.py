@@ -164,6 +164,7 @@ def analytic_franka_gripper_grasp(
     robot_base_position_robot: np.ndarray = np.zeros(3),
     palm_to_key_center_m: float | None = None,
     pregrasp_clearance_m: float = 0.080,
+    upright_grasp_above_center_m: float = UPRIGHT_GRASP_ABOVE_CENTER_M,
     approach_azimuth_rad: float = 0.0,
     axis_sign: int = 1,
     end_effector: str = "franka_gripper",
@@ -188,7 +189,9 @@ def analytic_franka_gripper_grasp(
             ROBOTIQ_PALM_TO_KEY_CENTER_M
             if end_effector == "robotiq_2f85" else 0.1034)
     for value, name in ((palm_to_key_center_m, "palm-to-key-center"),
-                        (pregrasp_clearance_m, "pregrasp clearance")):
+                        (pregrasp_clearance_m, "pregrasp clearance"),
+                        (upright_grasp_above_center_m,
+                         "upright grasp offset")):
         if not np.isfinite(value) or value <= 0.0:
             raise ValueError(f"{name} must be positive and finite")
     azimuth = float(approach_azimuth_rad)
@@ -248,7 +251,7 @@ def analytic_franka_gripper_grasp(
         # Grasp the upper half of the standing peg. Express this from the
         # D-infinity object center and measured support normal, not from one
         # arbitrarily labelled cylinder end, so end exchange changes nothing.
-        grasp_center = key_center + normal * UPRIGHT_GRASP_ABOVE_CENTER_M
+        grasp_center = key_center + normal * upright_grasp_above_center_m
 
     hand_y = _unit(np.cross(hand_z, hand_x), name="jaw-closing axis")
     # Re-orthogonalize after using the measured upright axis.
@@ -311,6 +314,7 @@ def analytic_franka_gripper_grasp_for_candidate(
     identifier: tuple[str, str, str],
     robot_base_position_robot: np.ndarray = np.zeros(3),
     end_effector: str = "franka_gripper",
+    upright_grasp_above_center_m: float = UPRIGHT_GRASP_ABOVE_CENTER_M,
 ) -> AnalyticGripperGrasp:
     """Reconstruct one catalogued symmetry-equivalent analytic grasp.
 
@@ -339,6 +343,7 @@ def analytic_franka_gripper_grasp_for_candidate(
             robot_base_position_robot=robot_base_position_robot,
             approach_azimuth_rad=(2.0 * np.pi * variant /
                                   UPRIGHT_APPROACH_VARIANTS),
+            upright_grasp_above_center_m=upright_grasp_above_center_m,
             end_effector=end_effector)
     if not 0 <= variant < SIDE_DOWN_WRIST_VARIANTS:
         raise ValueError("side-down gripper variant is outside the catalog")

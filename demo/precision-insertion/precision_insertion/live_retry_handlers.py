@@ -106,7 +106,8 @@ class LiveGroundedRetryHandlers:
                 "diagnostic_exploratory_xy_step"}:
             self._unavailable(runner, (
                 "vlm_abstain" if self.xy_estimator == "vlm" else
-                "tracked_tip_unavailable" if self.xy_estimator == "tracked_tip"
+                "tracked_tip_unavailable" if self.xy_estimator in {
+                    "tracked_tip", "mvgotrack"}
                 else "sam_half_ellipse_unavailable"), diagnostic_path)
             return
         try:

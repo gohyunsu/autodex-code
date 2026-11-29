@@ -56,6 +56,7 @@ class RunLiveOptions:
     initial_preferred_candidate: tuple[str, str, str] | None = None
     fixed_candidate: bool = False
     excluded_candidates: tuple[tuple[str, str, str], ...] = ()
+    extract_after_success: bool = False
     launch_snapshot: object | None = None
 
 
@@ -75,6 +76,7 @@ class LiveRuntimeIntegration:
     begin_fixed_world_warmup: Callable[[LivePrecisionSession], Future] | None = None
     key_capture_overlaps_warmup: bool = False
     begin_pre_socket_warmup: Callable[[], Future | None] | None = None
+    after_success: Callable[[LivePrecisionSession, ActionLoopResult], object] | None = None
 
 
 def _wait_for_fixed_world_warmup(
@@ -281,6 +283,7 @@ def inspect_live_inputs(
             "remote_session_root": str(tracker.remote_session_root),
             "timeout_s": tracker.timeout_s,
             "stop_on_close": tracker.stop_on_close,
+            "reinitialize_at_checkpoint": tracker.reinitialize_at_checkpoint,
             "calibration_dir": (
                 None if tracker.calibration_dir is None else
                 str(tracker.calibration_dir)),
@@ -359,7 +362,9 @@ def load_runtime_integration(
             not callable(integration.build_components) or
             not callable(integration.close) or
             (integration.begin_fixed_world_warmup is not None and
-             not callable(integration.begin_fixed_world_warmup))):
+             not callable(integration.begin_fixed_world_warmup)) or
+            (integration.after_success is not None and
+             not callable(integration.after_success))):
         raise TypeError("factory must return LiveRuntimeIntegration")
     return integration
 
@@ -373,6 +378,8 @@ def run_integrated_live_session(
         raise TypeError("live run needs RunLiveOptions")
     if options.enable_robot_motion is not True:
         raise PermissionError("live session requires explicit robot-motion opt-in")
+    if type(options.extract_after_success) is not bool:
+        raise TypeError("extract_after_success must be Boolean")
     if options.max_xy_retries is not None and (
             type(options.max_xy_retries) is not int or
             options.max_xy_retries < 0):
@@ -477,7 +484,8 @@ def run_integrated_live_session(
                 begin_pre_socket_warmup=integration.begin_pre_socket_warmup,
                 initial_preferred_candidate=options.initial_preferred_candidate,
                 fixed_candidate=options.fixed_candidate,
-                excluded_candidates=options.excluded_candidates)
+                excluded_candidates=options.excluded_candidates,
+                after_success=integration.after_success)
         if on_result is not None:
             on_result(result)
         return result

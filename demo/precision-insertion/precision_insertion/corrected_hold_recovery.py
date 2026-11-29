@@ -54,9 +54,18 @@ def _executed_xy(folder: Path, attempt_id: str) -> tuple[list[np.ndarray], list[
     root = folder / "same_trial_xy" / "shifts"
     paths = sorted(root.glob("*/report.json")) if root.is_dir() else []
     shifts, sources = [], []
-    for index, path in enumerate(paths):
-        if path.parent.name != f"{index:03d}":
+    previous_index = -1
+    for path in paths:
+        # Observation probes are executed motions too.  Their directories use
+        # names such as ``001_unverified_planar_probe_return`` while ordinary
+        # persistent corrections use ``000``/``002``.  Preserve the complete
+        # chronological motion history instead of silently omitting the probe
+        # return or requiring a digits-only directory name.
+        prefix = path.parent.name.split("_", 1)[0]
+        if (len(prefix) != 3 or not prefix.isdecimal() or
+                int(prefix) <= previous_index):
             raise ValueError("executed XY shifts are not sequential")
+        previous_index = int(prefix)
         report = json.loads(path.read_text(encoding="utf-8"))
         trajectory = Path(report.get("trajectory_path", "")).resolve()
         if (report.get("attempt_id") != attempt_id or
@@ -109,14 +118,30 @@ class StockCorrectedHoldRecovery:
         folder = Path(runner._attempt_dir)
         refs = attempt.events[-1]["evidence_refs"]
         axial_failure = "corrected_axial_plan_failure" in refs
-        failure_ref = refs[("corrected_axial_plan_failure" if axial_failure
-                            else "corrected_xy_plan_failure")]
-        failure_path = Path(failure_ref).resolve()
         if axial_failure:
+            failure_path = Path(
+                refs["corrected_axial_plan_failure"]).resolve()
             in_attempt = failure_path.parent.parent == (
                 folder / "guarded_axial_handoffs")
             schema = "precision_insertion_same_trial_axial_plan_failure_v1"
         else:
+            # XY, tilt and observation-return planning all use the same
+            # failure schema and directory.  Their evidence keys describe
+            # which controller branch failed; they are not different recovery
+            # contracts.  Resolve the attempt-bound record by its verified
+            # location/schema instead of assuming the legacy XY key name.
+            candidates = []
+            failure_root = folder / "same_trial_xy" / "plan_failures"
+            for name, value in refs.items():
+                if not name.endswith("plan_failure"):
+                    continue
+                candidate = Path(value).resolve()
+                if candidate.parent == failure_root:
+                    candidates.append(candidate)
+            if len(candidates) != 1:
+                raise ValueError(
+                    "corrected hold needs one same-trial plan failure")
+            failure_path = candidates[0]
             in_attempt = failure_path.parent == (
                 folder / "same_trial_xy" / "plan_failures")
             schema = "precision_insertion_same_trial_xy_plan_failure_v1"

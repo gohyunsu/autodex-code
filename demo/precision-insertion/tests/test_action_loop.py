@@ -377,3 +377,42 @@ def test_live_wrapper_closes_cameras_immediately_on_success(monkeypatch):
     assert result.status == "success"
     assert result.decision.action == "session_success"
     assert calls == ["camera_open", "observe_insertion", "camera_closed"]
+
+
+def test_post_success_action_runs_before_camera_session_closes(monkeypatch):
+    from precision_insertion import live_orchestration
+
+    calls = []
+    runner = Runner([
+        _decision("await_guarded_insertion_and_observation", "table/0/1"),
+        _decision("session_success", "table/0/1"),
+    ])
+    live = SimpleNamespace(opened=SimpleNamespace(runner=runner))
+
+    @contextmanager
+    def opened(**_kwargs):
+        calls.append("camera_open")
+        try:
+            yield live
+        finally:
+            calls.append("camera_closed")
+
+    monkeypatch.setattr(live_orchestration, "open_live_precision_session", opened)
+
+    def observe(current, _decision):
+        calls.append("observe_insertion")
+        current.advance()
+
+    result = run_live_precision_session(
+        launch_config_path=Path("/unused/launch.json"),
+        endpoint_catalog_path=Path("/unused/catalog.json"),
+        run_output_dir=Path("/unused/run"), max_xy_retries=None,
+        clear_view=object(),
+        build_handlers=lambda _live: {
+            "await_guarded_insertion_and_observation": observe,
+        },
+        after_success=lambda received, terminal: calls.append(
+            ("extract", received is live, terminal.status)))
+    assert result.status == "success"
+    assert calls == ["camera_open", "observe_insertion",
+                     ("extract", True, "success"), "camera_closed"]

@@ -123,6 +123,7 @@ def _verify_noncontact_controller(
 
 def execute_bound_measured_lift(
     *, runner: SessionRunner, adapter, pre_state: LiveRobotState,
+    read_pre_state: Callable[[], LiveRobotState] | None = None,
     read_post_state: Callable[[], LiveRobotState],
     limits: LiftExecutionLimits, commissioning_record_path: Path | None,
     motion_interlock: Callable[[], bool],
@@ -138,6 +139,7 @@ def execute_bound_measured_lift(
     if (not isinstance(runner, SessionRunner) or
             runner.current_decision().action != "await_lift_observation" or
             not isinstance(pre_state, LiveRobotState) or
+            (read_pre_state is not None and not callable(read_pre_state)) or
             not callable(read_post_state) or
             not callable(motion_interlock) or
             not callable(getattr(adapter, "follow_lift", None)) or
@@ -182,14 +184,23 @@ def execute_bound_measured_lift(
             not np.allclose(lift[:, 7:], lift[0, 7:], atol=1e-8, rtol=0)):
         raise ValueError(
             f"saved measured lift does not hold the {spec.name} grasp")
-    pre_state.validate(
+    # Refresh only after the immutable measured-chain report and trajectory
+    # have been loaded.  Those reads can exceed the freshness window even
+    # while the stopped robot remains exactly at lift[0].
+    command_pre_state = (pre_state if read_pre_state is None
+                         else read_pre_state())
+    if not isinstance(command_pre_state, LiveRobotState):
+        raise TypeError("held lift pre-state feedback is missing")
+    if command_pre_state.end_effector != spec.name:
+        raise ValueError("held lift feedback end-effector changed")
+    command_pre_state.validate(
         max_arm_hand_skew_s=limits.max_arm_hand_skew_s,
         max_hand_command_error_raw=limits.max_hand_command_error_raw,
         max_arm_velocity_rad_s=limits.max_arm_velocity_rad_s)
     now = _wall_time()
-    start_age_s = now - pre_state.sample_timestamp_s
+    start_age_s = now - command_pre_state.sample_timestamp_s
     start_joint_error_rad = float(np.max(np.abs(
-        pre_state.full_q[:7] - lift[0, :7])))
+        command_pre_state.full_q[:7] - lift[0, :7])))
     # The measured-chain and execution samples each combine independently
     # timestamped arm and hand packets.  Their midpoint timestamps may be
     # ordered differently by a few milliseconds even when the later read is
@@ -222,7 +233,7 @@ def execute_bound_measured_lift(
         "measured_lift_report_sha256": _sha(report_path),
         "trajectory_sha256": _sha(trajectory_file),
         "commissioning": commissioning,
-        "pre_state": pre_state.to_record(),
+        "pre_state": command_pre_state.to_record(),
         "scope": "external_guarded_held_lift_not_grasp_success_or_insertion",
         "robot_ready": False,
     }
@@ -234,7 +245,7 @@ def execute_bound_measured_lift(
     try:
         result = adapter.follow_lift(
             lift.copy(), max_duration_s=limits.max_execution_duration_s,
-            expected_hand_raw=pre_state.hand_raw_commanded.copy(),
+            expected_hand_raw=command_pre_state.hand_raw_commanded.copy(),
             trajectory_sha256=base["trajectory_sha256"])
         if (not isinstance(result, dict) or
                 result.get("schema") !=

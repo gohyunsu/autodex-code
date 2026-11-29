@@ -15,6 +15,9 @@ from precision_insertion.mvgotrack import (  # noqa: E402
 )
 from precision_insertion import same_trial_xy  # noqa: E402
 from precision_insertion import mvgotrack_runtime  # noqa: E402
+from precision_insertion.retry_session import (  # noqa: E402
+    _saved_mvgotrack_next_trial_alignment,
+)
 from precision_insertion.live_key_trial import (  # noqa: E402
     ObservedLiveKey, PreparedLiveKeyTrial,
 )
@@ -183,6 +186,48 @@ def test_same_trial_measurement_accepts_live_tracker_without_images(
     assert record["vlm_observations"] == []
 
 
+def test_failed_trial_carries_executed_tracker_shift_and_final_residual(
+        tmp_path):
+    attempt = tmp_path / "attempt"
+    observations = attempt / "same_trial_xy" / "observations"
+    shifts = attempt / "same_trial_xy" / "shifts" / "000"
+    observations.mkdir(parents=True)
+    shifts.mkdir(parents=True)
+    (observations / "000.json").write_text(json.dumps({
+        "attempt_id": "attempt_1", "candidate_id": "table/1/000",
+        "xy_estimator": "mvgotrack", "alignment": {
+            "status": "diagnostic_metric_xy_correction",
+            "xy_source": "mvgotrack_6d_pose",
+            "xy_correction_socket_m": [-.006, .0025],
+            "inlier_cameras": ["a", "b", "c", "d"],
+        }}))
+    (observations / "001.json").write_text(json.dumps({
+        "attempt_id": "attempt_1", "candidate_id": "table/1/000",
+        "xy_estimator": "mvgotrack", "alignment": {
+            "status": "diagnostic_metric_xy_correction",
+            "xy_source": "mvgotrack_6d_pose",
+            "xy_correction_socket_m": [-.0001, -.00005],
+            "inlier_cameras": ["a", "b", "c", "d"],
+        }}))
+    (shifts / "report.json").write_text(json.dumps({
+        "schema": "precision_insertion_same_trial_xy_shift_v2",
+        "attempt_id": "attempt_1", "candidate_id": "table/1/000",
+        "increment_socket_m": [-.006, .0025],
+    }))
+
+    result = _saved_mvgotrack_next_trial_alignment(
+        attempt_dir=attempt, attempt_id="attempt_1",
+        candidate_id="table/1/000")
+
+    np.testing.assert_allclose(
+        result["executed_same_trial_increment_socket_m"], [-.006, .0025])
+    np.testing.assert_allclose(
+        result["final_tracked_residual_socket_m"], [-.0001, -.00005])
+    np.testing.assert_allclose(
+        result["bounded_xy_increment_socket_m"], [-.0061, .00245])
+    assert result["xy_source"] == "mvgotrack_6d_pose"
+
+
 def test_runtime_measurement_waits_for_frame_after_stopped_hold(monkeypatch):
     calls = []
     pose = SimpleNamespace(seq=13)
@@ -227,11 +272,13 @@ def test_runtime_initializes_capture4_from_accepted_foundpose_before_measurement
     events = []
 
     class Pose:
-        seq = 22
+        seq = 24
+        pose_world = np.eye(4)
+        calibration_session = None
 
         @staticmethod
         def to_record():
-            return {"schema": "forgehand.tracked_pose.v1", "seq": 22}
+            return {"schema": "forgehand.tracked_pose.v1", "seq": 24}
 
     class Subscriber:
         def __init__(self, endpoint, expected_object, journal_path=None):
@@ -265,7 +312,9 @@ def test_runtime_initializes_capture4_from_accepted_foundpose_before_measurement
 
     def fake_ssh(*args, check=True):
         events.append(("ssh", args, check))
-        return SimpleNamespace(stdout="tracker ready\n")
+        return SimpleNamespace(stdout=(
+            '{"ok": true, "frame_index": 23}\n'
+            if "start-or-reinit" in args else "tracker ready\n"))
 
     def fake_scp(source, destination):
         events.append(("scp", Path(source).name, destination))
@@ -281,17 +330,17 @@ def test_runtime_initializes_capture4_from_accepted_foundpose_before_measurement
     assert metadata["pose_source"] == "accepted_sam3_foundpose_tabletop"
     assert metadata["key_object"] == "key"
     assert (local / "key.obj").read_bytes() == mesh.read_bytes()
-    assert json.loads((local / "first_pose.json").read_text())["seq"] == 22
+    assert json.loads((local / "first_pose.json").read_text())["seq"] == 24
     assert events[0] == ("subscriber", "tcp://capture4:5591", "key")
     assert runtime._subscriber.journal_path == (
         runner.output_dir / "mvgotrack/mvgotrack_pose_stream.jsonl")
-    assert ("wait", {"after_seq": 21, "timeout_s": 4.}) in events
+    assert ("wait", {"after_seq": 23, "timeout_s": 4.}) in events
     start = [row for row in events
              if row[0] == "ssh" and "start-or-reinit" in row[1]]
     assert len(start) == 1
     assert start[0][1][0:2] == ("/manager", "start-or-reinit")
     assert runtime._initialized_capture_id == "key_capture_7"
-    assert runtime._last_seq == 22
+    assert runtime._last_seq == 24
 
     runtime.close()
     assert any(row[0] == "ssh" and row[1][1] == "stop" for row in events)
@@ -361,3 +410,138 @@ def test_runtime_overlaps_tracker_initialization_with_candidate_planning(
     runtime.await_initialized(prepared)
     assert completed.is_set()
     runtime.close()
+
+
+def test_checkpoint_reinit_uses_measured_fk_delta_and_post_bootstrap_frame(
+        tmp_path, monkeypatch):
+    nominal = np.eye(4)
+    nominal[:3, 3] = [.5, .1, .2]
+    runner = SimpleNamespace(
+        output_dir=tmp_path / "run",
+        calibration=SimpleNamespace(record={"c2r": np.eye(4).tolist()}),
+        _postlift_preflight=SimpleNamespace(
+            targets=SimpleNamespace(T_robot_key_preinsert=nominal)))
+    states = iter((SimpleNamespace(full_q=np.array([0.])),
+                   SimpleNamespace(full_q=np.array([.01]))))
+
+    class Planner:
+        @staticmethod
+        def fk_wrist(q):
+            value = np.eye(4)
+            value[0, 3] = float(q[0])
+            return value
+
+    first_T = nominal.copy()
+    first_T[:3, 3] += [.002, -.001, 0.]
+    second_T = first_T.copy()
+    second_T[0, 3] += .01
+
+    class Pose:
+        def __init__(self, seq, T):
+            self.seq = seq
+            self.pose_world = T
+            self.calibration_session = None
+
+        def to_record(self):
+            return {"schema": "forgehand.tracked_pose.v1", "seq": self.seq,
+                    "T": self.pose_world.tolist()}
+
+    poses = iter((Pose(41, first_T), Pose(51, second_T)))
+    waits = []
+
+    class Subscriber:
+        @staticmethod
+        def newest_seq():
+            return 30
+
+        @staticmethod
+        def wait_for_valid(**kwargs):
+            waits.append(kwargs)
+            return next(poses)
+
+    runtime = mvgotrack_runtime.MVGoTrackRuntime(
+        mvgotrack_runtime.MVGoTrackRuntimeConfig(
+            endpoint="tcp://127.0.0.1:5591", ssh_host="capture4",
+            ssh_port=77, remote_manager=Path("/manager"),
+            remote_session_root=Path("/sessions"), timeout_s=4.,
+            reinitialize_at_checkpoint=True),
+        runner=runner, planner=Planner(), read_state=lambda: next(states))
+    runtime._subscriber = Subscriber()
+    runtime._remote_session = Path("/remote/session")
+    runtime._remote_mesh = Path("/remote/session/key.obj")
+    runtime._tracked_object = "key"
+    manager_frames = iter((40, 50))
+    monkeypatch.setattr(runtime, "_scp", lambda *_args: None)
+    monkeypatch.setattr(runtime, "_ssh", lambda *_args, **_kwargs:
+                        SimpleNamespace(stdout=json.dumps({
+                            "ok": True, "frame_index": next(manager_frames)}) + "\n"))
+    monkeypatch.setattr(
+        mvgotrack_runtime, "alignment_from_tracker",
+        lambda **kwargs: {"seq": kwargs["pose"].seq})
+
+    assert runtime.measure(runner=runner) == {"seq": 41}
+    assert runtime.measure(runner=runner) == {"seq": 51}
+    assert waits == [
+        {"after_seq": 40, "timeout_s": 4.},
+        {"after_seq": 50, "timeout_s": 4.},
+    ]
+    first_prediction = np.loadtxt(
+        runner.output_dir / "mvgotrack/checkpoint_reinitializations/000/"
+        "T_world_key_prediction.txt")
+    second_prediction = np.loadtxt(
+        runner.output_dir / "mvgotrack/checkpoint_reinitializations/001/"
+        "T_world_key_prediction.txt")
+    np.testing.assert_allclose(first_prediction, nominal)
+    expected_second = np.eye(4)
+    expected_second[0, 3] = .01
+    expected_second = expected_second @ first_T
+    np.testing.assert_allclose(second_prediction, expected_second)
+
+
+def test_checkpoint_reinit_appends_after_prior_trial_directories(
+        tmp_path, monkeypatch):
+    nominal = np.eye(4)
+    nominal[:3, 3] = [.4, -.1, .3]
+    runner = SimpleNamespace(
+        output_dir=tmp_path / "run",
+        calibration=SimpleNamespace(record={"c2r": np.eye(4).tolist()}),
+        _postlift_preflight=SimpleNamespace(
+            targets=SimpleNamespace(T_robot_key_preinsert=nominal)))
+    root = runner.output_dir / "mvgotrack/checkpoint_reinitializations"
+    (root / "000").mkdir(parents=True)
+    (root / "001").mkdir()
+
+    class Planner:
+        @staticmethod
+        def fk_wrist(_q):
+            return np.eye(4)
+
+    pose = SimpleNamespace(
+        seq=12, pose_world=nominal, calibration_session=None,
+        to_record=lambda: {"seq": 12, "T": nominal.tolist()})
+    subscriber = SimpleNamespace(
+        newest_seq=lambda: 10,
+        wait_for_valid=lambda **_kwargs: pose)
+    runtime = mvgotrack_runtime.MVGoTrackRuntime(
+        mvgotrack_runtime.MVGoTrackRuntimeConfig(
+            endpoint="tcp://127.0.0.1:5591", ssh_host="capture4",
+            ssh_port=77, remote_manager=Path("/manager"),
+            remote_session_root=Path("/sessions"), timeout_s=4.,
+            reinitialize_at_checkpoint=True),
+        runner=runner, planner=Planner(),
+        read_state=lambda: SimpleNamespace(full_q=np.array([0.])))
+    runtime._subscriber = subscriber
+    runtime._remote_session = Path("/remote/session")
+    runtime._remote_mesh = Path("/remote/session/key.obj")
+    runtime._tracked_object = "key"
+    monkeypatch.setattr(runtime, "_scp", lambda *_args: None)
+    monkeypatch.setattr(
+        runtime, "_ssh", lambda *_args, **_kwargs: SimpleNamespace(
+            stdout=json.dumps({"frame_index": 11}) + "\n"))
+    monkeypatch.setattr(
+        mvgotrack_runtime, "alignment_from_tracker",
+        lambda **kwargs: {"seq": kwargs["pose"].seq})
+
+    assert runtime.measure(runner=runner) == {"seq": 12}
+    assert (root / "002/result.json").is_file()
+    assert runtime._checkpoint_index == 3

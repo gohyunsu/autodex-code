@@ -441,7 +441,8 @@ class AttemptRecord:
                 "xy_update_budget_exhausted",
                 "held_key_pose_unavailable",
                 "postshift_alignment_failed", "insertion_preflight_failed",
-                "arrival_preflight_failed"}:
+                "arrival_preflight_failed", "xy_diagnostic_invalid_input",
+                "xy_diagnostic_runtime_error", "xy_advice_validation_failed"}:
             raise ValueError("unknown XY retry-unavailable reason")
         refs = _refs(evidence_refs, "preinsert_reached", False)
         if "retry_assessment" not in refs:

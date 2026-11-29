@@ -131,6 +131,12 @@ export PRECISION_CLEAR_VIEW_STREAM_SPEED=${PRECISION_CLEAR_VIEW_STREAM_SPEED:-0.
 # reinitializes the object pose in place, avoiding model/process startup on
 # every repeated trial.  The explicit service stop command still owns cleanup.
 export PRECISION_MVGOTRACK_STOP_ON_CLOSE=${PRECISION_MVGOTRACK_STOP_ON_CLOSE:-0}
+# Keep continuous tracking active from FoundPose initialization through the
+# transfer, then re-optimize all four views at every stopped correction pose.
+# The initializer is propagated with measured wrist FK; this prevents an
+# occlusion-corrupted temporal prior from becoming a large XY/tilt command.
+# It adds no score threshold or task-failure condition.
+export PRECISION_MVGOTRACK_CHECKPOINT_REINIT=${PRECISION_MVGOTRACK_CHECKPOINT_REINIT:-1}
 export PRECISION_CAPTURE4_CAMERA_IDS=${PRECISION_CAPTURE4_CAMERA_IDS:-26053248,25322639,25305462,25322642}
 # Feed all commissioned cameras into ChArUco triangulation. That estimator
 # already refits each corner after reprojection outlier removal; the later

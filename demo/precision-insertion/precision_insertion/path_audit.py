@@ -272,6 +272,8 @@ def _audit_held_geometry_samples(
     T_key_hand: np.ndarray, held_hand_q: np.ndarray,
     minimum_hand_clearance_m: float,
     allow_initial_key_table_support: bool = False,
+    allow_initial_key_socket_support: bool = False,
+    ignored_pairs: frozenset[tuple[str, str]] = frozenset(),
     stop_on_first_failure: bool = False,
     collision_only_if_clear: bool = False,
 ) -> tuple[list[dict], dict[str, float], dict[str, str]]:
@@ -314,9 +316,15 @@ def _audit_held_geometry_samples(
                     moving_pose = key_pose if moving_name == "key" else hand_pose
                     for fixed_name, (fixed_model, _fixed_pose, fixed_mesh,
                                      occupancy) in fixed.items():
+                        if (moving_name, fixed_name) in ignored_pairs:
+                            continue
                         if (allow_initial_key_table_support and stage == "lift" and
                                 i == 0 and moving_name == "key" and
                                 fixed_name == "cuboid/table"):
+                            continue
+                        if (allow_initial_key_socket_support and i == 0 and
+                                moving_name == "key" and
+                                fixed_name == "mesh/fixture_socket"):
                             continue
                         fixed_inverse, fixed_bounds = fixed_frames[fixed_name]
                         relative = fixed_inverse @ moving_pose
@@ -380,10 +388,16 @@ def _audit_held_geometry_samples(
                         moving_pose = key_pose if moving_name == "key" else hand_pose
                         for fixed_name, (fixed_model, _fixed_pose, fixed_mesh,
                                          occupancy) in fixed.items():
+                            if (moving_name, fixed_name) in ignored_pairs:
+                                continue
                             if (allow_initial_key_table_support and
                                     stage == "lift" and i == 0 and
                                     moving_name == "key" and
                                     fixed_name == "cuboid/table"):
+                                continue
+                            if (allow_initial_key_socket_support and i == 0 and
+                                    moving_name == "key" and
+                                    fixed_name == "mesh/fixture_socket"):
                                 continue
                             fixed_inverse, fixed_bounds = fixed_frames[fixed_name]
                             relative = fixed_inverse @ moving_pose

@@ -104,7 +104,8 @@ class LivePickupHandlers:
                        attempt_id=attempt.attempt_id):
                 execute_bound_pickup(
                     runner=runner, executor=self.executor, planner=self.planner,
-                    pre_state=before, read_post_state=read_post_state,
+                    pre_state=before, read_pre_state=self.read_state,
+                    read_post_state=read_post_state,
                     limits=self.pickup_limits,
                     motion_interlock=self.motion_interlock,
                     enable_robot_motion=self.enable_robot_motion)

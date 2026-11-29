@@ -13,6 +13,7 @@ from typing import Callable, Mapping
 from uuid import uuid4
 
 from .action_loop import ActionHandler
+from .calibration import validate_session_camera_calibration
 from .checkpoint_camera import capture_snapshot_checkpoint_frames
 from .live_key_trial import (
     ObservedLiveKey, PreparedLiveKeyTrial, prepare_next_live_key,
@@ -102,12 +103,36 @@ class LiveKeyPlanningHandlers:
             raise ValueError("key planning handler has another session or decision")
 
     def capture_and_preflight(self, runner, decision: SessionDecision) -> None:
-        """Acquire a *new* key frame and plan against the frozen socket."""
+        """Acquire a new key frame and plan against the latest socket pose."""
         self._require_decision(
             runner, decision,
             frozenset({"capture_fresh_key", "reobserve_key_and_preflight"}))
         with timed("key.clear_view", phase="key", kind="motion"):
             self.live.clear_view.before_key_capture()
+        # The first attempt already uses the socket measured at session start.
+        # Every later physical attempt replaces it with a new measurement in
+        # the same clear view. Repose/reorientation observations deliberately
+        # keep the active attempt's socket pose until that attempt is complete.
+        if (decision.action == "capture_fresh_key" and
+                getattr(runner, "_capture_id", None) is not None):
+            slot = runner.socket_refresh_index
+            root = (Path(runner.output_dir) / "socket_measurements" /
+                    f"{slot:04d}")
+            with timed("socket.attempt_refresh", phase="socket", kind="camera",
+                       index=slot):
+                started = self.live.cameras.refresh_socket(
+                    capture_root=root / "raw_captures",
+                    evidence_dir=root / "evidence")
+            launch = self.live.cameras.launch
+            validate_session_camera_calibration(
+                started.calibration,
+                intrinsics_undist={
+                    serial: row["K_undist"]
+                    for serial, row in launch.intrinsics_full.items()},
+                extrinsics_full=launch.extrinsics_full,
+                calibrated_camera_ids=set(launch.camera_ids), c2r=launch.c2r)
+            runner.refresh_socket_calibration(
+                started.calibration, evidence_dir=started.evidence_dir)
         capture_id = self.capture_id_factory()
         launch = self.live.cameras.launch
 

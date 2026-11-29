@@ -1,0 +1,84 @@
+from pathlib import Path
+from types import SimpleNamespace
+import sys
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from precision_insertion import successful_key_extraction as extraction  # noqa: E402
+import recover_seated_successful_insertion as seated_recovery  # noqa: E402
+
+
+def test_extraction_regrasps_withdraws_returns_releases_and_clears(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        extraction, "is_demo_completion_checked_executor", lambda _: True)
+    actions = []
+
+    class Executor:
+        _is_parallel_gripper = True
+        _holding_object = False
+        object_safety_speed_scale = .8
+
+        def _convert(self, q):
+            return np.asarray(q)
+
+        def _follow(self, arm, hand_traj=None, speed=None):
+            value = float(np.asarray(arm)[0, 0])
+            actions.append({0.: "pickup", 1.: "withdraw",
+                            2.: "transfer", 3.: "post_release_lift",
+                            4.: "clear"}[value])
+
+        def _close_parallel_gripper(self):
+            actions.append("close")
+            return np.asarray([.5])
+
+        def release(self, *_args, **_kwargs):
+            actions.append("release")
+            self._holding_object = False
+
+        def stop_and_acknowledge(self):
+            actions.append("stop")
+            return {"acknowledged": True}
+
+    executor = Executor()
+    callback = extraction.StockSuccessfulKeyExtraction(
+        executor=executor, planner=object(), read_state=lambda: object(),
+        path_limits=object())
+    paths = {name: np.full((2, 8), value) for name, value in {
+        "pickup_approach": 0., "axis_withdrawal": 1.,
+        "held_transfer": 2., "post_release_lift": 3.,
+        "open_retract": 4.,
+    }.items()}
+    plan = tmp_path / "plan.json"
+    plan.write_text("{}", encoding="utf-8")
+    binding = tmp_path / "successful_key_extraction_deferred.json"
+    binding.write_text("{}", encoding="utf-8")
+    callback._prepared = extraction._PreparedExtraction(
+        "attempt_1", plan, extraction._sha(plan), binding)
+    plan_folder = tmp_path / "radial_plan"
+    plan_folder.mkdir()
+    radial_report = plan_folder / "report.json"
+    radial_report.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        seated_recovery, "_plan",
+        lambda attempt, withdrawal_travel_m, planner: (radial_report, paths))
+
+    state = SimpleNamespace(to_record=lambda: {"measured": True})
+    clear = SimpleNamespace(
+        verify_state=lambda *_args, **_kwargs: state)
+    runner = SimpleNamespace(
+        active_attempt=SimpleNamespace(
+            attempt_id="attempt_1", candidate_id="table/0/1"),
+        _attempt_dir=tmp_path, session_sha256="a" * 64)
+    live = SimpleNamespace(clear_view=clear)
+    result = SimpleNamespace(
+        status="success",
+        decision=SimpleNamespace(action="session_success"))
+
+    output = callback.execute(live=live, runner=runner, result=result)
+    assert actions == ["pickup", "close", "withdraw", "transfer",
+                       "release", "post_release_lift", "clear", "stop"]
+    assert output.is_file()
+    assert executor._holding_object is False

@@ -321,6 +321,7 @@ def run_live_precision_session(
     fixed_candidate: bool = False,
     excluded_candidates: tuple[tuple[str, str, str], ...] = (),
     begin_pre_socket_warmup: Callable[[], Future | None] | None = None,
+    after_success: Callable[[LivePrecisionSession, ActionLoopResult], object] | None = None,
 ) -> ActionLoopResult:
     """Keep the one ChArUco/socket camera session open across trial actions.
 
@@ -361,13 +362,18 @@ def run_live_precision_session(
             raise RuntimeError("operator did not confirm initial key placement")
         with timed("live.action_loop", phase="trial"):
             try:
-                return run_session_actions(
+                result = run_session_actions(
                     live.opened.runner, handlers=handlers,
                     max_steps=max_steps,
                     stop_before_actions=({
                         "execution_gate_required": "planning_ready",
                         "preflight_repose": "planning_no_candidate",
                     } if stop_after_planning else None))
+                if result.status == "success" and after_success is not None:
+                    with timed("live.after_success", phase="trial",
+                               kind="action"):
+                        after_success(live, result)
+                return result
             finally:
                 drain_pending_initial_visuals()
 

@@ -30,7 +30,8 @@ from .endpoint import screen_grasp_endpoint
 from .frame_provenance import image_sha256, verify_frame_provenance
 from .geometry import validate_se3
 from .grounded_alignment import (
-    AlignmentLimits, GroundedLineView, estimate_grounded_alignment,
+    AlignmentLimits, GroundedLineView, NEXT_TRIAL_XY_MAX_STEP_M,
+    estimate_grounded_alignment,
     estimate_grounded_line_alignment, estimate_projected_axis,
     observe_grounded_key_axis,
     observe_grounded_cylinder_axis, observe_grounded_cylinder_axis_cropped,
@@ -127,6 +128,74 @@ def _preinsert_xy_cameras(frame_rows: Mapping, capture: Mapping,
                     frame_rows[camera]["frame_id"]):
                 selected.add(camera)
     return sorted(selected)
+
+
+def _saved_mvgotrack_next_trial_alignment(
+    *, attempt_dir: Path, attempt_id: str, candidate_id: str,
+) -> dict:
+    """Carry the executed held-object correction into the next pickup.
+
+    MV-GoTrack has already measured the key immediately before insertion and
+    the same-trial controller has saved every commanded socket-frame shift.
+    Re-running an image-only estimator after release would discard that better
+    source. The next pickup receives the sum of the executed shifts plus the
+    last tracked residual, capped by the existing 10 mm per-trial contract.
+    """
+    root = Path(attempt_dir).expanduser().resolve()
+    observation_files = sorted(
+        (root / "same_trial_xy" / "observations").glob("*.json"))
+    if not observation_files:
+        raise ValueError("saved MV-GoTrack preinsert observation is missing")
+    observations = [json.loads(path.read_text(encoding="utf-8"))
+                    for path in observation_files]
+    usable = [(path, row) for path, row in zip(observation_files, observations)
+              if (row.get("attempt_id") == attempt_id and
+                  row.get("candidate_id") == candidate_id and
+                  row.get("xy_estimator") == "mvgotrack" and
+                  row.get("alignment", {}).get("status") ==
+                  "diagnostic_metric_xy_correction")]
+    if not usable:
+        raise ValueError("saved MV-GoTrack preinsert observation is unusable")
+    observation_path, latest = usable[-1]
+    alignment = dict(latest["alignment"])
+    residual = np.asarray(
+        alignment.get("xy_correction_socket_m"), dtype=float)
+    if residual.shape != (2,) or not np.isfinite(residual).all():
+        raise ValueError("saved MV-GoTrack residual is not finite XY")
+
+    executed = np.zeros(2, dtype=float)
+    shift_files = sorted((root / "same_trial_xy" / "shifts").glob(
+        "*/report.json"))
+    for path in shift_files:
+        row = json.loads(path.read_text(encoding="utf-8"))
+        if (row.get("attempt_id") != attempt_id or
+                row.get("candidate_id") != candidate_id or
+                row.get("schema") !=
+                "precision_insertion_same_trial_xy_shift_v2"):
+            raise ValueError("saved MV-GoTrack shift belongs to another attempt")
+        increment = np.asarray(row.get("increment_socket_m"), dtype=float)
+        if increment.shape != (2,) or not np.isfinite(increment).all():
+            raise ValueError("saved MV-GoTrack shift is not finite XY")
+        executed += increment
+
+    correction = executed + residual
+    magnitude = float(np.linalg.norm(correction))
+    bounded = correction * min(
+        1.0, NEXT_TRIAL_XY_MAX_STEP_M / max(magnitude, 1e-12))
+    alignment.update({
+        "status": "diagnostic_metric_xy_correction",
+        "xy_source": "mvgotrack_6d_pose",
+        "xy_correction_socket_m": correction.tolist(),
+        "bounded_xy_increment_socket_m": bounded.tolist(),
+        "executed_same_trial_increment_socket_m": executed.tolist(),
+        "final_tracked_residual_socket_m": residual.tolist(),
+        "next_trial_source_observation": str(observation_path),
+        "next_trial_source_observation_sha256": hashlib.sha256(
+            observation_path.read_bytes()).hexdigest(),
+        "same_trial_shift_reports": [str(path) for path in shift_files],
+        "scope": "saved_preinsert_mvgotrack_pose_and_executed_shift",
+    })
+    return alignment
 
 
 def _cylinder_tip_and_rois(
@@ -1429,13 +1498,15 @@ def assess_saved_preinsert_xy_diagnostic(
     square_translation_only: bool = False, search_index: int = 0,
     xy_estimator: str = "vlm", key_reference_dir: Path | None = None,
     sam_segmentor: object | None = None,
+    mvgotrack_attempt_dir: Path | None = None,
 ) -> PreinsertXYDiagnostic:
     """Compute next-attempt XY from the raw snapshot saved before insertion."""
     limits.validate()
     if type(square_translation_only) is not bool or (
             square_translation_only and mode.family != "square"):
         raise ValueError("square translation-only grounding needs square mode")
-    if xy_estimator not in {"vlm", "tracked_tip", "sam_half_ellipse"}:
+    if xy_estimator not in {
+            "vlm", "tracked_tip", "sam_half_ellipse", "mvgotrack"}:
         raise ValueError("unknown saved preinsert XY estimator")
     if (xy_estimator in {"tracked_tip", "sam_half_ellipse"} and
             mode.family != "cylinder"):
@@ -1444,6 +1515,8 @@ def assess_saved_preinsert_xy_diagnostic(
         raise ValueError("tracked tip needs initial key evidence")
     if xy_estimator == "sam_half_ellipse" and sam_segmentor is None:
         raise ValueError("SAM half-ellipse needs a warmed ROI segmentor")
+    if xy_estimator == "mvgotrack" and mvgotrack_attempt_dir is None:
+        raise ValueError("saved MV-GoTrack advice needs this attempt directory")
     root = Path(shared_root).expanduser().resolve()
     _insertion, _postlift, postlift_file, validated_root = (
         _validated_retry_trial_context(
@@ -1498,7 +1571,16 @@ def assess_saved_preinsert_xy_diagnostic(
                                   ["intrinsics_full"]))
     snapshot = calibration.record["camera_calibration"]
     sam_masks = None
-    if xy_estimator == "tracked_tip":
+    if xy_estimator == "mvgotrack":
+        with timed("xy_retry.saved_mvgotrack_alignment", phase="xy_retry"):
+            alignment = _saved_mvgotrack_next_trial_alignment(
+                attempt_dir=mvgotrack_attempt_dir,
+                attempt_id=attempt.attempt_id,
+                candidate_id=attempt.candidate_id)
+        geometry_path = AssetPaths(root, mode).task_geometry
+        geometry_hash = hashlib.sha256(geometry_path.read_bytes()).hexdigest()
+        observations = ()
+    elif xy_estimator == "tracked_tip":
         with timed("xy_retry.tracked_tip_alignment", phase="xy_retry",
                    cameras=len(frames)):
             geometry_hash, alignment = _compute_tracked_alignment(

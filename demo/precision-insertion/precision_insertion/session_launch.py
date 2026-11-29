@@ -8,7 +8,7 @@ adapters; it never connects to or commands Franka/Inspire.
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import importlib
 import ipaddress
 import json
@@ -169,6 +169,28 @@ class OpenSessionCameras:
             table_surface_normal_robot=launch.table_surface_normal_robot,
             fixture_contract_validated=launch.fixture_contract_validated,
             confirm_socket_placement=confirm_socket_placement)
+
+    def refresh_socket(
+        self, *, capture_root: Path, evidence_dir: Path,
+    ) -> StartedPrecisionSession:
+        """Measure the fixed socket again on the already-open camera session.
+
+        This reuses the exact launch calibration, camera transports and socket
+        estimator.  The caller supplies new append-only directories so the
+        previous attempt's calibration evidence is never overwritten.
+        """
+        capture = Path(capture_root).expanduser().resolve()
+        evidence = Path(evidence_dir).expanduser().resolve()
+        capture.mkdir(parents=True, exist_ok=False)
+        refreshed = replace(
+            self.launch, capture_root=capture, evidence_dir=evidence)
+        return OpenSessionCameras(
+            launch=refreshed,
+            snapshot_orchestrator=self.snapshot_orchestrator,
+            init_orchestrator=self.init_orchestrator,
+            acquisition_metadata_for_request=(
+                self.acquisition_metadata_for_request),
+        ).start()
 
 
 def _path(value, *, name: str, kind: str) -> Path:

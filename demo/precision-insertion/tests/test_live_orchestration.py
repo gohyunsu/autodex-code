@@ -122,8 +122,7 @@ def test_live_session_keeps_same_camera_transport_for_next_key(
             max_xy_retries=2, clear_view=_clear_view(events),
             begin_pre_socket_warmup=lambda: events.append("planner_prewarm")) as live:
         assert events == ["catalog_preflight", "planner_prewarm",
-                          "home_clear_view", "camera_open",
-                          "socket_renderer_warmup", "stream_open",
+                          "camera_open", "socket_renderer_warmup", "stream_open",
                           "socket_frozen", "ledger_open"]
         assert live.opened is opened
         assert live.cameras.init_orchestrator == "same_init"
@@ -193,9 +192,7 @@ def test_board_constrained_socket_overlaps_planner_warmup_with_capture(
 
     assert events.index("key_renderer_warmup") < events.index(
         "planner_warmup_started")
-    assert events.index("planner_warmup_started") < events.index(
-        "home_clear_view")
-    assert events.index("home_clear_view") < events.index("stream_open")
+    assert events.index("planner_warmup_started") < events.index("stream_open")
     assert events.index("planner_warmup_started") < events.index(
         "socket_frozen")
     assert events.index("socket_frozen") < events.index(
@@ -275,7 +272,7 @@ def test_reused_socket_evidence_skips_live_board_and_socket_capture(
         assert live.started.evidence_dir == saved
         assert live.started.socket_request_ids == (12,)
         assert live.started.board_request_id == (None if board_free else 11)
-    assert events.index("saved_evidence_verified") < events.index("home_clear_view")
+    assert events.index("saved_evidence_verified") < events.index("camera_open")
     assert "key_renderer_warmup" in events
     assert "socket_frozen" not in events
 
@@ -340,7 +337,7 @@ def test_failed_session_catalog_binding_closes_camera_but_keeps_capture(
                 endpoint_catalog_path=catalog, run_output_dir=tmp_path / "run",
                 max_xy_retries=1, clear_view=_clear_view(events)):
             pytest.fail("catalog rejection must not yield")
-    assert events == ["catalog_preflight", "home_clear_view", "camera_open",
+    assert events == ["catalog_preflight", "camera_open",
                       "socket_renderer_warmup", "stream_open", "socket_frozen",
                       "catalog_rejected", "stream_close", "camera_close"]
 
@@ -386,4 +383,4 @@ def test_initial_clear_view_mismatch_prevents_camera_capture(tmp_path, monkeypat
                 run_output_dir=tmp_path / "run", max_xy_retries=1,
                 clear_view=guard):
             pytest.fail("invalid clear-view feedback must prevent capture")
-    assert events == ["catalog_preflight", "home_clear_view"]
+    assert events == ["catalog_preflight"]

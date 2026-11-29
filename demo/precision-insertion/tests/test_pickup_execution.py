@@ -254,6 +254,33 @@ def test_stale_matching_start_is_rejected_by_configured_age(
     assert not (attempt_dir / "pickup_started.json").exists()
 
 
+def test_live_refresh_occurs_after_evidence_loading_and_uses_actual_joint_pose(
+        tmp_path, monkeypatch):
+    kwargs, _archive, attempt_dir = _case(tmp_path, monkeypatch)
+    planned = kwargs["runner"]._preflight.live_start_q
+    # The attempt-transition sample has aged while immutable plan evidence is
+    # loaded, but the robot is still at the planned approach start.
+    kwargs["pre_state"] = _state(99., planned[:7], 500.)
+    kwargs["read_pre_state"] = lambda: _state(101., planned[:7], 500.)
+    report = execute_bound_pickup(**kwargs)
+    assert report["status"] == "squeeze_command_and_feedback_complete"
+    assert report["pre_state"]["sample_timestamp_s"] == 101.
+    assert kwargs["executor"].calls
+    assert (attempt_dir / "pickup_execution.json").exists()
+
+
+def test_live_refresh_still_rejects_real_joint_mismatch(
+        tmp_path, monkeypatch):
+    kwargs, _archive, attempt_dir = _case(tmp_path, monkeypatch)
+    planned = kwargs["runner"]._preflight.live_start_q
+    kwargs["read_pre_state"] = lambda: _state(
+        101., planned[:7] + .02, 500.)
+    with pytest.raises(ValueError, match="joint_error_rad=0.020000"):
+        execute_bound_pickup(**kwargs)
+    assert not kwargs["executor"].calls
+    assert not (attempt_dir / "pickup_started.json").exists()
+
+
 def test_small_distributed_clock_lead_is_accepted(
         tmp_path, monkeypatch):
     kwargs, _archive, attempt_dir = _case(tmp_path, monkeypatch)

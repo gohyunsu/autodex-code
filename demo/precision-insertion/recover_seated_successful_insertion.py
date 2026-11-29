@@ -1,0 +1,559 @@
+#!/usr/bin/env python3
+"""Extract a cylindrical key that settled to the bottom of its socket.
+
+The normal insertion grasp cannot be translated farther into the socket: its
+Robotiq fingers meet the rim immediately below the 20 mm verification pose.
+This recovery therefore plans a new radial grasp on the exposed upper part of
+the seated key. The eight cylinder-symmetry-equivalent azimuths are tested by
+the normal AutoDex pickup planner. A passing grasp must also admit a rigid
+socket-axis withdrawal, a carry to a reset hover above the original tabletop
+XY, release, and clear-view retract before any command is sent. The landed
+pose is intentionally left to fresh perception in the next trial.
+
+Plan-only is the default. ``--execute`` replays the selected complete bundle.
+No VLM/task label is produced by this recovery utility.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import time
+
+import numpy as np
+
+
+SCHEMA = "precision_insertion_seated_key_radial_extraction_plan_v1"
+EXECUTION_SCHEMA = "precision_insertion_seated_key_radial_extraction_execution_v1"
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _write_new(path: Path, value: dict) -> None:
+    def json_value(item):
+        if isinstance(item, np.ndarray):
+            return item.tolist()
+        if isinstance(item, np.generic):
+            return item.item()
+        if isinstance(item, Path):
+            return str(item)
+        if isinstance(item, dict):
+            return {str(key): json_value(entry)
+                    for key, entry in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [json_value(entry) for entry in item]
+        return item
+
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(json_value(value), stream, indent=2, sort_keys=True,
+                  allow_nan=False)
+        stream.write("\n")
+
+
+def _path(value, name: str) -> np.ndarray:
+    result = np.asarray(value, dtype=np.float64)
+    if (result.ndim != 2 or result.shape[1] != 8 or len(result) < 2 or
+            not np.isfinite(result).all()):
+        raise ValueError(f"{name} is not a finite FR3/Robotiq path")
+    return result.copy()
+
+
+def _candidate_report(pickup) -> dict:
+    timing = pickup.timing if isinstance(pickup.timing, dict) else {}
+    return {
+        "pickup_success": bool(pickup.success),
+        "n_world_collision": timing.get("n_world_collision"),
+        "n_self_collision": timing.get("n_self_collision"),
+        "n_ik_success": timing.get("n_ik_success"),
+        "n_plan_attempts": timing.get("n_plan_attempts"),
+        "jacobian_lift_failures": timing.get("jacobian_lift_failures"),
+    }
+
+
+def _context(attempt: Path):
+    from autodex.utils.robot_config import FR3_CLEAR_VIEW
+    from autodex.utils.conversion import cart2se3, se32cart
+    from precision_insertion.assets import AssetPaths
+    from precision_insertion.calibration import load_session_calibration
+    from precision_insertion.config import select_mode
+    from precision_insertion.geometry import validate_se3
+    from precision_insertion.path_audit import PathAuditLimits
+    from precision_insertion.socket_release import verify_socket_release_plan
+    from precision_insertion.zerodex_franka_integration import (
+        load_zerodex_clear_view,
+    )
+    from recover_successful_insertion import _assemble
+
+    robot_config = os.environ.get("PRECISION_ROBOT_CONFIG")
+    if robot_config:
+        FR3_CLEAR_VIEW[:] = load_zerodex_clear_view(Path(robot_config))
+    result = json.loads((attempt / "result.json").read_text(encoding="utf-8"))
+    if result.get("success") is not True:
+        raise ValueError("seated extraction needs a saved successful attempt")
+    mode_row = result["mode"]
+    mode = select_mode(mode_row["family"], mode_row["gap_mm"])
+    if mode.family != "cylinder":
+        raise ValueError("seated radial extraction currently needs cylinder mode")
+    session_run = Path(result["session_run"]).resolve()
+    session_root = session_run.parent
+    endpoint_catalog = json.loads(
+        (session_root / "endpoint_catalog.json").read_text(encoding="utf-8"))
+    shared_root = Path(endpoint_catalog["shared_root"]).resolve()
+    calibration_path = session_root / "frozen_session_calibration.json"
+    calibration = load_session_calibration(
+        calibration_path, mode=mode, shared_root=shared_root)
+
+    binding = json.loads(
+        (attempt / "preflight_binding.json").read_text(encoding="utf-8"))
+    preflight_report_path = Path(binding["preflight_report"]).resolve()
+    if _sha(preflight_report_path) != binding["preflight_report_sha256"]:
+        raise ValueError("saved successful preflight changed")
+    preflight = json.loads(preflight_report_path.read_text(encoding="utf-8"))
+    trial_scene_path = preflight_report_path.parent / preflight["artifacts"][
+        "trial_scene"]
+    if _sha(trial_scene_path) != preflight["artifacts"]["trial_scene_sha256"]:
+        raise ValueError("saved successful trial scene changed")
+    original_scene = json.loads(trial_scene_path.read_text(encoding="utf-8"))
+    original_key = validate_se3(cart2se3(np.asarray(
+        original_scene["mesh"]["target"]["pose"], dtype=float)),
+        name="saved original tabletop key pose")
+
+    release_path = attempt / "socket_release_plan" / "report.json"
+    release, _ = verify_socket_release_plan(release_path)
+    inserted_key = validate_se3(
+        release["inserted_key_pose_robot"], name="20 mm key pose")
+    handoff = json.loads(Path(release["handoff"]["path"]).read_text(
+        encoding="utf-8"))
+    postlift = json.loads(Path(handoff["postlift_report_path"]).read_text(
+        encoding="utf-8"))
+    insertion_axis = np.asarray(
+        postlift["targets"]["insertion_axis_robot"], dtype=float)
+    insertion_axis /= np.linalg.norm(insertion_axis)
+    geometry_path = AssetPaths(shared_root, mode).task_geometry
+    geometry = json.loads(geometry_path.read_text(encoding="utf-8"))
+    verification_depth = float(geometry["verification_insertion_depth_m"])
+    seated_depth = float(geometry["nominal_insertion_depth_m"])
+    settling = seated_depth - verification_depth
+    if settling <= 0:
+        raise ValueError("CAD seated depth must exceed verification depth")
+    seated_key = inserted_key.copy()
+    seated_key[:3, 3] += settling * insertion_axis
+    seated_scene = copy.deepcopy(calibration.collision_scene)
+    seated_scene.setdefault("mesh", {})["target"] = {
+        "file_path": release["inserted_key_mesh"]["path"],
+        "pose": se32cart(seated_key).tolist(),
+    }
+
+    saved_record, saved_paths = _assemble(attempt)
+    start = _path(saved_paths["approach_clear_to_preinsert"],
+                  "saved clear-view approach")[0]
+    limits = PathAuditLimits(**preflight["limits"])
+    limits.validate()
+    return {
+        "result": result, "mode": mode, "shared_root": shared_root,
+        "calibration": calibration, "calibration_path": calibration_path,
+        "preflight_report_path": preflight_report_path,
+        "release_path": release_path, "geometry_path": geometry_path,
+        "original_scene": original_scene, "original_key": original_key,
+        "seated_scene": seated_scene, "seated_key": seated_key,
+        "insertion_axis": insertion_axis, "seated_depth": seated_depth,
+        "verification_depth": verification_depth, "settling": settling,
+        "start": start, "limits": limits, "saved_record": saved_record,
+    }
+
+
+def _plan(
+    attempt: Path, *, withdrawal_travel_m: float, planner=None,
+) -> tuple[Path, dict[str, np.ndarray]]:
+    from autodex.utils.robot_config import FR3_CLEAR_VIEW
+    from autodex.utils.tabletop_geometry import table_surface_z
+    from precision_insertion.analytic_gripper import (
+        UPRIGHT_APPROACH_VARIANTS,
+        analytic_franka_gripper_grasp_for_candidate,
+    )
+    from precision_insertion.assets import AssetPaths
+    from precision_insertion.axis_jacobian import plan_jacobian_axis_stroke
+    from precision_insertion.curobo_compat import install_curobo_planner_compat
+    from precision_insertion.end_effector import end_effector_spec
+    from precision_insertion.endpoint import _load_mesh
+    from precision_insertion.geometry import validate_se3
+    from precision_insertion.path_audit import _audit_held_geometry_samples
+    from precision_insertion.planner_factory import new_offline_fr3_planner
+    from precision_insertion.table_surface import session_support_plane_robot
+    from precision_insertion.world import build_held_scene_from_trial
+
+    withdrawal = float(withdrawal_travel_m)
+    if not np.isfinite(withdrawal) or withdrawal <= 0.05:
+        raise ValueError("withdrawal must pull the 50 mm seated tip fully clear")
+    ctx = _context(attempt)
+    spec = end_effector_spec("robotiq_2f85")
+    # The standalone recovery command owns an offline planner.  The live
+    # pipeline passes its already-warmed session planner here instead, so a
+    # successful insertion does not pay for a second CUDA/planner startup.
+    if planner is None:
+        planner = new_offline_fr3_planner(
+            shared_root=ctx["shared_root"], mode=ctx["mode"],
+            use_cuda_graph=False)
+    install_curobo_planner_compat()
+    support_normal, _ = session_support_plane_robot(ctx["calibration"])
+    start = ctx["start"].copy()
+    start[7:] = spec.open_q
+    FR3_CLEAR_VIEW[:] = start[:7]
+    attempts = []
+    selected = None
+
+    # A fully seated 80 mm key exposes only its upper 25 mm above the 55 mm
+    # socket.  The Robotiq fingertip collision bodies extend below their
+    # nominal pinch centre, so a centre at or below +40 mm still meets the
+    # rim.  Start just above the CAD key centre/end plane: the lower part of
+    # each long fingertip remains alongside the exposed key while the normal
+    # AutoDex world check keeps the fingertip bodies clear of the rim.
+    for offset in (0.040, 0.045, 0.050, 0.035, 0.030):
+        for variant in range(UPRIGHT_APPROACH_VARIANTS):
+            identifier = ("table", "0", f"{variant:03d}")
+            analytic = analytic_franka_gripper_grasp_for_candidate(
+                ctx["seated_key"], table_normal_robot=support_normal,
+                identifier=identifier, end_effector=spec.name,
+                upright_grasp_above_center_m=offset)
+            planner.set_start_state(start)
+            pickup = planner.plan(
+                ctx["seated_scene"], ctx["mode"].key_object, "v8",
+                hand=spec.asset_namespace, skip_done=False, success_only=False,
+                candidate_override=analytic.candidate_override(
+                    identifier=identifier))
+            row = {
+                "candidate_id": "/".join(identifier),
+                "upright_grasp_above_center_m": offset,
+                **_candidate_report(pickup),
+            }
+            attempts.append(row)
+            if not pickup.success or pickup.traj is None:
+                row["status"] = "pickup_preflight_failed"
+                continue
+
+            grasp_start = _path(pickup.traj, "radial pickup approach")[-1]
+            grasp_start[7:] = analytic.grasp_q
+            wrist_start = validate_se3(
+                planner.fk_wrist(grasp_start), name="seated extraction wrist")
+            wrist_end = wrist_start.copy()
+            wrist_end[:3, 3] -= withdrawal * ctx["insertion_axis"]
+            stroke = plan_jacobian_axis_stroke(
+                planner, grasp_start, wrist_start, wrist_end,
+                axis_robot=-ctx["insertion_axis"],
+                scene_cfg=ctx["seated_scene"],
+                expected_travel_m=withdrawal, step_m=.001)
+            row["withdrawal_success"] = bool(stroke.success)
+            row["withdrawal_failure_code"] = stroke.failure_code
+            if not stroke.success or stroke.trajectory is None:
+                row["status"] = "axis_withdrawal_failed"
+                continue
+            axis_path = _path(stroke.trajectory, "socket-axis withdrawal")
+            wrist = {
+                "socket_axis_withdrawal": [validate_se3(
+                    planner.fk_wrist(q), name=f"withdrawal FK[{i}]")
+                    for i, q in enumerate(axis_path)]
+            }
+            failures, distances, hashes = _audit_held_geometry_samples(
+                shared_root=ctx["shared_root"], mode=ctx["mode"],
+                calibration=ctx["calibration"], wrist=wrist,
+                T_key_hand=analytic.T_key_hand,
+                held_hand_q=analytic.grasp_q,
+                minimum_hand_clearance_m=ctx["limits"].minimum_hand_clearance_m,
+                # The key is intentionally inside the socket throughout this
+                # monotonic, axis-preserving extraction primitive.  Audit the
+                # Robotiq against the socket and every body against the table;
+                # do not reinterpret nominal key-in-bore occupancy as a
+                # collision.  The key/socket pair is restored for transfer.
+                ignored_pairs=frozenset({("key", "mesh/fixture_socket")}),
+                stop_on_first_failure=True, collision_only_if_clear=True)
+            row["withdrawal_geometry_failure"] = (
+                None if not failures else failures[0])
+            if failures:
+                row["status"] = "withdrawal_geometry_failed"
+                continue
+
+            # Reset uses the experiment's established drop policy: carry the
+            # extracted vertical key above the original tabletop XY, open,
+            # and let the next trial freshly perceive its landed pose.  An
+            # exact rigid reorientation to the old side-down pose is neither
+            # required nor generally reachable with this extraction grasp.
+            fixed_scene = build_held_scene_from_trial(
+                trial_scene=ctx["seated_scene"],
+                calibration=ctx["calibration"])
+            current_key = validate_se3(
+                planner.fk_wrist(axis_path[-1]) @
+                np.linalg.inv(analytic.T_key_hand),
+                name="withdrawn key pose")
+            drop_key = current_key.copy()
+            drop_key[:2, 3] = ctx["original_key"][:2, 3]
+            key_mesh = _load_mesh(AssetPaths(
+                ctx["shared_root"], ctx["mode"]).raw_mesh(
+                    ctx["mode"].key_object))
+            rotated = key_mesh.vertices @ drop_key[:3, :3].T
+            drop_bottom_clearance_m = .080
+            drop_key[2, 3] = (
+                table_surface_z(ctx["calibration"].board) +
+                drop_bottom_clearance_m - float(rotated[:, 2].min()))
+            drop_wrist = validate_se3(
+                drop_key @ analytic.T_key_hand, name="reset drop wrist")
+            transfer_result = planner.plan_cartesian_pose(
+                axis_path[-1], drop_wrist, scene_cfg=fixed_scene,
+                include_obj_obstacle=False, return_result=True,
+                lock_hand=True)
+            row["drop_transfer_success"] = bool(transfer_result.success)
+            if (not transfer_result.success or
+                    transfer_result.trajectory is None):
+                row["status"] = "drop_transfer_unreachable"
+                continue
+            held_transfer = _path(
+                transfer_result.trajectory, "held reset transfer")
+            transfer_wrist = {"held_reset_transfer": [validate_se3(
+                planner.fk_wrist(q), name=f"held transfer FK[{i}]")
+                for i, q in enumerate(held_transfer)]}
+            transfer_failures, transfer_distances, transfer_hashes = (
+                _audit_held_geometry_samples(
+                    shared_root=ctx["shared_root"], mode=ctx["mode"],
+                    calibration=ctx["calibration"], wrist=transfer_wrist,
+                    T_key_hand=analytic.T_key_hand,
+                    held_hand_q=analytic.grasp_q,
+                    minimum_hand_clearance_m=(
+                        ctx["limits"].minimum_hand_clearance_m),
+                    stop_on_first_failure=True,
+                    collision_only_if_clear=True))
+            row["drop_transfer_geometry_failure"] = (
+                None if not transfer_failures else transfer_failures[0])
+            if transfer_failures:
+                row["status"] = "drop_transfer_geometry_failed"
+                continue
+
+            open_start = held_transfer[-1].copy()
+            open_start[7:] = spec.open_q
+            open_wrist = validate_se3(
+                planner.fk_wrist(open_start), name="opened drop wrist")
+            high_wrist = open_wrist.copy()
+            high_wrist[:3, 3] += .10 * support_normal
+            exit_result = plan_jacobian_axis_stroke(
+                planner, open_start, open_wrist, high_wrist,
+                axis_robot=support_normal, scene_cfg=fixed_scene,
+                expected_travel_m=.10, step_m=.005)
+            row["post_release_lift_success"] = bool(exit_result.success)
+            row["post_release_lift_failure_code"] = exit_result.failure_code
+            if not exit_result.success or exit_result.trajectory is None:
+                row["status"] = "post_release_lift_failed"
+                continue
+            post_release_lift = _path(
+                exit_result.trajectory, "post-release lift")
+            open_retract = planner.plan_js_to_init(
+                fixed_scene, post_release_lift[-1, :7],
+                start_hand_qpos=spec.open_q, goal_arm_qpos=start[:7])
+            if open_retract is None:
+                row["status"] = "open_retract_failed"
+                continue
+            open_retract = _path(open_retract, "open retract")
+            row["status"] = "selected_complete_plan"
+            selected = (identifier, offset, analytic, pickup, axis_path,
+                        held_transfer, post_release_lift, open_retract,
+                        drop_key, drop_bottom_clearance_m,
+                        distances, hashes, transfer_distances,
+                        transfer_hashes)
+            break
+        if selected is not None:
+            break
+    if selected is None:
+        summary = json.dumps(attempts, indent=2, sort_keys=True)
+        raise RuntimeError(f"no complete seated-key extraction plan:\n{summary}")
+
+    (identifier, offset, analytic, pickup, axis_path, held_transfer,
+     post_release_lift, open_retract, drop_key, drop_bottom_clearance_m,
+     distances, hashes, transfer_distances, transfer_hashes) = selected
+    arrays = {
+        "pickup_approach": _path(pickup.traj, "radial pickup approach"),
+        "axis_withdrawal": axis_path,
+        "held_transfer": held_transfer,
+        "post_release_lift": post_release_lift,
+        "open_retract": open_retract,
+    }
+    stamp = f"{time.strftime('%Y%m%d_%H%M%S')}_{time.time_ns() % 1_000_000_000:09d}"
+    folder = attempt / f"successful_key_extraction_upright_plan_{stamp}"
+    folder.mkdir(exist_ok=False)
+    archive = folder / "paths.npz"
+    np.savez_compressed(archive, **arrays)
+    report = {
+        "schema": SCHEMA,
+        "attempt_id": ctx["result"]["episode_id"],
+        "candidate_id": "/".join(identifier),
+        "upright_grasp_above_center_m": offset,
+        "verification_depth_m": ctx["verification_depth"],
+        "seated_depth_m": ctx["seated_depth"],
+        "settling_travel_m": ctx["settling"],
+        "withdrawal_travel_m": withdrawal,
+        "insertion_axis_robot": ctx["insertion_axis"].tolist(),
+        "seated_key_pose_robot": ctx["seated_key"].tolist(),
+        "original_key_pose_robot": ctx["original_key"].tolist(),
+        "drop_key_pose_robot": drop_key.tolist(),
+        "drop_bottom_clearance_m": drop_bottom_clearance_m,
+        "T_key_hand": analytic.T_key_hand.tolist(),
+        "nominal_grasp_q": analytic.grasp_q.tolist(),
+        "attempted_candidates": attempts,
+        "withdrawal_geometry": {
+            "minimum_distances_m": distances,
+            "source_hashes": hashes,
+        },
+        "drop_transfer_geometry": {
+            "minimum_distances_m": transfer_distances,
+            "source_hashes": transfer_hashes,
+        },
+        "reset_policy": (
+            "carry_vertical_key_to_original_tabletop_xy_release_from_hover_"
+            "then_fresh_perception"),
+        "sample_counts": {name: len(path) for name, path in arrays.items()},
+        "paths": {"path": str(archive), "sha256": _sha(archive)},
+        "sources": {
+            "session_calibration": {"path": str(ctx["calibration_path"]),
+                                    "sha256": _sha(ctx["calibration_path"])},
+            "successful_preflight": {"path": str(ctx["preflight_report_path"]),
+                                      "sha256": _sha(ctx["preflight_report_path"])},
+            "socket_release": {"path": str(ctx["release_path"]),
+                               "sha256": _sha(ctx["release_path"])},
+            "task_geometry": {"path": str(ctx["geometry_path"]),
+                              "sha256": _sha(ctx["geometry_path"])},
+        },
+        "scope": "complete_offline_plan_not_physical_extraction",
+        "robot_ready": False,
+    }
+    report_path = folder / "report.json"
+    _write_new(report_path, report)
+    return report_path, arrays
+
+
+def _execute(attempt: Path, report_path: Path,
+             paths: dict[str, np.ndarray], *, speed_scale: float) -> Path:
+    from paradex.utils.system import network_info
+    from precision_insertion.assets import selected_robot_urdf
+    from precision_insertion.franka_completion_checked import (
+        completion_checked_franka_class,
+    )
+    from precision_insertion.mount_geometry import link8_to_hand
+
+    scale = float(speed_scale)
+    if not np.isfinite(scale) or not 0 < scale <= 1:
+        raise ValueError("speed scale must be in (0, 1]")
+    network_info["franka"] = "127.0.0.1"
+    executor = completion_checked_franka_class()(
+        hand_name="robotiq_2f85",
+        ee_to_hand=link8_to_hand(selected_robot_urdf()),
+        object_safety_speed_scale=scale)
+    output = report_path.parent / "execution.json"
+    if output.exists():
+        output = report_path.parent / f"execution_{time.time_ns()}.json"
+    failure = report_path.parent / f"execution_failure_{time.time_ns()}.json"
+    phase = "verify_clear_view"
+    try:
+        pickup_path = paths["pickup_approach"]
+        current = np.asarray(executor.arm.get_data()["qpos"], dtype=float)[:7]
+        error = float(np.max(np.abs(current - pickup_path[0, :7])))
+        # Use the same 0.04 rad path-end tolerance as the existing
+        # completion-checked Franka follower.  A separate 0.02 rad startup
+        # gate was stricter than the controller contract and rejected the
+        # measured clear-view pose without improving this planned path.
+        resume_tail = None
+        if error > executor.completion_max_path_error_rad:
+            distances = np.linalg.norm(pickup_path[:, :7] - current, axis=1)
+            nearest = int(np.argmin(distances))
+            endpoint_error = float(np.linalg.norm(
+                current - pickup_path[-1, :7]))
+            if nearest < len(pickup_path) - 5 or endpoint_error > .10:
+                raise RuntimeError(
+                    "FR3 is neither at saved clear view nor the interrupted "
+                    f"pickup tail (start={error:.6f}, endpoint={endpoint_error:.6f} rad)")
+            open_q = pickup_path[0, 7:].copy()
+            bridge_start = np.concatenate([current, open_q])
+            bridge_end = pickup_path[-1].copy()
+            bridge_end[7:] = open_q
+            resume_tail = np.linspace(bridge_start, bridge_end, 120)
+
+        def follow(path: np.ndarray, *, hand_q: float | None = None,
+                   speed: float = scale) -> None:
+            command = path.copy()
+            if hand_q is not None:
+                command[:, 7] = float(hand_q)
+            hand = np.asarray([executor._convert(row[7:]) for row in command])
+            executor._follow(command[:, :7], hand_traj=hand, speed=speed)
+
+        executor._holding_object = False
+        phase = "pickup_approach"
+        if resume_tail is None:
+            follow(paths[phase])
+        else:
+            phase = "pickup_approach_resume_tail"
+            follow(resume_tail, speed=.25)
+        phase = "close_on_exposed_key"
+        grasp_q = np.asarray(executor._close_parallel_gripper(), dtype=float)
+        grasp_state = dict(executor.hand.get_data())
+        executor._holding_object = True
+        for name in ("axis_withdrawal", "held_transfer"):
+            phase = name
+            follow(paths[name], hand_q=float(grasp_q[0]))
+        phase = "release_above_original_xy"
+        executor.release(None, open_to_init=True)
+        executor._holding_object = False
+        for name in ("post_release_lift", "open_retract"):
+            phase = name
+            follow(paths[name], hand_q=0.0)
+        stopped = executor.stop_and_acknowledge()
+        record = {
+            "schema": EXECUTION_SCHEMA,
+            "status": "motion_complete_visual_reset_unverified",
+            "plan": {"path": str(report_path), "sha256": _sha(report_path)},
+            "grasp_q": grasp_q.tolist(),
+            "grasp_state": grasp_state,
+            "speed_scale": scale,
+            "stop_acknowledgement": stopped,
+            "completed_at_s": time.time(),
+        }
+        _write_new(output, record)
+        return output
+    except Exception as exc:
+        try:
+            stopped = executor.stop_and_acknowledge()
+        except Exception as stop_exc:
+            stopped = {"acknowledged": False, "error": str(stop_exc)}
+        _write_new(failure, {
+            "schema": "precision_insertion_seated_key_extraction_failure_v1",
+            "phase": phase, "error_type": type(exc).__name__,
+            "error": str(exc), "stop_acknowledgement": stopped,
+        })
+        raise
+    finally:
+        executor.shutdown()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("attempt_dir", type=Path)
+    parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--withdrawal-travel-m", type=float, default=.060)
+    parser.add_argument("--speed-scale", type=float, default=.80)
+    args = parser.parse_args()
+    os.environ.setdefault("PRECISION_END_EFFECTOR", "robotiq_2f85")
+    attempt = args.attempt_dir.expanduser().resolve()
+    report, paths = _plan(
+        attempt, withdrawal_travel_m=args.withdrawal_travel_m)
+    print(f"[seated extraction] complete plan: {report}", flush=True)
+    if args.execute:
+        output = _execute(
+            attempt, report, paths, speed_scale=args.speed_scale)
+        print(f"[seated extraction] motion complete: {output}", flush=True)
+    else:
+        print("[seated extraction] plan-only; pass --execute to move", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -106,6 +106,7 @@ class LiveLiftHandlers:
                        attempt_id=attempt.attempt_id):
                 execute_bound_measured_lift(
                     runner=runner, adapter=self.adapter, pre_state=before,
+                    read_pre_state=self.read_state,
                     read_post_state=self.read_state, limits=self.limits,
                     commissioning_record_path=self.commissioning_record_path,
                     motion_interlock=self.motion_interlock,

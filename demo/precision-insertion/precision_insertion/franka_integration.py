@@ -472,7 +472,8 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
                 raise RuntimeError("MV-GoTrack runtime was already assembled")
             mvgotrack_runtime = MVGoTrackRuntime(
                 MVGoTrackRuntimeConfig.from_environment(),
-                runner=live.opened.runner)
+                runner=live.opened.runner, planner=core.planner,
+                read_state=core.read_state)
             stages["key_planning"]["on_observed"] = (
                 mvgotrack_runtime.begin_initialize)
             stages["key_planning"]["on_prepared"] = (

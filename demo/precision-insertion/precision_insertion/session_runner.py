@@ -245,6 +245,7 @@ class SessionRunner:
         self._used_attempt_ids: set[str] = set()
         self._preflight_index = 0
         self._attempt_index = 0
+        self._socket_refresh_index = 0
         self._attempt_dir: Path | None = None
         self._postlift_preflight: (
             PostLiftPreflight | BoundedPostLiftPreflight |
@@ -319,6 +320,95 @@ class SessionRunner:
         with path.open("x", encoding="utf-8") as stream:
             json.dump(value, stream, indent=2, sort_keys=True, allow_nan=False)
             stream.write("\n")
+
+    @property
+    def socket_refresh_index(self) -> int:
+        """Index of the next per-attempt socket measurement."""
+        return self._socket_refresh_index
+
+    def refresh_socket_calibration(
+        self, calibration: SessionCalibration, *, evidence_dir: Path,
+    ) -> Path:
+        """Replace the planning socket pose before a new physical attempt.
+
+        Completed attempts retain their original calibration hashes.  A
+        pending next-trial XY command is a displacement in the old socket
+        plane, so rotate that vector into the newly measured socket plane and
+        bind it to the new calibration instead of averaging old and new poses.
+        """
+        if not isinstance(calibration, SessionCalibration):
+            raise TypeError("socket refresh needs a loaded session calibration")
+        if (self._capture_id is None or
+                self.current_decision().action != "capture_fresh_key"):
+            raise ValueError(
+                "socket refresh is only allowed between physical attempts")
+        evidence = Path(evidence_dir).expanduser()
+        if not evidence.is_absolute():
+            raise ValueError("socket refresh evidence path must be absolute")
+        evidence = evidence.resolve()
+        calibration_file = evidence / "session_calibration.json"
+        manifest_file = evidence / "evidence_manifest.json"
+        if not calibration_file.is_file() or not manifest_file.is_file():
+            raise FileNotFoundError("socket refresh evidence is incomplete")
+        validate_catalog_session(
+            self.catalog, mode=self.mode, session_record=calibration.record)
+        old = self.calibration
+        old_hash = self.session_sha256
+        new_hash = _digest(calibration.record)
+        old_pose = validate_se3(old.socket_pose_robot, name="old socket pose")
+        new_pose = validate_se3(
+            calibration.socket_pose_robot, name="refreshed socket pose")
+        delta_m = new_pose[:3, 3] - old_pose[:3, 3]
+        axis_dot = float(np.clip(
+            np.dot(old_pose[:3, 2], new_pose[:3, 2]), -1., 1.))
+        axis_delta_deg = math.degrees(math.acos(axis_dot))
+
+        pending = None
+        if self._pending_next_trial_xy is not None:
+            pending = deepcopy(self._pending_next_trial_xy)
+
+            def rotate_socket_xy(field: str) -> None:
+                value = np.asarray(pending[field], dtype=float)
+                if value.shape != (2,) or not np.all(np.isfinite(value)):
+                    raise ValueError(f"invalid pending XY field: {field}")
+                world = old_pose[:3, :2] @ value
+                pending[field] = (new_pose[:3, :2].T @ world).tolist()
+
+            for field in (
+                    "increment_socket_xy_m", "applied_step_socket_xy_m",
+                    "prior_wrist_correction_socket_m",
+                    "next_wrist_correction_socket_m"):
+                rotate_socket_xy(field)
+            pending["session_calibration_sha256"] = new_hash
+
+        slot = self._socket_refresh_index
+        output = self.output_dir / "socket_refreshes" / f"{slot:04d}"
+        output.mkdir(parents=True, exist_ok=False)
+        binding = output / "binding.json"
+        self._write_exclusive(binding, {
+            "schema": "precision_insertion_attempt_socket_refresh_v1",
+            "index": slot,
+            "source_evidence_dir": str(evidence),
+            "source_calibration_path": str(calibration_file),
+            "source_calibration_sha256": hashlib.sha256(
+                calibration_file.read_bytes()).hexdigest(),
+            "source_manifest_sha256": hashlib.sha256(
+                manifest_file.read_bytes()).hexdigest(),
+            "previous_session_calibration_sha256": old_hash,
+            "session_calibration_sha256": new_hash,
+            "translation_delta_robot_mm": (delta_m * 1000.).tolist(),
+            "translation_delta_norm_mm": float(np.linalg.norm(delta_m) * 1000.),
+            "socket_axis_delta_deg": axis_delta_deg,
+            "pending_xy_rebound": pending is not None,
+            "pending_next_trial_xy": pending,
+            "scope": "latest_socket_pose_for_next_attempt_not_pose_average",
+            "robot_ready": False,
+        })
+        self.calibration = calibration
+        self.session_sha256 = new_hash
+        self._pending_next_trial_xy = pending
+        self._socket_refresh_index += 1
+        return binding
 
     def _new_attempt_dir(self, attempt_id: str) -> Path:
         alias = self.output_dir / "attempts" / attempt_id
@@ -3327,7 +3417,9 @@ class SessionRunner:
             search_index=self._future_xy_corrections_used,
             xy_estimator=xy_estimator,
             key_reference_dir=self._key_evidence_dir,
-            sam_segmentor=sam_segmentor)
+            sam_segmentor=sam_segmentor,
+            mvgotrack_attempt_dir=(
+                self._attempt_dir if xy_estimator == "mvgotrack" else None))
         output = (self._attempt_dir / "xy_retry_assessments" /
                   f"{self._retry_assessment_index:03d}")
         with timed("xy_retry.source_artifact_write", phase="evidence",
@@ -3380,6 +3472,7 @@ class SessionRunner:
             "diagnostic_metric_xy_correction": {
                 "multiview_tip_and_axis",
                 "multiview_tip_xy_vertical_axis_assumption",
+                "mvgotrack_6d_pose",
                 # Compatibility with reports written before axis evidence
                 # stopped overwriting the underlying XY source.
                 "sam3_tip_plus_independent_shaft_axis"},

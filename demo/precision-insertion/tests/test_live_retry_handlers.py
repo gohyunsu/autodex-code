@@ -17,7 +17,7 @@ from precision_insertion.session_policy import SessionDecision  # noqa: E402
     "diagnostic_planar_xy_hypothesis", "diagnostic_exploratory_xy_step",
 ])
 @pytest.mark.parametrize("estimator", ["vlm", "tracked_tip",
-                                      "sam_half_ellipse"])
+                                      "sam_half_ellipse", "mvgotrack"])
 def test_live_grounded_advice_never_moves_xy_in_same_attempt(
         tmp_path, status, estimator):
     decision = SessionDecision(
@@ -68,7 +68,8 @@ def test_live_grounded_advice_never_moves_xy_in_same_attempt(
     handler.assess_for_next_trial(runner, decision)
     assert events == [("diagnostic", backend, estimator), (
         ("unavailable", ("vlm_abstain" if estimator == "vlm" else
-                         "tracked_tip_unavailable" if estimator == "tracked_tip"
+                         "tracked_tip_unavailable" if estimator in {
+                             "tracked_tip", "mvgotrack"}
                          else "sam_half_ellipse_unavailable")) if status == "abstain" else
         ("next_trial", status))]
     assert set(handler.handlers()) == {"assess_saved_preinsert_xy"}
