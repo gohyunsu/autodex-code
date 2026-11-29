@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from precision_insertion.observer import (  # noqa: E402
     HeldSceneView, LabeledFrame, XYView, ZeroDexGeminiBackend,
-    LocalQwenBackend, ZeroDexLocalBackend, effective_local_vlm_model_id,
+    LocalQwenBackend, MotionOnlyNoLabelBackend, ZeroDexLocalBackend,
+    effective_local_vlm_model_id,
     load_vlm_backend,
     observe_insertion_visual, observe_lift, observe_preinsert_hold_views,
     observe_preinsert_raw_views, observe_preinsert_temporal_views,
@@ -49,6 +50,14 @@ def _frames(before="before_grasp", after="after_lift"):
         LabeledFrame("front", before, 1.0, _image()),
         LabeledFrame("front", after, 2.0, _image()),
     ]
+
+
+def test_motion_only_backend_accepts_close_hand_binary_checkpoint():
+    backend = MotionOnlyNoLabelBackend()
+    assert backend.infer(
+        [_image()],
+        "Is the key held by the Robotiq fingers? Reply only YES or NO.",
+    ) == "YES"
 
 
 def test_local_classification_resizes_only_model_inputs_and_records_mapping():

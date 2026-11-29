@@ -51,6 +51,12 @@ class MotionOnlyNoLabelBackend:
 
     def infer(self, _images: list[Image.Image], prompt: str) -> str:
         camera = self._camera(prompt)
+        if "Reply only YES or NO" in prompt or "Answer only YES or NO" in prompt:
+            # Robotiq/Franka close-hand checkpoints use a deliberately terse
+            # binary prompt rather than the JSON class prompt used by the
+            # original Inspire checkpoint.  In motion-only mode this is a
+            # continuation token, not a visual outcome assessment.
+            return "YES"
         if "\"held\"" in prompt and "\"miss\"" in prompt:
             field, value = "class", "held"
         elif "\"coarse_match\"" in prompt:
