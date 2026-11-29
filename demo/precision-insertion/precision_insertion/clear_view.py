@@ -125,6 +125,21 @@ class ClearViewForPerception:
         Only call this before a trial, with no held key and a known free path.
         It is deliberately not the post-release recovery operation.
         """
+        state = self.read_state()
+        self._validate_feedback(state, phase="session_start")
+        arm_error = float(np.max(np.abs(state.full_q[:7] - FR3_CLEAR_VIEW)))
+        hand_error = float(np.max(np.abs(
+            state.full_q[7:] - self._open_hand_q)))
+        # A ZeroDex session is commonly launched after the operator has
+        # already parked the open end effector at the configured clear-view
+        # pose.  Do not submit a redundant two-point Franka trajectory in
+        # that case: the stock waypoint follower can legitimately make no
+        # progress when its first reference is already the measured state.
+        # Reuse the same endpoint tolerances as verify_state; this does not
+        # introduce a second acceptance policy.
+        if (arm_error <= self.max_arm_error_rad and
+                hand_error <= self.max_hand_error_rad):
+            return state
         self.executor.home(clear_view=True)
         return self.verify_state(self.read_state(), phase="session_start")
 

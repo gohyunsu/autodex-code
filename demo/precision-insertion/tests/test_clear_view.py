@@ -102,6 +102,15 @@ def test_initial_home_and_each_key_capture_require_measured_open_clear_view():
     assert events == ["initial_home"]  # no unsafe free-space home on retry
 
 
+def test_initial_clear_view_does_not_resubmit_motion_when_already_parked():
+    guard, actual, events = _fixture()
+    actual["arm"] = np.asarray(FR3_CLEAR_VIEW).copy() + .003
+    actual["raw"][:] = 1000.
+    measured = guard.prepare_initial()
+    assert events == []
+    assert np.allclose(measured.full_q[:7], actual["arm"])
+
+
 def test_release_waits_for_measured_hand_motors_to_finish_opening():
     guard, actual, _ = _fixture()
     expected = np.r_[actual["arm"], INSPIRE_INIT]
