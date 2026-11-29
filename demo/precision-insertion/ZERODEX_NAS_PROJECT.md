@@ -8,7 +8,7 @@ code; the old AutoDex experiment directory is not this project's archive.
 | --- | --- |
 | `code/` | Tracked precision-insertion fork and ParaDex source archives, with commits and SHA256 in `PROJECT_MANIFEST.json`; the verifier reports whether the fork archive matches the current checkout |
 | `assets/shared_data/` | Object meshes, all six cylindrical sockets, key and extracted 5 mm socket FoundPose representations, v8 grasps, reset candidates, scenes, fixture geometry, Qwen, SAM3, capture4 calibration, launch/catalog templates, robot dependency bundle |
-| `runtime/active_shared_data/` | Active path-correct `AssetPaths` tree: heavy files link into `assets/shared_data`, small JSON files contain project-local paths. This is the live `PRECISION_SHARED_ROOT`. |
+| `runtime/active_shared_data/` | NAS source bundle used only by the explicit local materialization command. Live execution uses the regular-file copy under `~/precision_insertion_project/runtime/active_shared_data`. |
 | `runtime/session_inputs/` | Frozen input JSON for the 2026-10-30 socket remeasurement. Retained because its evidence ledger records these exact paths. |
 | `restore/foundpose_packages/` | Six socket FoundPose installation TARs. The installer extracts a socket only when its complete representation is absent from copied assets. Live episodes do not read these packages. |
 | `assets/capture4_cache/` | capture4's offline SAM3 Hugging Face cache and two DINOv2 checkpoints |
@@ -17,31 +17,39 @@ code; the old AutoDex experiment directory is not this project's archive.
 | `rigs/zerodex_capture4/main_pc_system/current/` | ParaDex system configuration snapshot for this PC's robot adapter |
 | `rigs/zerodex_capture4/capture4_source_20261028.tar.gz` | capture4 perception source snapshot for our namespaced adapter |
 | `environments/` | Local planner and capture4 Python package lists |
-| `runs/zerodex_capture4/precision-insertion/inspire/KEY/_pipeline_runs/RUN_ID/` | Main-PC pipeline ledger, snapshots, timing, labels and planning results written directly to the project NAS. |
+| `runs/zerodex_capture4/precision-insertion/END_EFFECTOR/KEY/_pipeline_runs/RUN_ID/` | Optional archive destination for a completed main-PC run. The live ledger is first written to `~/precision_insertion_project/runs/zerodex_capture4`. |
 | `runs/zerodex_capture4/YYYY/MM/DD/RUN_ID/` | Separately uploaded full-resolution camera recording, frame ID index and run receipt. |
-| `development/zerodex_capture4/` | Camera, planning, timing and implementation diagnostics written directly to NAS; never read by the live pipeline |
+| `development/zerodex_capture4/` | Optional archive for completed camera, planning, timing and implementation diagnostics; never read or written by the live pipeline |
 | `development/LOCAL_MIGRATION_20261030.json` | Receipt for the byte-verified migration of earlier local diagnostics; the old local development path is a compatibility symlink |
 | `PROJECT_MANIFEST.json` | Code commits, asset paths, sizes and SHA256 hashes |
 
-The live pipeline consumes `runtime/active_shared_data` and the selected rig profile.
-Create or refresh this compact tree with
+The NAS bundle is not the active runtime tree. Create or refresh its compact
+source view with
 `python3 demo/precision-insertion/link_zerodex_nas_runtime.py` after adding
 assets to `assets/shared_data`. The command rewrites project paths in small
 JSON files and links large immutable directories without copying model data.
 `restore/`, `code/`, and `environments/` are for installation and reproduction;
-`runs/` and `development/` contain outputs and are never input asset roots.
+`runs/` and `development/` are archive destinations and are never input asset
+roots. Before an experiment, `materialize_zerodex_local_runtime.py` copies the
+selected immutable inputs to local NVMe. `run_zerodex_capture4.sh` then rejects
+any active input or mutable-output path below `/mnt/paradex2`.
 
 Machine-dependent roots are defined once by the launcher profile and shared
 by the standalone Python tools through
 `precision_insertion/project_layout.py`:
 
-- `PRECISION_NAS_PROJECT_ROOT` is this main-PC project root.
-- `PRECISION_CAPTURE4_PROJECT_ROOT` is capture4's mounted view of the same
-  project files.
+- `PRECISION_NAS_PROJECT_ROOT` names this archive/source project and is used by
+  explicit preparation or upload commands only.
+- `PRECISION_LOCAL_PROJECT_ROOT` is the live main-PC root
+  (`~/precision_insertion_project`).
+- capture4 recordings and MV-GoTrack sessions use capture4-local directories;
+  inline perception frames are returned over ZMQ and persisted by the main PC
+  below its local run root.
 
-The capture4 adapter receives both roots when its persistent perception
-service starts. It rebases `save_capture_dir` by path relative to the project
-root; it no longer embeds either machine's absolute prefix in daemon logic.
+The capture4 adapter still supports path rebasing for historical shared-PNG
+replay. The active `inline_png` launch does not send `save_capture_dir`, so the
+live perception service does not write through capture4's NFS-mounted
+`shared_data` path.
 
 The asset tree uses the existing `AssetPaths` layout. One project bundle covers
 gap sizes 1, 3, 5, 10, 15 and 20 mm for the cylindrical key. The current
@@ -60,7 +68,8 @@ FoundPose object layout.
 Development output rules and the migration of earlier scattered diagnostics
 are described in `development/README.md`.
 
-The live ZeroDex profile reads no NAS path outside
+The live ZeroDex profile reads or writes no NAS path. Explicit preparation and
+post-run upload commands are restricted to
 `/mnt/paradex2/hyunsu/precision_insertion`. This PC imports ParaDex from a
 project-owned local checkout with a copied `system/current`; it does not
 follow the old `/home/hyunsu/paradex/system/current` link into NAS `/paradex`.
@@ -90,9 +99,10 @@ shared-data store. Current `--check` reports both
 `all_runtime_paths_independent=true`. This is a storage provenance check and
 does not add a grasp, perception, planning, alignment or insertion criterion.
 The machine profile selects the local Qwen copy when it exists, while static
-preflight reports its effective path without loading CUDA. Authoritative
-assets, run ledgers and development output remain in this NAS project. The
-one-time copy receipt and file hashes live under
+preflight reports its effective path without loading CUDA. The archive/source
+copy remains in this NAS project, while active assets, run ledgers and
+development output remain local throughout an episode. The one-time
+materialization receipt and file hashes live under
 `~/precision_insertion_project/cache/receipts`; hashes are not recomputed on
 the live action path.
 On capture4, the existing `/home/capture4/paradex` installation remains an
