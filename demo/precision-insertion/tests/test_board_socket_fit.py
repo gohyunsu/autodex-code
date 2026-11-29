@@ -107,7 +107,11 @@ def test_board_socket_fit_keeps_axis_upright_with_one_flange_mask(
         "cam_3": "flange"}
     assert diagnostic["socket_pose_camera_ids"] == sorted(cameras)
     assert diagnostic["socket_pose_aggregation"]["method"] == (
-        "median_all_available_views")
+        "joint_multiview_shared_pose_iou")
+    assert diagnostic["joint_multiview_optimization"]["optimized_mean_iou"] >= (
+        diagnostic["joint_multiview_optimization"]["initial_mean_iou"])
+    assert diagnostic["joint_multiview_optimization"]["quotiented_dof"] == [
+        "axial_yaw_Cinf"]
 
 
 def test_two_flange_only_views_use_flange_height_not_wall_midpoint(tmp_path):
@@ -135,7 +139,7 @@ def test_two_flange_only_views_use_flange_height_not_wall_midpoint(tmp_path):
     assert min(diagnostic["per_view_iou"].values()) > .98
 
 
-def test_socket_pose_uses_every_available_view_without_center_selection(tmp_path):
+def test_socket_pose_jointly_optimizes_every_available_view(tmp_path):
     mesh = tmp_path / "socket.obj"
     mesh.write_text("\n".join(
         f"v {r * np.cos(a)} {r * np.sin(a)} {z}"
@@ -158,9 +162,9 @@ def test_socket_pose_uses_every_available_view_without_center_selection(tmp_path
         raw_mesh=mesh)
     assert diagnostic["socket_pose_camera_ids"] == sorted(cameras)
     assert diagnostic["socket_pose_aggregation"] == {
-        "method": "median_all_available_views",
+        "method": "joint_multiview_shared_pose_iou",
         "camera_count": 4,
-        "scope": "no_camera_center_consistency_comparison_or_selection",
+        "scope": "one_shared_support_xy_optimized_against_all_available_views",
     }
     assert np.linalg.norm(pose[:3, 3]) < .003
 

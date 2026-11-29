@@ -91,6 +91,109 @@ def _region_iou(hull: np.ndarray, mask: np.ndarray,
     return float(intersection / union) if union else 0.0
 
 
+def _joint_socket_xy(
+    *, initial_xy: np.ndarray, views: list[tuple], models: Mapping,
+    support: np.ndarray, rotation: np.ndarray,
+    x_axis: np.ndarray, y_axis: np.ndarray,
+) -> tuple[np.ndarray, dict[str, str], dict[str, dict[str, float]], dict]:
+    """Optimize one support-plane socket centre against every camera mask.
+
+    The fixed round socket has only two pose coordinates left after its base
+    is constrained to the measured support plane: support-frame X and Y.
+    Its height and directed axis come from that plane, while axial yaw is a
+    C-infinity gauge and is intentionally absent from the state.  Each score
+    therefore evaluates the *same* metric socket pose in every calibrated
+    view, selecting the visible mesh region that best explains that view's
+    SAM mask, and maximizes the mean silhouette IoU jointly.
+
+    Per-view centroid/ray estimates are seeds only.  They are not fused into
+    independent 3-D centres.  The small deterministic pattern search keeps
+    this dependency-light and records its complete numerical provenance.
+    """
+    xy_samples = np.asarray(initial_xy, dtype=np.float64)
+    if (xy_samples.ndim != 2 or xy_samples.shape[1] != 2 or
+            len(xy_samples) != len(views) or
+            not np.all(np.isfinite(xy_samples))):
+        raise ValueError("joint socket optimization needs one finite XY seed per view")
+
+    evaluations = 0
+
+    def evaluate(xy: np.ndarray):
+        nonlocal evaluations
+        pose = np.eye(4)
+        pose[:3, :3] = rotation
+        pose[:3, 3] = (support[:3, 3] + xy[0] * x_axis
+                       + xy[1] * y_axis)
+        selected: dict[str, str] = {}
+        hypotheses: dict[str, dict[str, float]] = {}
+        selected_scores: dict[str, float] = {}
+        for camera, mask, K, E, mask_bounds in views:
+            scores = {
+                region: _region_iou(
+                    _project_hull(rings, pose, E, K), mask, mask_bounds)
+                for region, (rings, _) in models.items()
+            }
+            region = max(scores, key=scores.__getitem__)
+            selected[camera] = region
+            hypotheses[camera] = scores
+            selected_scores[camera] = scores[region]
+        evaluations += 1
+        return (float(np.mean(list(selected_scores.values()))), selected,
+                hypotheses, selected_scores)
+
+    median_xy = np.median(xy_samples, axis=0)
+    seeds = [median_xy, *xy_samples]
+    seed_results = [(evaluate(seed), seed.copy()) for seed in seeds]
+    (best_score, best_regions, best_hypotheses, best_per_view), best_xy = max(
+        seed_results, key=lambda item: item[0][0])
+    initial_score, _, _, initial_per_view = evaluate(median_xy)
+
+    spread = float(np.max(np.ptp(xy_samples, axis=0)))
+    step = max(0.001, spread / 4.0)
+    initial_step = step
+    directions = np.asarray([
+        [1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0],
+        [1.0, 1.0], [1.0, -1.0], [-1.0, 1.0], [-1.0, -1.0],
+    ], dtype=np.float64)
+    directions[4:] /= np.sqrt(2.0)
+    final_step = step
+    while step >= 0.0000625 and evaluations + len(directions) <= 256:
+        neighbours = []
+        for direction in directions:
+            candidate_xy = best_xy + step * direction
+            neighbours.append((evaluate(candidate_xy), candidate_xy))
+        (candidate_score, candidate_regions, candidate_hypotheses,
+         candidate_per_view), candidate_xy = max(
+             neighbours, key=lambda item: item[0][0])
+        if candidate_score > best_score + 1e-12:
+            best_score = candidate_score
+            best_xy = candidate_xy
+            best_regions = candidate_regions
+            best_hypotheses = candidate_hypotheses
+            best_per_view = candidate_per_view
+        else:
+            step *= 0.5
+        final_step = step
+
+    diagnostics = {
+        "initial_support_xy_m": median_xy.tolist(),
+        "optimized_support_xy_m": best_xy.tolist(),
+        "delta_from_initial_mm": ((best_xy - median_xy) * 1000.0).tolist(),
+        "initial_mean_iou": initial_score,
+        "optimized_mean_iou": best_score,
+        "initial_per_view_iou": initial_per_view,
+        "optimized_per_view_iou": best_per_view,
+        "initial_step_m": float(initial_step),
+        "final_step_m": float(final_step),
+        "evaluation_count": evaluations,
+        "objective": "mean_best_visible_region_silhouette_iou_all_views",
+        "optimized_dof": ["support_x", "support_y"],
+        "fixed_dof": ["support_height", "support_normal_axis"],
+        "quotiented_dof": ["axial_yaw_Cinf"],
+    }
+    return best_xy, best_regions, best_hypotheses, diagnostics
+
+
 def fit_support_surface_socket_body(
     *, masks: Mapping[str, np.ndarray],
     intrinsics_undist: Mapping[str, np.ndarray],
@@ -104,10 +207,10 @@ def fit_support_surface_socket_body(
     axis along the support normal. Each mask centroid supplies a plane intersection
     at the height of the mask region (wall, flange or their union). Region
     choice uses the known mesh silhouette and the acquired mask, not another
-    learned model or a new pass/fail threshold. One median over every
-    available view combines the resulting board XY points; there is no
-    camera-centre consistency ranking or per-session view selection. Axial
-    yaw is unobservable for this cylinder.
+    learned model or a new pass/fail threshold. Per-view centroid/ray results
+    initialize one shared support-plane XY pose, then that same pose is jointly
+    optimized against every available view. Axial yaw is unobservable for this
+    C-infinity cylinder and is not an optimization variable.
     """
     if (not masks or set(masks) != set(intrinsics_undist) or
             set(masks) != set(extrinsics_camera_world)):
@@ -197,16 +300,19 @@ def fit_support_surface_socket_body(
             selected_regions[camera] = selected
             hypothesis_iou[camera] = scores
 
-    with timed("socket.body_multiview_median", phase="socket",
+    with timed("socket.body_joint_multiview_iou", phase="socket",
                kind="geometry", camera_count=len(views)):
         points = np.asarray(support_points)
         xy = np.column_stack(((points - support[:3, 3]) @ x_axis,
                               (points - support[:3, 3]) @ y_axis))
-        median_xy = np.median(xy, axis=0)
+        optimized_xy, selected_regions, hypothesis_iou, joint = (
+            _joint_socket_xy(
+                initial_xy=xy, views=views, models=models, support=support,
+                rotation=rotation, x_axis=x_axis, y_axis=y_axis))
         pose_robot = np.eye(4)
         pose_robot[:3, :3] = rotation
-        pose_robot[:3, 3] = (support[:3, 3] + median_xy[0] * x_axis
-                             + median_xy[1] * y_axis)
+        pose_robot[:3, 3] = (support[:3, 3] + optimized_xy[0] * x_axis
+                             + optimized_xy[1] * y_axis)
 
     per_view = {}
     for camera, mask, K, E, mask_bounds in views:
@@ -216,7 +322,7 @@ def fit_support_surface_socket_body(
             per_view[camera] = _region_iou(
                 _project_hull(rings, pose_robot, E, K), mask, mask_bounds)
     diagnostics = {
-        "method": "support_normal_mesh_region_mask_all_view_median",
+        "method": "support_normal_mesh_region_joint_multiview_iou",
         "support_source": support_source,
         "body_radius_m": radius, "body_bottom_z_m": bottom,
         "body_top_z_m": top, "per_view_iou": per_view,
@@ -230,11 +336,12 @@ def fit_support_surface_socket_body(
             camera: xy[index].tolist() for index, camera in enumerate(sorted(masks))},
         "socket_pose_camera_ids": sorted(masks),
         "socket_pose_aggregation": {
-            "method": "median_all_available_views",
+            "method": "joint_multiview_shared_pose_iou",
             "camera_count": len(masks),
-            "scope": "no_camera_center_consistency_comparison_or_selection",
+            "scope": "one_shared_support_xy_optimized_against_all_available_views",
         },
-        "support_xy_m": median_xy.tolist(),
+        "support_xy_m": optimized_xy.tolist(),
+        "joint_multiview_optimization": joint,
     }
     return validate_se3(world_robot @ pose_robot,
                         name="support-constrained socket pose"), diagnostics

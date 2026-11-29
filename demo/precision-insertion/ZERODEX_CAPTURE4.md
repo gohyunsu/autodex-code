@@ -2009,12 +2009,24 @@ validation.
 The default ZeroDex launch no longer runs socket FoundPose. It loads the
 commissioned four-camera extrinsics and the saved support plane, segments the
 fixed cylindrical socket in every view with the existing SAM service, and
-fits the known socket body jointly in that plane. The fitted transform uses
+fits the known socket body jointly in that plane. Per-view centroid/ray
+intersections are only initialization seeds. The estimator then optimizes one
+shared support-plane XY pose against all admitted masks by maximizing the mean
+best-visible-region silhouette IoU. It does not independently estimate and
+average one socket centre per camera. The fitted transform uses
 the measured plane normal as the socket axis; axial yaw is intentionally
 unobservable and irrelevant for the cylindrical fixture. This is the
 board-free counterpart of the older board-constrained body fit, not a new
 acceptance layer. The existing per-view body IoUs are retained as diagnostics
 and the ZeroDex profile keeps its zero IoU veto.
+
+The socket asset declares `Cinf`: rotation about local Z is quotiented, but
+the open rim and closed base forbid end-for-end exchange. Consequently the
+joint state contains observable support X/Y only; support height and the
+directed normal come from the commissioned plane. A normal live-session start
+captures and fits the socket once, freezes that pose in the collision world,
+and reuses it for every trial in that session. Only the explicit
+`--reuse-session-evidence` option skips the fresh session-start measurement.
 
 The fresh 5 mm-gap diagnostic produced robot-frame origin
 `[0.559026, 0.105217, 0.063251] m`, socket axis
