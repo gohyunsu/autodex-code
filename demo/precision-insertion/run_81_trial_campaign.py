@@ -347,7 +347,7 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
     env = dict(os.environ)
     env.update({
         "PRECISION_SYSTEM_PROFILE": str(system_profile),
-        "PRECISION_EXPERIMENT_PROFILE": "mvgotrack_axis_alignment_capture4.env.sh",
+        "PRECISION_EXPERIMENT_PROFILE": "fixed_grasp_endpoint_alignment_5mm.env.sh",
         "PRECISION_END_EFFECTOR": "robotiq_2f85",
         "PRECISION_GAP_MM": "5",
         "PRECISION_SKIP_LABELING": "1",
@@ -356,17 +356,12 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
         # and arms the four-camera stream for its session instead of assuming
         # that a separate teleoperation controller is still running.
         "PRECISION_ATTACH_CAMERAS": "0",
-        # The current capture4 cylinder track is retained as episode evidence,
-        # but its heavily occluded preinsert fit has not been commissioned for
-        # actuation.  Run the repeatability campaign on the already validated
-        # nominal/FK insertion handoff instead of moving the robot toward a
-        # visibly wrong tracked pose.
-        "PRECISION_MVGOTRACK_APPLY_CORRECTION": "0",
-        # This campaign measures translation correction.  Keep the planned
-        # insertion orientation instead of chasing the stopped-frame
-        # cylinder-axis jitter that appears under gripper occlusion.  The
-        # tracker axis remains recorded for offline analysis.
-        "PRECISION_MVGOTRACK_AXIS_TOLERANCE_DEG": "20",
+        # This campaign measures the task's fixed-grasp repeatability, not the
+        # uncommissioned MV-GoTrack correction route.  Preserve the ordinary
+        # measured-FK transfer/insertion handoff and still save all four-view
+        # checkpoints for later manual labeling.
+        "PRECISION_XY_ESTIMATOR": "vlm",
+        "PRECISION_SAME_TRIAL_XY_TOLERANCE_MM": "",
         "PRECISION_FORCE_LIMIT_ACTION": "release_and_continue",
         "PRECISION_KEY_ALREADY_PLACED": "1",
         "PRECISION_EXTRACT_AFTER_SUCCESS": "1",
