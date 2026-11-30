@@ -12,6 +12,7 @@ repositions the key before tracking and insertion planning.
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import fcntl
 import hashlib
@@ -25,10 +26,12 @@ import time
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-SCHEMA = "precision_insertion_zerodex_81_campaign_v1"
+LEGACY_SCHEMA = "precision_insertion_zerodex_81_campaign_v1"
+SCHEMA = "precision_insertion_zerodex_campaign_v2"
 POSES = (("upright", "table/0/001"),
          ("lying_x", "table/1/000"),
          ("lying_y", "table/1/000"))
+UPRIGHT_POSES = (("upright", "table/0/001"),)
 POSE_CANDIDATES = dict(POSES)
 ARCHIVE_SUCCESS = "archived_verified_source_deleted"
 
@@ -41,14 +44,15 @@ def _atomic_json(path: Path, payload: dict) -> None:
     os.replace(temporary, path)
 
 
-def build_slots(center_x: float, center_y: float, spacing_m: float) -> list[dict]:
+def build_slots(center_x: float, center_y: float, spacing_m: float, *,
+                poses=POSES, campaign_tag: str = "campaign81") -> list[dict]:
     slots = []
     index = 0
     # Finish all 3 poses × 3 repeats at one location before advancing.
     for row, dy in enumerate((-spacing_m, 0., spacing_m)):
         for column, dx in enumerate((-spacing_m, 0., spacing_m)):
             position_id = f"r{row}c{column}"
-            for pose_name, candidate in POSES:
+            for pose_name, candidate in poses:
                 for repeat in range(1, 4):
                     slots.append({
                         "slot_index": index,
@@ -59,38 +63,47 @@ def build_slots(center_x: float, center_y: float, spacing_m: float) -> list[dict
                         "pose_name": pose_name,
                         "repeat": repeat,
                         "candidate_id": candidate,
+                        "campaign_tag": campaign_tag,
                         "status": "pending",
                         "launch_attempts": [],
                     })
                     index += 1
-    if len(slots) != 81:
-        raise AssertionError("campaign must contain exactly 81 slots")
+    expected = 9 * len(poses) * 3
+    if len(slots) != expected:
+        raise AssertionError(f"campaign must contain exactly {expected} slots")
     return slots
 
 
 def new_manifest(root: Path, *, center_x: float, center_y: float,
-                 spacing_m: float) -> dict:
+                 spacing_m: float, poses=POSES,
+                 campaign_tag: str = "campaign81") -> dict:
+    poses = tuple(poses)
+    if not poses or len({name for name, _ in poses}) != len(poses):
+        raise ValueError("campaign poses must be nonempty and unique")
+    expected_trials = 9 * len(poses) * 3
     return {
-        "schema": SCHEMA,
+        "schema": (LEGACY_SCHEMA if poses == POSES and
+                   campaign_tag == "campaign81" else SCHEMA),
+        "campaign_tag": campaign_tag,
+        "expected_trials": expected_trials,
         "campaign_root": str(root),
         "created_at_s": time.time(),
         "updated_at_s": time.time(),
         "order": "position_then_pose_then_repeat",
         "grid": {"shape": [3, 3], "spacing_m": spacing_m,
                  "center_xy_robot_m": [center_x, center_y]},
-        "poses": [name for name, _ in POSES],
+        "poses": [name for name, _ in poses],
         "repeats_per_pose": 3,
         "label_policy": "no_vlm_or_manual_labels_during_execution",
         "force_policy": (
             "force_limit_exceeded_recorded_separately_release_and_continue"),
         "socket_policy": "fresh_session_measurement_every_slot",
         "candidate_policy": {
-            "upright": "table/0/001",
-            "lying_x": "table/1/000",
-            "lying_y": "table/1/000",
-            "fixed_within_pose": True,
+            **dict(poses), "fixed_within_pose": True,
         },
-        "slots": build_slots(center_x, center_y, spacing_m),
+        "slots": build_slots(
+            center_x, center_y, spacing_m, poses=poses,
+            campaign_tag=campaign_tag),
     }
 
 
@@ -102,7 +115,9 @@ def reconcile_pending_candidate_policy(manifest: dict) -> bool:
     """
     changed = False
     policy = manifest.setdefault("candidate_policy", {})
-    for pose_name, candidate_id in POSES:
+    configured_poses = tuple(manifest.get("poses", ()))
+    for pose_name in configured_poses:
+        candidate_id = POSE_CANDIDATES[pose_name]
         if policy.get(pose_name) != candidate_id:
             policy[pose_name] = candidate_id
             changed = True
@@ -117,6 +132,47 @@ def reconcile_pending_candidate_policy(manifest: dict) -> bool:
             slot["candidate_id"] = candidate_id
             changed = True
     return changed
+
+
+def import_completed_slots(manifest: dict, source: dict, *,
+                           source_path: Path) -> int:
+    """Reuse matching completed physical trials without copying artifacts.
+
+    The source manifest remains immutable.  A slot is reusable only when its
+    grid identity, pose, repeat, metric target and fixed candidate are exactly
+    the same as the new campaign contract.
+    """
+    source_slots = {
+        (row.get("position_id"), row.get("pose_name"), row.get("repeat")): row
+        for row in source.get("slots", ()) if row.get("status") == "completed"
+    }
+    imported = 0
+    for slot in manifest["slots"]:
+        key = (slot["position_id"], slot["pose_name"], slot["repeat"])
+        old = source_slots.get(key)
+        if old is None:
+            continue
+        if (old.get("candidate_id") != slot["candidate_id"] or
+                old.get("target_center_xy_robot_m") !=
+                slot["target_center_xy_robot_m"]):
+            continue
+        for name in ("launch_attempts", "force_limit_exceeded",
+                     "smooth_insertion", "evidence"):
+            if name in old:
+                slot[name] = copy.deepcopy(old[name])
+        slot["status"] = "completed"
+        slot["imported_from"] = {
+            "campaign_manifest": str(source_path),
+            "source_slot_index": old.get("slot_index"),
+        }
+        imported += 1
+    if imported:
+        manifest.setdefault("imports", []).append({
+            "campaign_manifest": str(source_path),
+            "completed_slots_reused": imported,
+            "imported_at_s": time.time(),
+        })
+    return imported
 
 
 def _latest_attempt(run_dir: Path) -> Path | None:
@@ -342,7 +398,8 @@ def reconcile_completed_launches(manifest: dict) -> bool:
 
 def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    tag = (f"campaign81_s{slot['slot_index']:03d}_{slot['position_id']}_"
+    campaign_tag = slot.get("campaign_tag", "campaign81")
+    tag = (f"{campaign_tag}_s{slot['slot_index']:03d}_{slot['position_id']}_"
            f"{slot['pose_name']}_n{slot['repeat']}_{stamp}")
     env = dict(os.environ)
     env.update({
@@ -625,13 +682,15 @@ def write_aggregate_report(manifest: dict, root: Path) -> dict:
         row["evidence"].get("session_calibration", {}).get("path")
         for row in rows if row["status"] == "completed"]
     calibration_paths = [value for value in calibration_paths if value]
+    expected_trials = int(manifest.get("expected_trials", len(rows)))
+    candidate_policy = manifest.get("candidate_policy", {})
     global_checks = {
-        "exactly_81_slots": len(rows) == 81,
+        "expected_trial_count": len(rows) == expected_trials,
         "ordered_position_pose_repeat": all(
             row["slot_index"] == index for index, row in enumerate(rows)),
         "completed_slots_are_ordered_prefix": prefix_order,
         "pose_conditioned_fixed_candidates": all(
-            slot["candidate_id"] == POSE_CANDIDATES[slot["pose_name"]]
+            slot["candidate_id"] == candidate_policy[slot["pose_name"]]
             for slot in manifest["slots"]),
         # A fresh measurement is proven by one frozen calibration artifact in
         # each independent session directory.  Requiring different numeric
@@ -640,11 +699,12 @@ def write_aggregate_report(manifest: dict, root: Path) -> dict:
         "fresh_socket_session_per_completed_trial": (
             len(calibration_paths) == len(completed_indices) and
             len(set(calibration_paths)) == len(calibration_paths)),
-        "all_81_trials_verified": (
-            len(completed_indices) == 81 and all(row["verified"] for row in rows)),
+        "all_trials_verified": (
+            len(completed_indices) == expected_trials and
+            all(row["verified"] for row in rows)),
     }
     report = {
-        "schema": "precision_insertion_zerodex_81_aggregate_v1",
+        "schema": "precision_insertion_zerodex_campaign_aggregate_v2",
         "generated_at_s": time.time(),
         "campaign_manifest": str(root / "campaign.json"),
         "summary": summarize(manifest),
@@ -686,6 +746,15 @@ def main(argv=None) -> int:
     parser.add_argument("--center-x", type=float, default=.386)
     parser.add_argument("--center-y", type=float, default=-.340)
     parser.add_argument("--spacing-m", type=float, default=.10)
+    parser.add_argument(
+        "--upright-only", action="store_true",
+        help="prepare a 9-position x 3-repeat upright-only campaign")
+    parser.add_argument(
+        "--campaign-tag", default=None,
+        help="path-safe run tag prefix; defaults to campaign27 or campaign81")
+    parser.add_argument(
+        "--import-completed-from", type=Path,
+        help="during prepare, reuse exactly matching completed source slots")
     parser.add_argument("--system-profile", type=Path, default=Path(
         "/home/hyunsu/precision_insertion_project/runtime/"
         "gap5_robotiq_rtx3090.env.sh"))
@@ -717,17 +786,33 @@ def main(argv=None) -> int:
         if args.mode == "prepare":
             if manifest_path.exists():
                 raise FileExistsError(f"campaign already exists: {manifest_path}")
+            poses = UPRIGHT_POSES if args.upright_only else POSES
+            campaign_tag = args.campaign_tag or (
+                "campaign27" if args.upright_only else "campaign81")
+            if not campaign_tag.replace("_", "").replace("-", "").isalnum():
+                raise ValueError("campaign tag must be path-safe")
             manifest = new_manifest(
                 root, center_x=args.center_x, center_y=args.center_y,
-                spacing_m=args.spacing_m)
+                spacing_m=args.spacing_m, poses=poses,
+                campaign_tag=campaign_tag)
+            if args.import_completed_from is not None:
+                source_path = args.import_completed_from.expanduser().resolve()
+                source = json.loads(source_path.read_text(encoding="utf-8"))
+                import_completed_slots(
+                    manifest, source, source_path=source_path)
             _atomic_json(manifest_path, manifest)
+            write_aggregate_report(manifest, root)
             print(json.dumps(summarize(manifest), indent=2))
             return 0
         if not manifest_path.is_file():
             raise FileNotFoundError("run prepare before the campaign")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if manifest.get("schema") != SCHEMA or len(manifest.get("slots", ())) != 81:
-            raise ValueError("invalid 81-trial campaign manifest")
+        expected_trials = int(manifest.get(
+            "expected_trials", 81 if manifest.get("schema") == LEGACY_SCHEMA
+            else -1))
+        if (manifest.get("schema") not in {SCHEMA, LEGACY_SCHEMA} or
+                len(manifest.get("slots", ())) != expected_trials):
+            raise ValueError("invalid precision-insertion campaign manifest")
         if reconcile_pending_candidate_policy(manifest):
             manifest["updated_at_s"] = time.time()
             _atomic_json(manifest_path, manifest)

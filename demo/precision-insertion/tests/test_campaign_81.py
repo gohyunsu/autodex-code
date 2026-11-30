@@ -41,6 +41,47 @@ def test_campaign_finishes_position_before_advancing():
                 row["repeat"]) for row in slots}) == 81
 
 
+def test_upright_campaign_has_27_position_major_slots():
+    module = _campaign_module()
+    slots = module.build_slots(
+        .4, -.3, .1, poses=module.UPRIGHT_POSES,
+        campaign_tag="campaign27")
+    assert len(slots) == 27
+    assert [row["position_id"] for row in slots[:3]] == ["r0c0"] * 3
+    assert [row["pose_name"] for row in slots] == ["upright"] * 27
+    assert [row["repeat"] for row in slots[:6]] == [1, 2, 3, 1, 2, 3]
+    assert slots[3]["position_id"] == "r0c1"
+    assert all(row["candidate_id"] == "table/0/001" for row in slots)
+    assert all(row["campaign_tag"] == "campaign27" for row in slots)
+
+
+def test_upright_campaign_reuses_exact_matching_completed_slots(tmp_path):
+    module = _campaign_module()
+    source = module.new_manifest(
+        tmp_path / "source", center_x=.4, center_y=-.3, spacing_m=.1)
+    for index in range(3):
+        source["slots"][index].update({
+            "status": "completed",
+            "force_limit_exceeded": index == 1,
+            "smooth_insertion": index != 1,
+            "evidence": {"attempt_dir": f"attempt_{index}"},
+            "launch_attempts": [{"completed_physical_trial": True}],
+        })
+    # A completed lying slot must not enter an upright-only campaign.
+    source["slots"][3]["status"] = "completed"
+    manifest = module.new_manifest(
+        tmp_path / "target", center_x=.4, center_y=-.3, spacing_m=.1,
+        poses=module.UPRIGHT_POSES, campaign_tag="campaign27")
+    source_path = tmp_path / "source" / "campaign.json"
+    assert module.import_completed_slots(
+        manifest, source, source_path=source_path) == 3
+    assert [row["status"] for row in manifest["slots"][:4]] == (
+        ["completed", "completed", "completed", "pending"])
+    assert manifest["slots"][1]["force_limit_exceeded"] is True
+    assert manifest["slots"][0]["imported_from"] == {
+        "campaign_manifest": str(source_path), "source_slot_index": 0}
+
+
 def test_candidate_policy_migration_preserves_completed_evidence(tmp_path):
     module = _campaign_module()
     manifest = module.new_manifest(
