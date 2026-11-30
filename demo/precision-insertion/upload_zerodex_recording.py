@@ -105,7 +105,12 @@ def _whole_directory_checksum_clean(receipt: dict, destination: Path, *,
 
 def _delete_verified_source(receipt: dict, destination: Path, *,
                             ssh_port: int) -> Path:
-    _whole_directory_checksum_clean(receipt, destination, ssh_port=ssh_port)
+    # `upload()` has already waited for rsync and recomputed the recorder's
+    # SHA256 for every camera video.  Re-reading the complete source and NAS
+    # trees with a second rsync --checksum pass doubles the between-trial I/O
+    # without adding evidence for the experiment videos.  Keep the small
+    # metadata covered by rsync's successful exit and reclaim capture4 space
+    # immediately after the per-video hashes pass.
     remote_host = str(receipt["remote_host"])
     remote_directory = str(receipt["remote_directory"])
     subprocess.run(
@@ -122,7 +127,7 @@ def _delete_verified_source(receipt: dict, destination: Path, *,
         "completed_utc": datetime.now(timezone.utc).isoformat(),
         "remote_source": remote_directory,
         "verification": (
-            "receipt_video_sha256_and_whole_directory_rsync_checksum"),
+            "receipt_video_sha256_after_successful_rsync"),
         "source_deleted": True,
     }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return audit
@@ -186,7 +191,7 @@ def main() -> None:
     parser.add_argument("--ssh-port", type=int, default=77)
     parser.add_argument(
         "--delete-source-after-verify", action="store_true",
-        help=("after receipt hashes and a whole-directory checksum pass, "
+        help=("after rsync and all receipt video SHA256 checks pass, "
               "remove only this capture4 recording directory"))
     args = parser.parse_args()
     print(upload(
