@@ -214,7 +214,13 @@ def main(argv=None) -> int:
         "/home/hyunsu/precision_insertion_project/runtime/"
         "gap5_robotiq_rtx3090.env.sh"))
     parser.add_argument("--max-launch-retries", type=int, default=3)
+    parser.add_argument(
+        "--stop-after-completed", type=int,
+        help="commissioning/resume aid: return after this many new slots")
     args = parser.parse_args(argv)
+    if (args.stop_after_completed is not None and
+            args.stop_after_completed < 1):
+        parser.error("--stop-after-completed must be positive")
     root = args.campaign_root.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     manifest_path = root / "campaign.json"
@@ -240,6 +246,7 @@ def main(argv=None) -> int:
             return 0
         # A killed runner leaves only orchestration state; its next launch
         # freshly observes/normalizes the key and remeasures the socket.
+        newly_completed = 0
         for slot in manifest["slots"]:
             if slot["status"] == "running":
                 slot["status"] = "pending"
@@ -272,6 +279,10 @@ def main(argv=None) -> int:
             manifest["updated_at_s"] = time.time()
             _atomic_json(manifest_path, manifest)
             print(json.dumps(summarize(manifest), sort_keys=True), flush=True)
+            newly_completed += 1
+            if (args.stop_after_completed is not None and
+                    newly_completed >= args.stop_after_completed):
+                return 0
         manifest["status"] = "complete"
         manifest["completed_at_s"] = time.time()
         manifest["summary"] = summarize(manifest)
