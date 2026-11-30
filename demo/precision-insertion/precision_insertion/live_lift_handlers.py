@@ -61,6 +61,8 @@ class LiveLiftHandlers:
     enable_robot_motion: bool = False
     decision_time: Callable[[], float] = time.time
     post_lift_settle_s: float = 0.0
+    begin_lift_motion_observation: Callable | None = None
+    finish_lift_motion_observation: Callable | None = None
     latest_capture: tuple[str, RawCameraCapture] | None = field(
         default=None, init=False, repr=False)
 
@@ -78,6 +80,12 @@ class LiveLiftHandlers:
                 not math.isfinite(self.post_lift_settle_s) or
                 self.post_lift_settle_s < 0):
             raise ValueError("post-lift capture delay must be nonnegative seconds")
+        if ((self.begin_lift_motion_observation is None) !=
+                (self.finish_lift_motion_observation is None) or
+                self.begin_lift_motion_observation is not None and
+                (not callable(self.begin_lift_motion_observation) or
+                 not callable(self.finish_lift_motion_observation))):
+            raise TypeError("lift motion observation needs a callable pair")
         missing = _ASSESS_KEYS - self.assessment_parameters.keys()
         extra = (self.assessment_parameters.keys() - _ASSESS_KEYS -
                  _ASSESS_OPTIONAL)
@@ -99,6 +107,10 @@ class LiveLiftHandlers:
         if attempt is None or attempt.candidate_id != decision.candidate_id:
             raise ValueError("held lift has no selected v8 attempt")
         before = self.read_state()
+        if self.begin_lift_motion_observation is not None:
+            self.begin_lift_motion_observation(
+                runner=runner, robot_state=before,
+                attempt_id=attempt.attempt_id)
         failure_path = (Path(runner.output_dir) / "attempts" /
                         attempt.attempt_id / "lift_failure.json")
         try:
@@ -149,24 +161,36 @@ class LiveLiftHandlers:
         exposure_state = self.state_for_capture(capture)
         if not isinstance(exposure_state, LiveRobotState):
             raise TypeError("post-lift camera exposure lacks measured robot state")
+        lift_motion = None
+        if self.finish_lift_motion_observation is not None:
+            lift_motion = self.finish_lift_motion_observation(
+                runner=runner, robot_state=exposure_state,
+                attempt_id=attempt.attempt_id)
+        set_motion = getattr(self.backend, "set_lift_motion_evidence", None)
+        if callable(set_motion):
+            set_motion(lift_motion)
         assessment_index = getattr(runner, "_lift_assessment_index", None)
-        with timed("trial.lift_label", phase="trial", attempt_id=attempt.attempt_id):
-            checkpoint = runner.prepare_raw_lift_label(
-                after_raw_evidence_dir=evidence_dir,
-                joint_sample=exposure_state, backend=self.backend,
-                lift_execution_log_path=lift_log,
-                decision_timestamp_s=self.decision_time(),
-                label_mode=self.label_mode,
-                manual_annotation=request_annotation(
-                    mode=self.label_mode, provider=self.manual_label_provider,
-                    stage="grasp_success",
-                    evidence_dirs=(
-                        (initial_visual_source(
-                            Path(runner._key_evidence_dir))[0], evidence_dir)
-                        if self.label_mode == "manual" else (evidence_dir,)),
-                    attempt_id=attempt.attempt_id,
-                    candidate_id=attempt.candidate_id),
-                **dict(self.assessment_parameters))
+        try:
+            with timed("trial.lift_label", phase="trial", attempt_id=attempt.attempt_id):
+                checkpoint = runner.prepare_raw_lift_label(
+                    after_raw_evidence_dir=evidence_dir,
+                    joint_sample=exposure_state, backend=self.backend,
+                    lift_execution_log_path=lift_log,
+                    decision_timestamp_s=self.decision_time(),
+                    label_mode=self.label_mode,
+                    manual_annotation=request_annotation(
+                        mode=self.label_mode, provider=self.manual_label_provider,
+                        stage="grasp_success",
+                        evidence_dirs=(
+                            (initial_visual_source(
+                                Path(runner._key_evidence_dir))[0], evidence_dir)
+                            if self.label_mode == "manual" else (evidence_dir,)),
+                        attempt_id=attempt.attempt_id,
+                        candidate_id=attempt.candidate_id),
+                    **dict(self.assessment_parameters))
+        finally:
+            if callable(set_motion):
+                set_motion(None)
         self.latest_capture = (attempt.attempt_id, capture)
         if checkpoint.grasp_success is None:
             if type(assessment_index) is not int:

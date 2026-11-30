@@ -15,7 +15,7 @@ import math
 import os
 import re
 import time
-from typing import Protocol, Sequence
+from typing import Mapping, Protocol, Sequence
 
 from PIL import Image
 
@@ -48,6 +48,27 @@ class MotionOnlyNoLabelBackend:
         # explicit avoids fabricating a key-tip box merely because the run was
         # launched with PRECISION_SKIP_LABELING=1.
         self.correction_backend = correction_backend
+        self._lift_motion_verdict: bool | None = None
+        self._lift_motion_evidence: str | None = None
+
+    def set_lift_motion_evidence(self, result: Mapping | None) -> None:
+        """Bind the tracker-observed lift result to the no-label checkpoint.
+
+        Campaign runs intentionally skip VLM outcome labels.  A Robotiq
+        contact bit alone, however, does not establish that the key left the
+        table.  The continuously running tracker supplies that physical
+        motion observation without turning outcome VLM labeling back on.
+        """
+        if result is None:
+            self._lift_motion_verdict = None
+            self._lift_motion_evidence = None
+            return
+        verdict = result.get("grasp_success")
+        if type(verdict) is not bool:
+            raise ValueError("lift motion evidence needs a boolean verdict")
+        self._lift_motion_verdict = verdict
+        path = result.get("evidence_path")
+        self._lift_motion_evidence = None if path is None else str(path)
 
     @staticmethod
     def _camera(prompt: str) -> str:
@@ -63,9 +84,10 @@ class MotionOnlyNoLabelBackend:
             # binary prompt rather than the JSON class prompt used by the
             # original Inspire checkpoint.  In motion-only mode this is a
             # continuation token, not a visual outcome assessment.
-            return "YES"
+            return "NO" if self._lift_motion_verdict is False else "YES"
         if "\"held\"" in prompt and "\"miss\"" in prompt:
-            field, value = "class", "held"
+            field = "class"
+            value = "miss" if self._lift_motion_verdict is False else "held"
         elif "\"coarse_match\"" in prompt:
             field, value = "class", "coarse_match"
         elif "\"normal_appearance\"" in prompt:
@@ -79,7 +101,11 @@ class MotionOnlyNoLabelBackend:
         return json.dumps({
             field: value,
             "evidence_views": [camera],
-            "evidence": "motion-only continuation; image inference skipped",
+            "evidence": (
+                "tracker-observed lift retention; image inference skipped"
+                if self._lift_motion_verdict is not None else
+                "motion-only continuation; image inference skipped"),
+            "tracker_evidence_path": self._lift_motion_evidence,
         })
 
     def infer_many(self, payloads) -> list[str]:

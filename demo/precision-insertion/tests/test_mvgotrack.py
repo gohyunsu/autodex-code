@@ -15,6 +15,9 @@ from precision_insertion.mvgotrack import (  # noqa: E402
 )
 from precision_insertion import same_trial_xy  # noqa: E402
 from precision_insertion import mvgotrack_runtime  # noqa: E402
+from precision_insertion.mvgotrack_runtime import (  # noqa: E402
+    lift_retention_from_motion,
+)
 from precision_insertion.retry_session import (  # noqa: E402
     _saved_mvgotrack_next_trial_alignment,
 )
@@ -121,6 +124,29 @@ def test_tracker_message_uses_native_valid_without_score_gate():
         "stamp_capture": 1., "stamp_publish": 2.,
     })
     assert row.valid and row.score == -100.
+
+
+def test_lift_retention_distinguishes_key_motion_from_contact_only():
+    hand_start = np.eye(4)
+    hand_after = np.eye(4)
+    hand_after[2, 3] = .1
+    key_start = np.eye(4)
+    key_held = np.eye(4)
+    key_held[1, 3] = .098
+    key_missed = np.eye(4)
+    key_missed[0, 3] = .0066
+
+    held = lift_retention_from_motion(
+        key_start_world=key_start, key_after_world=key_held,
+        hand_start_robot=hand_start, hand_after_robot=hand_after)
+    missed = lift_retention_from_motion(
+        key_start_world=key_start, key_after_world=key_missed,
+        hand_start_robot=hand_start, hand_after_robot=hand_after)
+
+    assert held["grasp_success"] is True
+    assert held["reason"] == "tracked_key_accompanied_measured_lift"
+    assert missed["grasp_success"] is False
+    assert missed["reason"] == "robotiq_contact_without_tracked_key_lift"
 
 
 def test_capture4_manager_disables_optional_tracker_loss_gates(

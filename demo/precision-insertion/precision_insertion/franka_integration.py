@@ -488,6 +488,10 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
             stages["key_planning"]["on_prepared"] = (
                 mvgotrack_runtime.await_initialized)
             stages["task"]["mvgotrack"] = mvgotrack_runtime
+            stages["lift"]["begin_lift_motion_observation"] = (
+                mvgotrack_runtime.begin_lift_motion_observation)
+            stages["lift"]["finish_lift_motion_observation"] = (
+                mvgotrack_runtime.finish_lift_motion_observation)
         campaign_target_requested = any(os.environ.get(name, "").strip()
                                         for name in (
                                             "PRECISION_CAMPAIGN_TARGET_POSE",

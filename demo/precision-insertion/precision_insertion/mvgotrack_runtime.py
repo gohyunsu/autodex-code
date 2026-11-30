@@ -130,6 +130,47 @@ def require_matching_camera_world(
             f"calibration: expected {expected}, received {received}")
 
 
+def lift_retention_from_motion(
+    *, key_start_world: np.ndarray, key_after_world: np.ndarray,
+    hand_start_robot: np.ndarray, hand_after_robot: np.ndarray,
+    minimum_motion_fraction: float = .5,
+) -> dict:
+    """Determine whether the tracked key accompanied the measured lift.
+
+    This is a task-semantic motion check, not a tracker confidence gate.  A
+    retained key must translate with the wrist during the first 10 cm lift;
+    a Robotiq contact bit with a nearly stationary tracked key is a miss.
+    Rotation is deliberately excluded because the cylindrical key is D-infinity
+    symmetric and the commissioned lift is translational.
+    """
+    key_start = validate_se3(key_start_world, name="pre-lift tracked key")
+    key_after = validate_se3(key_after_world, name="post-lift tracked key")
+    hand_start = validate_se3(hand_start_robot, name="pre-lift hand FK")
+    hand_after = validate_se3(hand_after_robot, name="post-lift hand FK")
+    fraction = float(minimum_motion_fraction)
+    if not np.isfinite(fraction) or not 0. < fraction <= 1.:
+        raise ValueError("minimum lift motion fraction must be in (0, 1]")
+    key_motion = float(np.linalg.norm(
+        key_after[:3, 3] - key_start[:3, 3]))
+    hand_motion = float(np.linalg.norm(
+        hand_after[:3, 3] - hand_start[:3, 3]))
+    if hand_motion <= 1e-6:
+        raise ValueError("measured lift has no hand translation")
+    ratio = key_motion / hand_motion
+    return {
+        "schema": "precision_insertion_mvgotrack_lift_retention_v1",
+        "grasp_success": bool(ratio >= fraction),
+        "key_translation_m": key_motion,
+        "hand_translation_m": hand_motion,
+        "key_to_hand_translation_ratio": ratio,
+        "minimum_motion_fraction": fraction,
+        "reason": (
+            "tracked_key_accompanied_measured_lift" if ratio >= fraction else
+            "robotiq_contact_without_tracked_key_lift"),
+        "scope": "grasp_retention_motion_not_vlm_or_task_success",
+    }
+
+
 @dataclass(frozen=True)
 class MVGoTrackRuntimeConfig:
     endpoint: str
@@ -216,6 +257,9 @@ class MVGoTrackRuntime:
     _last_checkpoint_key_robot: np.ndarray | None = field(
         default=None, init=False, repr=False)
     _last_checkpoint_hand_robot: np.ndarray | None = field(
+        default=None, init=False, repr=False)
+    _lift_start_pose: object | None = field(default=None, init=False, repr=False)
+    _lift_start_hand_robot: np.ndarray | None = field(
         default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -479,6 +523,67 @@ class MVGoTrackRuntime:
         future.result()
         if self._initialized_capture_id != prepared.observation.capture_id:
             raise RuntimeError("MV-GoTrack initialized another key capture")
+
+    def begin_lift_motion_observation(
+        self, *, runner, robot_state, attempt_id: str,
+    ) -> None:
+        """Bind a fresh tracker pose and measured hand FK before lift."""
+        if runner is not self.runner or self._subscriber is None:
+            raise RuntimeError("MV-GoTrack has not been initialized for lift")
+        full_q = np.asarray(getattr(robot_state, "full_q", None), dtype=float)
+        if full_q.ndim != 1 or not np.all(np.isfinite(full_q)):
+            raise ValueError("pre-lift tracker check needs measured joints")
+        barrier = max(self._last_seq, self._subscriber.newest_seq())
+        pose = self._subscriber.wait_for_valid(
+            after_seq=barrier, timeout_s=self.config.timeout_s)
+        require_matching_camera_world(
+            self.config.expected_calibration_session,
+            pose.calibration_session)
+        self._last_seq = pose.seq
+        self._lift_start_pose = pose
+        self._lift_start_hand_robot = np.asarray(
+            self.planner.fk_wrist(full_q), dtype=float)
+
+    def finish_lift_motion_observation(
+        self, *, runner, robot_state, attempt_id: str,
+    ) -> dict:
+        """Save whether the continuously tracked key accompanied the lift."""
+        if (runner is not self.runner or self._subscriber is None or
+                self._lift_start_pose is None or
+                self._lift_start_hand_robot is None):
+            raise RuntimeError("pre-lift MV-GoTrack observation is missing")
+        full_q = np.asarray(getattr(robot_state, "full_q", None), dtype=float)
+        if full_q.ndim != 1 or not np.all(np.isfinite(full_q)):
+            raise ValueError("post-lift tracker check needs measured joints")
+        barrier = max(self._last_seq, self._subscriber.newest_seq())
+        pose = self._subscriber.wait_for_valid(
+            after_seq=barrier, timeout_s=self.config.timeout_s)
+        require_matching_camera_world(
+            self.config.expected_calibration_session,
+            pose.calibration_session)
+        fraction = float(os.environ.get(
+            "PRECISION_MVGOTRACK_LIFT_MIN_MOTION_FRACTION", ".5"))
+        result = lift_retention_from_motion(
+            key_start_world=self._lift_start_pose.pose_world,
+            key_after_world=pose.pose_world,
+            hand_start_robot=self._lift_start_hand_robot,
+            hand_after_robot=np.asarray(self.planner.fk_wrist(full_q), dtype=float),
+            minimum_motion_fraction=fraction)
+        result.update({
+            "attempt_id": attempt_id,
+            "start_tracker_pose": self._lift_start_pose.to_record(),
+            "after_tracker_pose": pose.to_record(),
+        })
+        attempt_dir = (Path(runner.output_dir) / "attempts" / attempt_id)
+        path = attempt_dir / "mvgotrack_lift_retention.json"
+        path.write_text(json.dumps(
+            result, indent=2, sort_keys=True, allow_nan=False) + "\n",
+            encoding="utf-8")
+        result["evidence_path"] = str(path)
+        self._last_seq = pose.seq
+        self._lift_start_pose = None
+        self._lift_start_hand_robot = None
+        return result
 
     def measure(self, *, runner) -> dict:
         if runner is not self.runner or self._subscriber is None:
