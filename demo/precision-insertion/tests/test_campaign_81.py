@@ -177,19 +177,53 @@ def test_historical_launch_failures_do_not_exhaust_new_resume(tmp_path,
         for _ in range(19)]
     module._atomic_json(root / "campaign.json", manifest)
     calls = []
+    cleanups = []
 
     def fake_run(slot, campaign_root, *, system_profile):
         calls.append(slot["slot_index"])
-        return {"completed_physical_trial": False, "evidence": {},
+        return {"completed_physical_trial": False,
+                "evidence": {"recording_receipt": str(
+                    tmp_path / f"receipt_{len(calls)}.json")},
                 "exit_code": 1}
 
     monkeypatch.setattr(module, "run_slot", fake_run)
+    monkeypatch.setattr(
+        module, "discard_incomplete_attempt_recording",
+        lambda receipt: cleanups.append(receipt) or {"status": "deleted"})
     assert module.main([
         "resume", "--campaign-root", str(root),
         "--max-launch-retries", "2", "--no-archive-between-trials"]) == 2
     assert calls == [0, 0]
+    assert cleanups == [tmp_path / "receipt_1.json",
+                        tmp_path / "receipt_2.json"]
     saved = json.loads((root / "campaign.json").read_text())
     assert len(saved["slots"][0]["launch_attempts"]) == 21
+
+
+def test_incomplete_recording_cleanup_deletes_only_managed_run(tmp_path,
+                                                               monkeypatch):
+    module = _campaign_module()
+    receipt = tmp_path / "recording_ref.json"
+    receipt.write_text(json.dumps({
+        "run_id": "campaign81_failed_attempt",
+        "remote_host": "capture4@camera-host",
+        "remote_directory": (
+            "/home/capture4/precision_insertion_capture4_20261027/recordings/"
+            "20261130/campaign81_failed_attempt"),
+    }))
+    commands = []
+    monkeypatch.setattr(
+        module.subprocess, "run",
+        lambda command, **kwargs: commands.append(command))
+    result = module.discard_incomplete_attempt_recording(receipt)
+    assert result["status"] == (
+        "incomplete_recording_deleted_without_nas_upload")
+    assert commands == [[
+        "ssh", "-p", "77", "-o", "BatchMode=yes",
+        "capture4@camera-host", "rm", "-rf", "--",
+        "/home/capture4/precision_insertion_capture4_20261027/recordings/"
+        "20261130/campaign81_failed_attempt",
+    ]]
 
 
 def test_reconcile_refreshes_legacy_completed_slot_from_disk(tmp_path):

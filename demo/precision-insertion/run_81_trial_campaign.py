@@ -479,6 +479,51 @@ def archive_recording_after_trial(receipt_path: Path, nas_root: Path) -> dict:
         }
 
 
+def discard_incomplete_attempt_recording(receipt_path: Path,
+                                         *, ssh_port: int = 77) -> dict:
+    """Delete one non-trial recording instead of uploading it to NAS.
+
+    The caller has already established that the launch did not produce the
+    complete physical-trial evidence contract.  Keep the small local receipt
+    and orchestration log, but reclaim the exact managed Capture4 directory so
+    repeated launch failures cannot fill the capture SSD.
+    """
+    started = time.time()
+    try:
+        receipt = _read_json(receipt_path)
+        if receipt is None:
+            raise FileNotFoundError(receipt_path)
+        remote_root = Path(
+            "/home/capture4/precision_insertion_capture4_20261027/recordings")
+        remote = Path(str(receipt.get("remote_directory", "")))
+        relative = remote.relative_to(remote_root)
+        if (len(relative.parts) != 2 or
+                relative.parts[1] != str(receipt.get("run_id", ""))):
+            raise ValueError("incomplete recording is outside managed root")
+        remote_host = str(receipt["remote_host"])
+        subprocess.run([
+            "ssh", "-p", str(ssh_port), "-o", "BatchMode=yes", remote_host,
+            "rm", "-rf", "--", str(remote),
+        ], check=True)
+        return {
+            "status": "incomplete_recording_deleted_without_nas_upload",
+            "receipt": str(receipt_path),
+            "remote_source": str(remote),
+            "started_at_s": started,
+            "completed_at_s": time.time(),
+        }
+    except Exception as exc:
+        # Recording cleanup is bookkeeping, not a new campaign admission gate.
+        return {
+            "status": "incomplete_recording_cleanup_failed_source_preserved",
+            "receipt": str(receipt_path),
+            "started_at_s": started,
+            "completed_at_s": time.time(),
+            "error_type": type(exc).__name__,
+            "error": str(exc),
+        }
+
+
 def reconcile_required_archives(manifest: dict, nas_root: Path) -> tuple[bool, list]:
     """Retry interrupted post-trial archives before the next physical slot."""
     changed = False
@@ -729,6 +774,12 @@ def main(argv=None) -> int:
                     result["post_trial_archive"] = archive_recording_after_trial(
                         Path(result["evidence"]["recording_receipt"]),
                         args.nas_root.expanduser().resolve())
+                elif not result["completed_physical_trial"]:
+                    receipt = result.get("evidence", {}).get(
+                        "recording_receipt")
+                    if receipt:
+                        result["incomplete_recording_cleanup"] = (
+                            discard_incomplete_attempt_recording(Path(receipt)))
                 slot["launch_attempts"].append(result)
                 if result["completed_physical_trial"]:
                     slot["status"] = "completed"
