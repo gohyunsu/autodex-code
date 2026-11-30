@@ -474,10 +474,29 @@ class StockSuccessfulKeyExtraction:
                     self.executor._holding_object = False
                     self.executor.release(None, open_to_init=True)
                     follow("pickup_approach", hand_q=0.0, reverse=True)
-                    raise RuntimeError(
-                        "Robotiq closed without key contact during seated "
-                        "extraction (object_state="
-                        f"{grasp_state.get('object_state')})")
+                    final = live.clear_view.verify_state(
+                        self.read_state(),
+                        phase="successful_extraction_empty_clear_view")
+                    stopped = self.executor.stop_and_acknowledge()
+                    record = {
+                        "schema": EXECUTION_SCHEMA,
+                        "attempt_id": attempt.attempt_id,
+                        "candidate_id": attempt.candidate_id,
+                        "session_calibration_sha256": runner.session_sha256,
+                        "status": "seated_key_not_found_left_for_fresh_perception",
+                        "plan": {"path": str(report_path),
+                                 "sha256": report_sha256},
+                        "evidence": evidence,
+                        "final_state": final.to_record(),
+                        "stop_acknowledgement": stopped,
+                        "completed_at_s": time.time(),
+                        "scope": (
+                            "no_seated_contact_not_a_task_label_next_trial_"
+                            "must_freshly_perceive_and_place_key"),
+                    }
+                    _write_new(output, record)
+                    self._prepared = None
+                    return output
                 self.executor._holding_object = True
             phase = "withdraw_key"
             with timed("trial.extraction.socket_axis_withdraw", phase="trial",

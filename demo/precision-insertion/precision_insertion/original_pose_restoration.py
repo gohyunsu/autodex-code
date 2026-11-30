@@ -66,6 +66,7 @@ def plan_original_pose_restoration(
     minimum_release_key_clearance_m: float,
     retreat_goal_arm_q: np.ndarray, limits,
     preferred_candidate_key: tuple[str, str, str] | None = None,
+    target_pose_robot: np.ndarray | None = None,
 ) -> tuple[ReposeTransitionPreflight, dict]:
     """Return a full pickup→place→release/exit preflight and its frozen scene.
 
@@ -133,10 +134,13 @@ def plan_original_pose_restoration(
         directed = preflight_v8_repose_transition(**common)
         if directed.status == "nominal_reset_preflight_pass_drop_unobserved":
             return directed, scene
-    rest = build_v8_repose_rest_pose(
-        shared_root=shared_root, mode=mode, calibration=calibration,
-        target_pose_stem=target, release_xy_robot_m=target_xy_robot_m,
-        asset_support_tolerance_m=limits.goal_position_tolerance_m)
+    rest = (
+        build_v8_repose_rest_pose(
+            shared_root=shared_root, mode=mode, calibration=calibration,
+            target_pose_stem=target, release_xy_robot_m=target_xy_robot_m,
+            asset_support_tolerance_m=limits.goal_position_tolerance_m)
+        if target_pose_robot is None else
+        validate_se3(target_pose_robot, name="explicit restoration target"))
     selected = select_pose_candidates(
         catalog, expected_mode=mode, tabletop_pose_stem=source)
     rows = list(selected.get("candidates", ())) if (

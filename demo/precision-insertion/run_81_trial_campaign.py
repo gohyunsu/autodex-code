@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Run/resume the ordered 9-position × 3-pose × 3-repeat campaign.
+
+Each slot launches one independent live session.  This intentionally measures
+the socket at session startup, writes only to local SSD during execution,
+uses the pose-specific fixed Robotiq grasp, skips VLM labels, records force
+quality independently, and requests successful seated-key extraction.  The
+campaign target hook in the live pipeline freshly perceives and, when needed,
+repositions the key before tracking and insertion planning.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+SCHEMA = "precision_insertion_zerodex_81_campaign_v1"
+POSES = (("upright", "table/0/000"),
+         ("lying_x", "table/1/000"),
+         ("lying_y", "table/1/000"))
+
+
+def _atomic_json(path: Path, payload: dict) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(
+        payload, indent=2, sort_keys=True, allow_nan=False) + "\n",
+        encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def build_slots(center_x: float, center_y: float, spacing_m: float) -> list[dict]:
+    slots = []
+    index = 0
+    # Finish all 3 poses × 3 repeats at one location before advancing.
+    for row, dy in enumerate((-spacing_m, 0., spacing_m)):
+        for column, dx in enumerate((-spacing_m, 0., spacing_m)):
+            position_id = f"r{row}c{column}"
+            for pose_name, candidate in POSES:
+                for repeat in range(1, 4):
+                    slots.append({
+                        "slot_index": index,
+                        "position_id": position_id,
+                        "grid_row": row, "grid_column": column,
+                        "target_center_xy_robot_m": [
+                            center_x + dx, center_y + dy],
+                        "pose_name": pose_name,
+                        "repeat": repeat,
+                        "candidate_id": candidate,
+                        "status": "pending",
+                        "launch_attempts": [],
+                    })
+                    index += 1
+    if len(slots) != 81:
+        raise AssertionError("campaign must contain exactly 81 slots")
+    return slots
+
+
+def new_manifest(root: Path, *, center_x: float, center_y: float,
+                 spacing_m: float) -> dict:
+    return {
+        "schema": SCHEMA,
+        "campaign_root": str(root),
+        "created_at_s": time.time(),
+        "updated_at_s": time.time(),
+        "order": "position_then_pose_then_repeat",
+        "grid": {"shape": [3, 3], "spacing_m": spacing_m,
+                 "center_xy_robot_m": [center_x, center_y]},
+        "poses": [name for name, _ in POSES],
+        "repeats_per_pose": 3,
+        "label_policy": "no_vlm_or_manual_labels_during_execution",
+        "force_policy": (
+            "force_limit_exceeded_recorded_separately_release_and_continue"),
+        "socket_policy": "fresh_session_measurement_every_slot",
+        "candidate_policy": {
+            "upright": "table/0/000",
+            "lying_x": "table/1/000",
+            "lying_y": "table/1/000",
+            "fixed_within_pose": True,
+        },
+        "slots": build_slots(center_x, center_y, spacing_m),
+    }
+
+
+def _latest_attempt(run_dir: Path) -> Path | None:
+    attempts = sorted(path for path in run_dir.glob("attempt_*") if path.is_dir())
+    return attempts[-1] if attempts else None
+
+
+def _read_json(path: Path) -> dict | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def collect_slot_evidence(run_dir: Path, receipt_dir: Path) -> dict:
+    attempt = _latest_attempt(run_dir)
+    force_path = None if attempt is None else attempt / "insertion_force_quality.json"
+    force = _read_json(force_path) if force_path is not None else None
+    extraction_paths = ([] if attempt is None else sorted(
+        attempt.glob("successful_key_extraction_upright_plan_*/execution.json")))
+    checkpoints = {}
+    if attempt is not None:
+        for phase in ("initial_tabletop", "after_lift", "preinsert",
+                      "final_clear_view"):
+            found = sorted(path for path in attempt.rglob("*")
+                           if path.is_file() and phase in str(path) and
+                           path.suffix.lower() in {".png", ".jpg", ".jpeg"})
+            checkpoints[phase] = [str(path) for path in found]
+    return {
+        "run_dir": str(run_dir),
+        "attempt_dir": None if attempt is None else str(attempt),
+        "action_loop_result": _read_json(run_dir / "action_loop_result.json"),
+        "force_quality_path": (
+            None if force_path is None or not force_path.is_file()
+            else str(force_path)),
+        "force_limit_exceeded": (
+            None if force is None else force.get("force_limit_exceeded")),
+        "smooth_insertion": (
+            None if force is None else force.get("smooth_insertion")),
+        "extraction_records": [str(path) for path in extraction_paths],
+        "recording_receipt": str(receipt_dir / "recording_ref.json"),
+        "checkpoint_images": checkpoints,
+        "manual_task_labels": None,
+    }
+
+
+def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    tag = (f"campaign81_s{slot['slot_index']:03d}_{slot['position_id']}_"
+           f"{slot['pose_name']}_n{slot['repeat']}_{stamp}")
+    env = dict(os.environ)
+    env.update({
+        "PRECISION_SYSTEM_PROFILE": str(system_profile),
+        "PRECISION_EXPERIMENT_PROFILE": "mvgotrack_axis_alignment_capture4.env.sh",
+        "PRECISION_END_EFFECTOR": "robotiq_2f85",
+        "PRECISION_GAP_MM": "5",
+        "PRECISION_SKIP_LABELING": "1",
+        "PRECISION_FORCE_LIMIT_ACTION": "release_and_continue",
+        "PRECISION_KEY_ALREADY_PLACED": "1",
+        "PRECISION_EXTRACT_AFTER_SUCCESS": "1",
+        "PRECISION_INITIAL_CANDIDATE": slot["candidate_id"],
+        "PRECISION_FIXED_CANDIDATE": "1",
+        "PRECISION_CAMPAIGN_TARGET_POSE": slot["pose_name"],
+        "PRECISION_CAMPAIGN_TARGET_X_M": str(
+            slot["target_center_xy_robot_m"][0]),
+        "PRECISION_CAMPAIGN_TARGET_Y_M": str(
+            slot["target_center_xy_robot_m"][1]),
+        "PRECISION_CAMPAIGN_POSITION_TOLERANCE_M": ".04",
+        "PRECISION_CAMPAIGN_ORIENTATION_TOLERANCE_DEG": "30",
+        "PRECISION_RUN_TAG": tag,
+    })
+    log_dir = campaign_root / "logs"
+    log_dir.mkdir(exist_ok=True)
+    log_path = log_dir / f"{tag}.log"
+    started = time.time()
+    with log_path.open("x", encoding="utf-8") as stream:
+        process = subprocess.run(
+            ["bash", str(HERE / "run_zerodex_capture4.sh"), "--run"],
+            cwd=REPO, env=env, stdout=stream, stderr=subprocess.STDOUT,
+            text=True)
+    run_root = Path(env.get(
+        "PRECISION_RUN_OUTPUT_ROOT",
+        "/home/hyunsu/precision_insertion_project/runs/zerodex_capture4"))
+    run_dir = (run_root / "precision-insertion" / "robotiq_2f85" /
+               "precision_key_cylinder_r15_h80" / "_pipeline_runs" / tag)
+    receipt_dir = run_root / "_recording_receipts" / tag
+    result = {
+        "run_tag": tag, "started_at_s": started,
+        "completed_at_s": time.time(), "exit_code": process.returncode,
+        "log_path": str(log_path),
+        "evidence": collect_slot_evidence(run_dir, receipt_dir),
+    }
+    result["completed_physical_trial"] = bool(
+        result["evidence"]["force_quality_path"] is not None and
+        (run_dir / "action_loop_result.json").is_file())
+    return result
+
+
+def summarize(manifest: dict) -> dict:
+    slots = manifest["slots"]
+    completed = [slot for slot in slots if slot["status"] == "completed"]
+    force = [slot.get("force_limit_exceeded") for slot in completed]
+    smooth = [slot.get("smooth_insertion") for slot in completed]
+    return {
+        "total": len(slots), "completed": len(completed),
+        "pending": sum(slot["status"] == "pending" for slot in slots),
+        "running": sum(slot["status"] == "running" for slot in slots),
+        "force_limit_exceeded": sum(value is True for value in force),
+        "smooth_insertion": sum(value is True for value in smooth),
+        "manual_task_labels_recorded": 0,
+    }
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("prepare", "run", "resume", "status"))
+    parser.add_argument("--campaign-root", type=Path, default=Path(
+        "/home/hyunsu/precision_insertion_project/campaigns/"
+        "zerodex_capture4_81"))
+    parser.add_argument("--center-x", type=float, default=.386)
+    parser.add_argument("--center-y", type=float, default=-.340)
+    parser.add_argument("--spacing-m", type=float, default=.10)
+    parser.add_argument("--system-profile", type=Path, default=Path(
+        "/home/hyunsu/precision_insertion_project/runtime/"
+        "gap5_robotiq_rtx3090.env.sh"))
+    parser.add_argument("--max-launch-retries", type=int, default=3)
+    args = parser.parse_args(argv)
+    root = args.campaign_root.expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    manifest_path = root / "campaign.json"
+    lock_path = root / "campaign.lock"
+    with lock_path.open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if args.mode == "prepare":
+            if manifest_path.exists():
+                raise FileExistsError(f"campaign already exists: {manifest_path}")
+            manifest = new_manifest(
+                root, center_x=args.center_x, center_y=args.center_y,
+                spacing_m=args.spacing_m)
+            _atomic_json(manifest_path, manifest)
+            print(json.dumps(summarize(manifest), indent=2))
+            return 0
+        if not manifest_path.is_file():
+            raise FileNotFoundError("run prepare before the campaign")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest.get("schema") != SCHEMA or len(manifest.get("slots", ())) != 81:
+            raise ValueError("invalid 81-trial campaign manifest")
+        if args.mode == "status":
+            print(json.dumps(summarize(manifest), indent=2))
+            return 0
+        # A killed runner leaves only orchestration state; its next launch
+        # freshly observes/normalizes the key and remeasures the socket.
+        for slot in manifest["slots"]:
+            if slot["status"] == "running":
+                slot["status"] = "pending"
+        for slot in manifest["slots"]:
+            if slot["status"] == "completed":
+                continue
+            while len(slot["launch_attempts"]) < args.max_launch_retries:
+                slot["status"] = "running"
+                manifest["updated_at_s"] = time.time()
+                _atomic_json(manifest_path, manifest)
+                result = run_slot(slot, root, system_profile=args.system_profile)
+                slot["launch_attempts"].append(result)
+                if result["completed_physical_trial"]:
+                    slot["status"] = "completed"
+                    force = result["evidence"]
+                    slot["force_limit_exceeded"] = force[
+                        "force_limit_exceeded"]
+                    slot["smooth_insertion"] = force["smooth_insertion"]
+                    slot["evidence"] = force
+                    break
+                slot["status"] = "pending"
+                manifest["updated_at_s"] = time.time()
+                _atomic_json(manifest_path, manifest)
+            if slot["status"] != "completed":
+                manifest["status"] = "needs_attention"
+                manifest["updated_at_s"] = time.time()
+                _atomic_json(manifest_path, manifest)
+                print(json.dumps(summarize(manifest), indent=2))
+                return 2
+            manifest["updated_at_s"] = time.time()
+            _atomic_json(manifest_path, manifest)
+            print(json.dumps(summarize(manifest), sort_keys=True), flush=True)
+        manifest["status"] = "complete"
+        manifest["completed_at_s"] = time.time()
+        manifest["summary"] = summarize(manifest)
+        _atomic_json(manifest_path, manifest)
+        print(json.dumps(manifest["summary"], indent=2))
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

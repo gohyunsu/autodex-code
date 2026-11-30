@@ -52,6 +52,7 @@ from .visual_views import assessment_cameras
 from .mvgotrack_runtime import (
     MVGoTrackRuntime, MVGoTrackRuntimeConfig,
 )
+from .campaign_key_normalization import CampaignKeyNormalizer
 
 
 _SCHEMA = "precision_insertion_franka_integration_v1"
@@ -487,6 +488,38 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
             stages["key_planning"]["on_prepared"] = (
                 mvgotrack_runtime.await_initialized)
             stages["task"]["mvgotrack"] = mvgotrack_runtime
+        campaign_target_requested = any(os.environ.get(name, "").strip()
+                                        for name in (
+                                            "PRECISION_CAMPAIGN_TARGET_POSE",
+                                            "PRECISION_CAMPAIGN_TARGET_X_M",
+                                            "PRECISION_CAMPAIGN_TARGET_Y_M"))
+        if (family == "cylinder" and "key_planning" in stages and
+                campaign_target_requested):
+            campaign_normalizer = CampaignKeyNormalizer.from_environment(
+                live=live, planner=core.planner, executor=core.executor,
+                clear_view=core.clear_view, read_state=core.read_state,
+                limits=stages["key_planning"]["limits"],
+                motion_interlock=(
+                    stages.get("pickup", {}).get("motion_interlock") or
+                    shared.get("motion_interlock")),
+                capture_parameters=stages["held_return"]["capture_parameters"],
+                return_parameters=stages["held_return"]["return_parameters"],
+                landing_parameters=stages["held_return"]["landing_parameters"],
+            )
+            if campaign_normalizer is not None:
+                downstream_observation = stages["key_planning"].get(
+                    "on_observed")
+
+                def normalize_then_observe(observed):
+                    # Placement deliberately precedes tracker initialization.
+                    # If motion occurs, the normalizer raises the private
+                    # recapture signal and the stale pose never reaches
+                    # MV-GoTrack or candidate planning.
+                    campaign_normalizer(observed)
+                    if downstream_observation is not None:
+                        downstream_observation(observed)
+
+                stages["key_planning"]["on_observed"] = normalize_then_observe
         if (family == "cylinder" and options.xy_estimator == "tracked_tip"
                 and "task" in stages):
             if _TIP_CAMERA_ID not in live.cameras.launch.camera_ids:

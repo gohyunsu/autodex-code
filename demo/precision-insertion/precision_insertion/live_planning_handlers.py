@@ -21,6 +21,7 @@ from .live_key_trial import (
 from .session_policy import SessionDecision
 from .prompt_contract import reject_incorrect_object_color
 from .timing_profile import timed
+from .campaign_key_normalization import RecaptureKeyAfterCampaignPlacement
 
 
 def _new_capture_id() -> str:
@@ -133,7 +134,6 @@ class LiveKeyPlanningHandlers:
                 calibrated_camera_ids=set(launch.camera_ids), c2r=launch.c2r)
             runner.refresh_socket_calibration(
                 started.calibration, evidence_dir=started.evidence_dir)
-        capture_id = self.capture_id_factory()
         launch = self.live.cameras.launch
 
         def measured_clear_exposure(observation):
@@ -141,29 +141,38 @@ class LiveKeyPlanningHandlers:
             return self.live.clear_view.verify_state(
                 state, phase="key_exposure", require_fresh=False)
 
-        prepared = prepare_next_live_key(
-            runner=runner,
-            init_orchestrator=self.live.cameras.init_orchestrator,
-            acquisition_metadata_for_request=(
-                self.live.cameras.acquisition_metadata_for_request),
-            state_for_observation=measured_clear_exposure,
-            capture_root=launch.capture_root,
-            key_evidence_dir=(runner.output_dir / "key_captures" / capture_id),
-            capture_id=capture_id,
-            calibrated_camera_ids=set(launch.camera_ids),
-            intrinsics_full=launch.intrinsics_full,
-            extrinsics_full=launch.extrinsics_full,
-            image_hw=launch.image_hw,
-            key_prompt=self.key_prompt, view_limits=launch.view_limits,
-            planner=self.planner, limits=self.limits,
-            capture_initial_visual=lambda: capture_snapshot_checkpoint_frames(
-                self.live, phase="initial_tabletop",
-                timeout_s=float(self.key_parameters["capture_timeout_s"]),
-                retain_original=False),
-            before_pose_admission=self.before_pose_admission,
-            before_preflight=self.before_preflight,
-            on_observation=self.on_observed,
-            **dict(self.key_parameters))
+        while True:
+            capture_id = self.capture_id_factory()
+            try:
+                prepared = prepare_next_live_key(
+                    runner=runner,
+                    init_orchestrator=self.live.cameras.init_orchestrator,
+                    acquisition_metadata_for_request=(
+                        self.live.cameras.acquisition_metadata_for_request),
+                    state_for_observation=measured_clear_exposure,
+                    capture_root=launch.capture_root,
+                    key_evidence_dir=(runner.output_dir / "key_captures" / capture_id),
+                    capture_id=capture_id,
+                    calibrated_camera_ids=set(launch.camera_ids),
+                    intrinsics_full=launch.intrinsics_full,
+                    extrinsics_full=launch.extrinsics_full,
+                    image_hw=launch.image_hw,
+                    key_prompt=self.key_prompt, view_limits=launch.view_limits,
+                    planner=self.planner, limits=self.limits,
+                    capture_initial_visual=lambda: capture_snapshot_checkpoint_frames(
+                        self.live, phase="initial_tabletop",
+                        timeout_s=float(self.key_parameters["capture_timeout_s"]),
+                        retain_original=False),
+                    before_pose_admission=self.before_pose_admission,
+                    before_preflight=self.before_preflight,
+                    on_observation=self.on_observed,
+                    **dict(self.key_parameters))
+                break
+            except RecaptureKeyAfterCampaignPlacement:
+                # The existing reset primitive ended at the commissioned
+                # clear-view pose.  Re-run stock key perception so neither
+                # tracking nor insertion planning uses the pre-motion pose.
+                continue
         self.latest = prepared
         if self.on_prepared is not None:
             # Post-planning callbacks may join work launched at the accepted

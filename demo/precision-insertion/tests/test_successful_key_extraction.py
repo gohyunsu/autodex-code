@@ -1,5 +1,6 @@
 from pathlib import Path
 from types import SimpleNamespace
+import json
 import sys
 
 import numpy as np
@@ -148,9 +149,10 @@ def test_extraction_returns_open_to_clear_without_withdrawing_on_empty_close(
         verify_state=lambda *_args, **_kwargs: SimpleNamespace(
             to_record=lambda: {"measured": True})))
 
-    import pytest
-    with pytest.raises(RuntimeError, match="without key contact"):
-        callback.execute(live=live, runner=runner, result=result)
+    output = callback.execute(live=live, runner=runner, result=result)
+    record = json.loads(output.read_text(encoding="utf-8"))
+    assert record["status"] == (
+        "seated_key_not_found_left_for_fresh_perception")
 
     # First 0.0 is the approach; the second is its open-hand reverse.  No
     # withdrawal/transfer value (1.0/2.0) may be commanded after an empty close.
