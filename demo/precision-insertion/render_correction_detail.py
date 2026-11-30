@@ -221,6 +221,45 @@ def draw_xy_inset(frame: np.ndarray, current_tip: np.ndarray | None,
     put(frame, "target", (1815, 937), .38, (80, 240, 110), 1)
 
 
+def draw_xy_panel(frame: np.ndarray, panel: int,
+                  current_tip: np.ndarray | None,
+                  history: list[np.ndarray], saved_tips: list[np.ndarray]):
+    """Fill one camera panel with a text-free socket-frame XY view."""
+    x0, y0 = live.PANEL_ORIGINS[panel]
+    x1, y1 = x0 + PANEL_WIDTH, y0 + PANEL_HEIGHT
+    frame[y0:y1, x0:x1] = (7, 11, 16)
+    center = np.array([x0 + PANEL_WIDTH / 2., y0 + PANEL_HEIGHT / 2.])
+    radius = 205
+    scale = radius / .010
+    for fraction in (.5, 1.):
+        cv2.circle(frame, tuple(np.rint(center).astype(int)),
+                   int(round(radius * fraction)), (75, 85, 95), 2,
+                   cv2.LINE_AA)
+    cv2.line(frame, (int(center[0] - radius - 40), int(center[1])),
+             (int(center[0] + radius + 40), int(center[1])),
+             (55, 70, 85), 2, cv2.LINE_AA)
+    cv2.line(frame, (int(center[0]), int(center[1] - radius - 40)),
+             (int(center[0]), int(center[1] + radius + 40)),
+             (55, 70, 85), 2, cv2.LINE_AA)
+
+    def uv(tip):
+        return np.array([center[0] + scale * tip[0],
+                         center[1] - scale * tip[1]])
+
+    if len(history) > 1:
+        trail = np.asarray([uv(tip) for tip in history], float)
+        live.line(frame, trail, (255, 190, 60), 5)
+    for tip in saved_tips:
+        live.point(frame, uv(tip), (235, 235, 235), 9, 3)
+    live.point(frame, center, (40, 230, 80), 14, 3)
+    if current_tip is not None:
+        current = uv(current_tip)
+        live.point(frame, current, (0, 255, 255), 12, 3)
+        cv2.arrowedLine(frame, tuple(np.rint(current).astype(int)),
+                        tuple(np.rint(center).astype(int)), (30, 30, 255),
+                        6, cv2.LINE_AA, tipLength=.18)
+
+
 def correction_kind(report: dict) -> str:
     """Classify a saved shift from its command, not its directory name."""
     tilt = np.asarray(report.get("tilt_rotvec_socket_rad", [0., 0., 0.]),
@@ -284,6 +323,13 @@ def main():
               "(default: 2 for a 2x focused-analysis clip)"))
     parser.add_argument("--lead-s", type=float, default=1.2)
     parser.add_argument("--tail-s", type=float, default=1.5)
+    parser.add_argument(
+        "--minimal", action="store_true",
+        help="omit explanatory text and retain only geometric overlays")
+    parser.add_argument(
+        "--xy-panel-camera", choices=live.CAMERAS,
+        help=("replace this camera panel with an enlarged, text-free "
+              "socket-frame XY correction view"))
     args = parser.parse_args()
     if args.speedup < 1:
         parser.error("--speedup must be at least 1")
@@ -390,6 +436,8 @@ def main():
 
         metrics = None
         for panel, camera in enumerate(live.CAMERAS):
+            if camera == args.xy_panel_camera:
+                continue
             draw_socket(frame, camera, panel, T_world_socket,
                         calibration, crops)
             if T_key is not None:
@@ -399,9 +447,28 @@ def main():
             if gripper is not None:
                 draw_gripper(frame, camera, panel, gripper,
                              calibration, crops)
-            x0, y0 = live.PANEL_ORIGINS[panel]
-            put(frame, camera, (x0 + 18, y0 + 36), .55,
-                (235, 240, 245), 2)
+            if not args.minimal:
+                x0, y0 = live.PANEL_ORIGINS[panel]
+                put(frame, camera, (x0 + 18, y0 + 36), .55,
+                    (235, 240, 245), 2)
+
+        if T_key is not None:
+            key_geometry = key_tip_and_axis(T_key, T_world_socket)
+            metrics = key_geometry[0], key_geometry[-1]
+
+        if metrics is None:
+            current_tip = None
+        else:
+            current_tip = metrics[0]
+            tip_history.append(current_tip.copy())
+        if args.xy_panel_camera is not None:
+            draw_xy_panel(frame, live.CAMERAS.index(args.xy_panel_camera),
+                          current_tip, tip_history, saved_tips)
+
+        if args.minimal:
+            writer.write(frame)
+            written += 1
+            continue
 
         live.translucent_bar(frame, 0, 72, .78)
         live.translucent_bar(frame, height - 226, height, .82)
@@ -422,7 +489,6 @@ def main():
         else:
             tip_socket, tilt = metrics
             current_tip = tip_socket
-            tip_history.append(tip_socket.copy())
             residual_text = (
                 f"LIVE RESIDUAL  dX {1000*tip_socket[0]:+.2f} mm  |  "
                 f"dY {1000*tip_socket[1]:+.2f} mm  |  "
