@@ -478,17 +478,17 @@ def _execute(attempt: Path, report_path: Path,
         if error > executor.completion_max_path_error_rad:
             distances = np.linalg.norm(pickup_path[:, :7] - current, axis=1)
             nearest = int(np.argmin(distances))
-            endpoint_error = float(np.linalg.norm(
-                current - pickup_path[-1, :7]))
-            if nearest < len(pickup_path) - 5 or endpoint_error > .10:
+            nearest_error = float(distances[nearest])
+            if nearest_error > .15:
                 raise RuntimeError(
                     "FR3 is neither at saved clear view nor the interrupted "
-                    f"pickup tail (start={error:.6f}, endpoint={endpoint_error:.6f} rad)")
+                    f"pickup path (start={error:.6f}, nearest={nearest_error:.6f} rad)")
             open_q = pickup_path[0, 7:].copy()
             bridge_start = np.concatenate([current, open_q])
-            bridge_end = pickup_path[-1].copy()
+            bridge_end = pickup_path[nearest].copy()
             bridge_end[7:] = open_q
-            resume_tail = np.linspace(bridge_start, bridge_end, 120)
+            bridge = np.linspace(bridge_start, bridge_end, 20)
+            resume_tail = np.vstack((bridge, pickup_path[nearest + 1:]))
 
         def follow(path: np.ndarray, *, hand_q: float | None = None,
                    speed: float = scale) -> None:
@@ -567,6 +567,12 @@ def main() -> int:
     parser.add_argument("--withdrawal-travel-m", type=float, default=.060)
     parser.add_argument("--speed-scale", type=float, default=.80)
     parser.add_argument(
+        "--resume-plan", type=Path,
+        help=("execute an already saved extraction report/paths.npz pair "
+              "instead of generating a new plan; intended for resuming an "
+              "interrupted physical extraction from its exact path"),
+    )
+    parser.add_argument(
         "--drop-xy-robot-m", type=float, nargs=2, metavar=("X", "Y"),
         help=("release above this robot-frame tabletop XY instead of the "
               "saved episode's original key XY"),
@@ -574,11 +580,23 @@ def main() -> int:
     args = parser.parse_args()
     os.environ.setdefault("PRECISION_END_EFFECTOR", "robotiq_2f85")
     attempt = args.attempt_dir.expanduser().resolve()
-    report, paths = _plan(
-        attempt, withdrawal_travel_m=args.withdrawal_travel_m,
-        drop_xy_robot_m=(None if args.drop_xy_robot_m is None else
-                         tuple(args.drop_xy_robot_m)))
-    print(f"[seated extraction] complete plan: {report}", flush=True)
+    if args.resume_plan is not None:
+        report = args.resume_plan.expanduser().resolve()
+        if not report.is_file() or report.name != "report.json":
+            raise FileNotFoundError(
+                "--resume-plan must name an existing report.json")
+        archive = report.parent / "paths.npz"
+        if not archive.is_file():
+            raise FileNotFoundError(archive)
+        with np.load(archive) as loaded:
+            paths = {name: loaded[name].copy() for name in loaded.files}
+        print(f"[seated extraction] resume exact plan: {report}", flush=True)
+    else:
+        report, paths = _plan(
+            attempt, withdrawal_travel_m=args.withdrawal_travel_m,
+            drop_xy_robot_m=(None if args.drop_xy_robot_m is None else
+                             tuple(args.drop_xy_robot_m)))
+        print(f"[seated extraction] complete plan: {report}", flush=True)
     if args.execute:
         output = _execute(
             attempt, report, paths, speed_scale=args.speed_scale)

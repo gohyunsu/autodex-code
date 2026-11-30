@@ -435,7 +435,8 @@ class StockSuccessfulKeyExtraction:
             self.executor._holding_object = False
 
             def follow(name: str, *, hand_q: float | None = None,
-                       reverse: bool = False) -> None:
+                       reverse: bool = False,
+                       speed: float = 1.0) -> None:
                 command = np.asarray(paths[name], dtype=np.float64).copy()
                 if reverse:
                     command = command[::-1].copy()
@@ -447,12 +448,17 @@ class StockSuccessfulKeyExtraction:
                 # inherit the configured object cap (0.8 in the current rig)
                 # from CompletionCheckedFrankaExecutor.
                 self.executor._follow(
-                    command[:, :7], hand_traj=hand, speed=1.0)
+                    command[:, :7], hand_traj=hand, speed=speed)
 
             phase = "pickup_exposed_key"
             with timed("trial.extraction.pickup_exposed_key", phase="trial",
                        kind="motion", attempt_id=attempt.attempt_id):
-                follow("pickup_approach")
+                # The long radial approach cannot track the planner's 1.0x
+                # reference on this rig: the max-lead clamp turns that request
+                # into a 1--4 waypoint/s crawl and the 425-point path times out.
+                # At 0.2x the measured arm follows 15--20 waypoint/s and reaches
+                # the same collision-checked endpoint in about 36 seconds.
+                follow("pickup_approach", speed=.20)
             phase = "close_on_exposed_key"
             with timed("trial.extraction.close", phase="trial", kind="motion",
                        attempt_id=attempt.attempt_id):
@@ -473,7 +479,8 @@ class StockSuccessfulKeyExtraction:
                     phase = "empty_close_return_to_clear"
                     self.executor._holding_object = False
                     self.executor.release(None, open_to_init=True)
-                    follow("pickup_approach", hand_q=0.0, reverse=True)
+                    follow("pickup_approach", hand_q=0.0, reverse=True,
+                           speed=.20)
                     final = live.clear_view.verify_state(
                         self.read_state(),
                         phase="successful_extraction_empty_clear_view")
