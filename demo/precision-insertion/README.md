@@ -35,6 +35,29 @@ capture PC: capture1/`24122734`, capture2/`25305463`,
 capture3/`25322638`, capture5/`25322649`, and capture6/`25305461`.
 Classification can finish on the first three consistent replies. All 20
 original camera frames remain in the raw capture and FoundPose path.
+
+### ZeroDex Robotiq socket relocation
+
+plan_socket_relocation.py relocates the loose cylindrical socket without
+changing stock AutoDex execution files. It consumes a fresh socket-only
+calibration as the source, a reviewed calibration as the resting target, and
+uses the stock v8 cuRobo planner for the complete
+pickup-lift-transfer-release-vertical-exit-clear-view chain. Planning is the
+default; physical motion additionally requires --execute and
+--motion-confirmation RELOCATE_SOCKET.
+
+The default release is 20 mm above the supported target. The Robotiq opens
+there and the wide socket flange settles onto the table before the already
+preflighted vertical exit. A measured release bias can be supplied with
+--release-jaw-bias-mm; because that value is expressed on a Robotiq jaw axis,
+bind it to the exact calibration grasp with --grasp-height-mm and
+--grasp-variant. Reports save both the commanded elevated release pose and the
+expected settled pose. If contact nevertheless stops descent early, the same
+command now opens the gripper and runs the existing planned
+release/vertical-clearance/reset chain instead of leaving the socket held.
+--recover-held-contact-from-plan PLAN.npz provides the same recovery after an
+interrupted process.
+
 Classification inputs are 384×288; native-pixel XY grounding uses the
 original undistorted frame. The current saved-image probe and active route
 are in [TRIAL_20261020.md](TRIAL_20261020.md).
