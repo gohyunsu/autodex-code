@@ -254,9 +254,9 @@ class MVGoTrackRuntime:
     _remote_mesh: Path | None = field(default=None, init=False)
     _tracked_object: str | None = field(default=None, init=False)
     _checkpoint_index: int = field(default=0, init=False)
-    _last_checkpoint_key_robot: np.ndarray | None = field(
+    _checkpoint_anchor_key_robot: np.ndarray | None = field(
         default=None, init=False, repr=False)
-    _last_checkpoint_hand_robot: np.ndarray | None = field(
+    _checkpoint_anchor_hand_robot: np.ndarray | None = field(
         default=None, init=False, repr=False)
     _lift_start_pose: object | None = field(default=None, init=False, repr=False)
     _lift_start_hand_robot: np.ndarray | None = field(
@@ -348,15 +348,17 @@ class MVGoTrackRuntime:
         hand_robot = np.asarray(self.planner.fk_wrist(full_q), dtype=float)
         if hand_robot.shape != (4, 4) or not np.all(np.isfinite(hand_robot)):
             raise ValueError("MV-GoTrack checkpoint FK is not a finite SE(3)")
-        if (self._last_checkpoint_key_robot is None or
-                self._last_checkpoint_hand_robot is None):
+        if (self._checkpoint_anchor_key_robot is None or
+                self._checkpoint_anchor_hand_robot is None):
             predicted_robot = np.asarray(
                 runner._postlift_preflight.targets.T_robot_key_preinsert,
-                dtype=float)
+                dtype=float).copy()
+            self._checkpoint_anchor_key_robot = predicted_robot.copy()
+            self._checkpoint_anchor_hand_robot = hand_robot.copy()
         else:
             predicted_robot = (
-                hand_robot @ np.linalg.inv(self._last_checkpoint_hand_robot) @
-                self._last_checkpoint_key_robot)
+                hand_robot @ np.linalg.inv(self._checkpoint_anchor_hand_robot) @
+                self._checkpoint_anchor_key_robot)
         world_robot = np.asarray(runner.calibration.record["c2r"], dtype=float)
         return world_robot @ predicted_robot, hand_robot
 
@@ -406,15 +408,14 @@ class MVGoTrackRuntime:
             self.config.expected_calibration_session,
             pose.calibration_session)
         world_robot = np.asarray(runner.calibration.record["c2r"], dtype=float)
-        self._last_checkpoint_key_robot = (
-            np.linalg.inv(world_robot) @ pose.pose_world)
-        self._last_checkpoint_hand_robot = hand_robot
         (local / "result.json").write_text(json.dumps({
             "schema": "precision_insertion_mvgotrack_checkpoint_reinit_v1",
             "prediction_T_world_key": predicted_world.tolist(),
             "tracker_pose": pose.to_record(),
             "sequence_barrier": barrier,
             "method": "multiview_reoptimization_from_measured_fk_prediction",
+            "prediction_policy": (
+                "fixed_planned_preinsert_anchor_plus_measured_wrist_delta"),
             "pose_source": pose_source,
             "scope": "pose_estimation_not_task_success_gate",
         }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -465,8 +466,8 @@ class MVGoTrackRuntime:
         self._remote_session = remote
         self._remote_mesh = remote / mesh.name
         self._tracked_object = observation.key_object
-        self._last_checkpoint_key_robot = None
-        self._last_checkpoint_hand_robot = None
+        self._checkpoint_anchor_key_robot = None
+        self._checkpoint_anchor_hand_robot = None
         before = self._subscriber.newest_seq()
         with timed("mvgotrack.start_or_reinit", phase="tracker", kind="gpu"):
             result = self._ssh(

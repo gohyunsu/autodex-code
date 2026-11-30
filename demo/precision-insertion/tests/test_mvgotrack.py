@@ -511,9 +511,12 @@ def test_checkpoint_reinit_uses_measured_fk_delta_and_post_bootstrap_frame(
         runner.output_dir / "mvgotrack/checkpoint_reinitializations/001/"
         "T_world_key_prediction.txt")
     np.testing.assert_allclose(first_prediction, nominal)
+    # Re-optimization output is a measurement, not the next initialization
+    # prior.  Propagate the fixed planned anchor with measured wrist motion so
+    # a bad visual fit cannot recursively move the following bootstrap.
     expected_second = np.eye(4)
     expected_second[0, 3] = .01
-    expected_second = expected_second @ first_T
+    expected_second = expected_second @ nominal
     np.testing.assert_allclose(second_prediction, expected_second)
     first_result = json.loads((
         runner.output_dir / "mvgotrack/checkpoint_reinitializations/000/"

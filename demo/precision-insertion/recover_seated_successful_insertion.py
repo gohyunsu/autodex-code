@@ -170,6 +170,7 @@ def _context(attempt: Path):
 
 def _plan(
     attempt: Path, *, withdrawal_travel_m: float, planner=None,
+    drop_xy_robot_m: tuple[float, float] | None = None,
 ) -> tuple[Path, dict[str, np.ndarray]]:
     from autodex.utils.robot_config import FR3_CLEAR_VIEW
     from autodex.utils.tabletop_geometry import table_surface_z
@@ -291,7 +292,16 @@ def _plan(
                 np.linalg.inv(analytic.T_key_hand),
                 name="withdrawn key pose")
             drop_key = current_key.copy()
-            drop_key[:2, 3] = ctx["original_key"][:2, 3]
+            if drop_xy_robot_m is None:
+                drop_key[:2, 3] = ctx["original_key"][:2, 3]
+                reset_xy_source = "saved_original_tabletop_key_pose"
+            else:
+                drop_xy = np.asarray(drop_xy_robot_m, dtype=np.float64)
+                if drop_xy.shape != (2,) or not np.isfinite(drop_xy).all():
+                    raise ValueError(
+                        "drop XY must contain two finite robot-frame metres")
+                drop_key[:2, 3] = drop_xy
+                reset_xy_source = "explicit_robot_frame_xy"
             key_mesh = _load_mesh(AssetPaths(
                 ctx["shared_root"], ctx["mode"]).raw_mesh(
                     ctx["mode"].key_object))
@@ -397,6 +407,7 @@ def _plan(
         "seated_key_pose_robot": ctx["seated_key"].tolist(),
         "original_key_pose_robot": ctx["original_key"].tolist(),
         "drop_key_pose_robot": drop_key.tolist(),
+        "drop_xy_source": reset_xy_source,
         "drop_bottom_clearance_m": drop_bottom_clearance_m,
         "T_key_hand": analytic.T_key_hand.tolist(),
         "nominal_grasp_q": analytic.grasp_q.tolist(),
@@ -555,11 +566,18 @@ def main() -> int:
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--withdrawal-travel-m", type=float, default=.060)
     parser.add_argument("--speed-scale", type=float, default=.80)
+    parser.add_argument(
+        "--drop-xy-robot-m", type=float, nargs=2, metavar=("X", "Y"),
+        help=("release above this robot-frame tabletop XY instead of the "
+              "saved episode's original key XY"),
+    )
     args = parser.parse_args()
     os.environ.setdefault("PRECISION_END_EFFECTOR", "robotiq_2f85")
     attempt = args.attempt_dir.expanduser().resolve()
     report, paths = _plan(
-        attempt, withdrawal_travel_m=args.withdrawal_travel_m)
+        attempt, withdrawal_travel_m=args.withdrawal_travel_m,
+        drop_xy_robot_m=(None if args.drop_xy_robot_m is None else
+                         tuple(args.drop_xy_robot_m)))
     print(f"[seated extraction] complete plan: {report}", flush=True)
     if args.execute:
         output = _execute(
