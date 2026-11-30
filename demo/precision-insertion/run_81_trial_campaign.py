@@ -415,7 +415,8 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
     env = dict(os.environ)
     env.update({
         "PRECISION_SYSTEM_PROFILE": str(system_profile),
-        "PRECISION_EXPERIMENT_PROFILE": "fixed_grasp_endpoint_alignment_5mm.env.sh",
+        "PRECISION_EXPERIMENT_PROFILE":
+            "mvgotrack_axis_alignment_capture4.env.sh",
         "PRECISION_END_EFFECTOR": "robotiq_2f85",
         "PRECISION_GAP_MM": "5",
         "PRECISION_SKIP_LABELING": "1",
@@ -424,11 +425,9 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
         # and arms the four-camera stream for its session instead of assuming
         # that a separate teleoperation controller is still running.
         "PRECISION_ATTACH_CAMERAS": "0",
-        # This campaign measures the task's fixed-grasp repeatability, not the
-        # uncommissioned MV-GoTrack correction route.  Preserve the ordinary
-        # measured-FK transfer/insertion handoff and still save all four-view
-        # checkpoints for later manual labeling.
-        "PRECISION_XY_ESTIMATOR": "vlm",
+        # Grasp identity stays fixed; MV-GoTrack owns only the continuously
+        # measured held-key pose and pre-insertion axis/XY correction.
+        "PRECISION_XY_ESTIMATOR": "mvgotrack",
         "PRECISION_SAME_TRIAL_XY_TOLERANCE_MM": "",
         "PRECISION_FORCE_LIMIT_ACTION": "release_and_continue",
         "PRECISION_KEY_ALREADY_PLACED": "1",
@@ -471,6 +470,8 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
         "evidence": collect_slot_evidence(run_dir, receipt_dir),
         "execution_contract": {
             "vlm_labeling": "disabled",
+            "held_key_tracking": "mvgotrack_continuous_6d",
+            "preinsertion_correction": "mvgotrack_socket_axis_xy_and_tilt",
             "force_limit_action": "release_and_continue",
             "fresh_socket_session": True,
             "camera_stream_ownership": "per_trial_controller",
