@@ -171,6 +171,11 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
         "PRECISION_END_EFFECTOR": "robotiq_2f85",
         "PRECISION_GAP_MM": "5",
         "PRECISION_SKIP_LABELING": "1",
+        # This campaign measures translation correction.  Keep the planned
+        # insertion orientation instead of chasing the stopped-frame
+        # cylinder-axis jitter that appears under gripper occlusion.  The
+        # tracker axis remains recorded for offline analysis.
+        "PRECISION_MVGOTRACK_AXIS_TOLERANCE_DEG": "20",
         "PRECISION_FORCE_LIMIT_ACTION": "release_and_continue",
         "PRECISION_KEY_ALREADY_PLACED": "1",
         "PRECISION_EXTRACT_AFTER_SUCCESS": "1",
