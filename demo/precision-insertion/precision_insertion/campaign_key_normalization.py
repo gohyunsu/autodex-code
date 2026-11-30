@@ -232,6 +232,8 @@ class CampaignKeyNormalizer:
             max_state_skew_s=self.capture_parameters["max_key_state_skew_s"],
             target_pose_stem=stem, target_xy_robot_m=(0., 0.),
             target_pose_robot=target,
+            release_height_m=0.005,
+            release_height_candidates_m=(0.005, 0.010, 0.015, 0.020),
             release_height_cm=self.restoration_height_cm,
             max_pose_error_deg=self.landing_parameters["max_pose_error_deg"],
             minimum_rest_socket_clearance_m=self.landing_parameters[
@@ -242,8 +244,6 @@ class CampaignKeyNormalizer:
                 "minimum_release_key_clearance_m"],
             retreat_goal_arm_q=np.asarray(FR3_CLEAR_VIEW, dtype=np.float64),
             limits=self.limits)
-        if plan.status != "nominal_reset_preflight_pass_drop_unobserved":
-            raise RuntimeError(f"campaign key placement unavailable: {plan.status}")
         report_dir = write_repose_preflight_artifacts(
             result=plan, trial_scene=scene, output_dir=folder / "preflight",
             source_files={
@@ -253,6 +253,10 @@ class CampaignKeyNormalizer:
                 "live_start_q": inputs / "live_start_q.npy",
                 "limits": inputs / "limits.json",
             })
+        if plan.status != "nominal_reset_preflight_pass_drop_unobserved":
+            raise RuntimeError(
+                f"campaign key placement unavailable: {plan.status}; "
+                f"report={report_dir / 'report.json'}")
         started = time.time()
         checkpoints = []
         try:

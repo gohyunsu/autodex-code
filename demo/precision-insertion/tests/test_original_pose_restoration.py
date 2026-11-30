@@ -78,7 +78,9 @@ def test_same_pose_restoration_reuses_v8_grasp_and_fully_opens_hand(
     def plan_held(**kwargs):
         held_requests.append(kwargs)
         return SimpleNamespace(
-            status="sampled_held_path_pass_release_unplanned")
+            status=("sampled_held_path_pass_release_unplanned"
+                    if kwargs["release_height_m"] == .020 else
+                    "held_descent_unreachable"))
 
     monkeypatch.setattr(module, "plan_repose_held_chain", plan_held)
     release_requests = []
@@ -122,10 +124,14 @@ def test_same_pose_restoration_reuses_v8_grasp_and_fully_opens_hand(
         minimum_release_key_clearance_m=.005,
         retreat_goal_arm_q=np.zeros(7),
         limits=SimpleNamespace(goal_position_tolerance_m=.001),
-        preferred_candidate_key=("table", "0", "3"))
+        preferred_candidate_key=("table", "0", "3"),
+        release_height_m=.005,
+        release_height_candidates_m=(.005, .010, .015, .020))
     assert result.status == "nominal_reset_preflight_pass_drop_unobserved"
     assert result.selected_seed["seed_id"] == "table/0/3"
     assert frozen_scene is scene
     assert len(release_requests) == 1
-    assert held_requests[0]["release_height_m"] == 0.0
+    assert [request["release_height_m"] for request in held_requests] == [
+        .005, .010, .015, .020]
+    assert result.selected_seed["release_height_m"] == .020
     assert np.array_equal(release_requests[0]["release_hand_q"], np.zeros(6))

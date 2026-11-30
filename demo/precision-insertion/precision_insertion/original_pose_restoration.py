@@ -67,6 +67,8 @@ def plan_original_pose_restoration(
     retreat_goal_arm_q: np.ndarray, limits,
     preferred_candidate_key: tuple[str, str, str] | None = None,
     target_pose_robot: np.ndarray | None = None,
+    release_height_m: float = 0.0,
+    release_height_candidates_m: tuple[float, ...] | None = None,
 ) -> tuple[ReposeTransitionPreflight, dict]:
     """Return a full pickup→place→release/exit preflight and its frozen scene.
 
@@ -112,6 +114,15 @@ def plan_original_pose_restoration(
             mode=mode, shared_root=shared_root, pose_robot_key=observed,
             max_rotation_error_deg=max_pose_error_deg)["stem"]
     target = str(target_pose_stem)
+    release_heights = (
+        (float(release_height_m),)
+        if release_height_candidates_m is None else
+        tuple(float(value) for value in release_height_candidates_m)
+    )
+    if (not release_heights or any(
+            not math.isfinite(value) or value < 0.0
+            for value in release_heights)):
+        raise ValueError("restoration release heights must be finite and nonnegative")
     common = dict(
         planner=planner, shared_root=shared_root, mode=mode,
         calibration=calibration, trial_scene=scene, catalog=catalog,
@@ -128,7 +139,7 @@ def plan_original_pose_restoration(
         limits=limits,
         retreat_goal_arm_q=retreat_goal_arm_q,
         minimum_release_key_clearance_m=minimum_release_key_clearance_m,
-        release_height_m=0.0,
+        release_height_m=release_heights[0],
     )
     if spec.name == "inspire" and source != target:
         directed = preflight_v8_repose_transition(**common)
@@ -154,12 +165,34 @@ def plan_original_pose_restoration(
     clearance = (UPRIGHT_REPOSE_CLEARANCE_M
                  if mode.family == "cylinder" and source != target else 0.10)
 
-    def result(status, candidate=None, pickup=None, held=None, release=None):
+    def result(status, candidate=None, pickup=None, held=None, release=None,
+               selected_rest=None):
         return ReposeTransitionPreflight(
-            status, source, target, release_height_cm, rest, candidate,
+            status, source, target, release_height_cm,
+            rest if selected_rest is None else selected_rest,
+            candidate,
             tuple(attempts), pickup, held, release,
             key_observation.capture_id, capture_time, timestamp,
             max_state_skew_s), scene
+
+    # Cylinder axial roll is a true continuous symmetry.  The tabletop target
+    # therefore denotes one physical pose but several equivalent robot-wrist
+    # goals.  Sampling that free roll is essential when the same grasp must
+    # reorient a lying cylinder to upright: a single arbitrary CAD roll can
+    # place the Franka wrist at a joint limit even though the physical target
+    # is reachable through another symmetry-equivalent representative.
+    rest_variants = [(0.0, rest)]
+    if spec.is_parallel_gripper and mode.family == "cylinder":
+        rest_variants = []
+        for index in range(8):
+            angle = 2.0 * math.pi * index / 8.0
+            rotation = np.eye(4, dtype=np.float64)
+            rotation[:3, :3] = np.asarray([
+                [math.cos(angle), -math.sin(angle), 0.0],
+                [math.sin(angle), math.cos(angle), 0.0],
+                [0.0, 0.0, 1.0],
+            ])
+            rest_variants.append((math.degrees(angle), rest @ rotation))
 
     install_curobo_planner_compat()
     for row in rows:
@@ -196,30 +229,46 @@ def plan_original_pose_restoration(
                           allow_pickle=False), name="v8 candidate T_key_hand"))
         hold_q = next(iter(nominal_hold_poses(
             pickup.pregrasp_pose, pickup.grasp_pose).values()))
-        held = plan_repose_held_chain(
-            planner=planner, pickup_plan=pickup, trial_scene=scene,
-            shared_root=shared_root, calibration=calibration, mode=mode,
-            T_key_hand=T_key_hand, T_robot_key_rest=rest,
-            release_height_m=0.0,
-            lift_height_m=clearance,
-            preplace_vertical_travel_m=clearance,
-            minimum_rest_socket_clearance_m=minimum_rest_socket_clearance_m,
-            minimum_board_edge_clearance_m=minimum_board_edge_clearance_m,
-            held_hand_q=hold_q, held_hand_source="commanded_nominal",
-            limits=limits)
-        attempts.append({**seed, "status": held.status})
-        if held.status != "sampled_held_path_pass_release_unplanned":
-            continue
-        release = plan_repose_release_exit(
-            planner=planner, trial_scene=scene, shared_root=shared_root,
-            calibration=calibration, mode=mode, held_plan=held,
-            release_hand_q=(np.asarray(INSPIRE_INIT, dtype=float)
-                            if spec.name == "inspire" else spec.open_q.copy()),
-            retreat_goal_arm_q=np.asarray(retreat_goal_arm_q, dtype=float),
-            minimum_release_key_clearance_m=minimum_release_key_clearance_m,
-            limits=limits)
-        attempts[-1]["release_status"] = release.status
-        if release.status == "nominal_release_exit_path_pass_drop_unobserved":
-            return result("nominal_reset_preflight_pass_drop_unobserved",
-                          seed, pickup, held, release)
+        for candidate_release_height_m in release_heights:
+            for roll_deg, candidate_rest in rest_variants:
+                held = plan_repose_held_chain(
+                    planner=planner, pickup_plan=pickup, trial_scene=scene,
+                    shared_root=shared_root, calibration=calibration, mode=mode,
+                    T_key_hand=T_key_hand, T_robot_key_rest=candidate_rest,
+                    release_height_m=candidate_release_height_m,
+                    lift_height_m=clearance,
+                    preplace_vertical_travel_m=clearance,
+                    minimum_rest_socket_clearance_m=minimum_rest_socket_clearance_m,
+                    minimum_board_edge_clearance_m=minimum_board_edge_clearance_m,
+                    held_hand_q=hold_q, held_hand_source="commanded_nominal",
+                    limits=limits)
+                attempts.append({
+                    **seed,
+                    "release_height_m": candidate_release_height_m,
+                    "target_symmetry_roll_deg": roll_deg,
+                    "status": held.status,
+                    "planner_queries": [
+                        dict(query) for query in getattr(
+                            held, "planner_query_records", ())
+                    ],
+                })
+                if held.status != "sampled_held_path_pass_release_unplanned":
+                    continue
+                release = plan_repose_release_exit(
+                    planner=planner, trial_scene=scene, shared_root=shared_root,
+                    calibration=calibration, mode=mode, held_plan=held,
+                    release_hand_q=(np.asarray(INSPIRE_INIT, dtype=float)
+                                    if spec.name == "inspire" else spec.open_q.copy()),
+                    retreat_goal_arm_q=np.asarray(retreat_goal_arm_q, dtype=float),
+                    minimum_release_key_clearance_m=minimum_release_key_clearance_m,
+                    limits=limits)
+                attempts[-1]["release_status"] = release.status
+                if release.status == "nominal_release_exit_path_pass_drop_unobserved":
+                    selected = dict(seed)
+                    selected["release_height_m"] = candidate_release_height_m
+                    selected["target_symmetry_roll_deg"] = roll_deg
+                    return result(
+                        "nominal_reset_preflight_pass_drop_unobserved",
+                        selected, pickup, held, release,
+                        selected_rest=candidate_rest)
     return result("original_pose_restoration_path_unavailable")
