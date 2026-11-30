@@ -106,8 +106,7 @@ class CompletionCheckedFrankaMixin:
                 match = re.fullmatch(
                     r"FR3 stream incomplete \(stalled reference\) at waypoint (\d+)/(\d+)",
                     str(exc))
-                if (getattr(self, "_precision_held_stage", None) != "transfer" or
-                        match is None or int(match.group(1)) != len(path) - 1 or
+                if (match is None or int(match.group(1)) != len(path) - 1 or
                         int(match.group(2)) != len(path)):
                     raise
                 terminal_reference_stall = True
@@ -143,7 +142,8 @@ class CompletionCheckedFrankaMixin:
         endpoint_error = float(np.linalg.norm(measured - path[-1, :7]))
         max_velocity = float(np.max(np.abs(velocity)))
         arm_error = bool(self.arm.is_error())
-        if terminal_reference_stall:
+        if (terminal_reference_stall and
+                getattr(self, "_precision_held_stage", None) == "transfer"):
             if arm_error:
                 raise RuntimeError("FR3 transfer stopped with arm error")
             self._precision_transfer_tail = {

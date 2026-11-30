@@ -292,9 +292,17 @@ def test_transfer_final_reference_stall_reaches_visual_checkpoint(monkeypatch):
     assert executor.ramps == []
 
     executor._precision_held_stage = "lift"
-    with pytest.raises(RuntimeError, match="stalled reference"):
+    with pytest.raises(RuntimeError, match="measured stationary endpoint"):
         executor._follow(np.vstack([np.zeros(7), goal]),
                          np.full((2, 6), 500.))
+
+    # A non-transfer segment that reached the final reference is judged by
+    # the same measured endpoint contract as an ordinary completed stream.
+    # This avoids retrying an entire physical trial because the reference
+    # counter stopped one sample short while the arm was already at goal.
+    settled = _wrapper(_Arm(goal - .001))
+    settled._precision_held_stage = "clear_view"
+    settled._follow(np.vstack([np.zeros(7), goal]))
 
 
 def test_blocking_move_reports_daemon_reflex_instead_of_target_error():
