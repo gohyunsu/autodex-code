@@ -24,7 +24,14 @@ export PRECISION_SAME_TRIAL_ALIGNMENT_SOURCE=endpoint
 # a 1 degree tilt over the 20 mm verification stroke remains below the
 # 2.5 mm radial clearance. This avoids chasing sub-millimetre tracker jitter
 # without loosening the physical insertion condition to the socket rim.
-export PRECISION_SAME_TRIAL_XY_TOLERANCE_MM=${PRECISION_MVGOTRACK_XY_TOLERANCE_MM:-1.5}
+if [[ ${PRECISION_MVGOTRACK_APPLY_CORRECTION:-1} == 1 ]]; then
+  export PRECISION_SAME_TRIAL_XY_TOLERANCE_MM=${PRECISION_MVGOTRACK_XY_TOLERANCE_MM:-1.5}
+else
+  # Keep the continuous tracker and its saved observations active, but do not
+  # turn an uncommissioned tracked pose into a physical held-key correction.
+  # The ordinary measured-FK transfer/insertion handoff remains unchanged.
+  export PRECISION_SAME_TRIAL_XY_TOLERANCE_MM=
+fi
 export PRECISION_SAME_TRIAL_MAX_STEP_MM=${PRECISION_SAME_TRIAL_MAX_STEP_MM:-10}
 export PRECISION_SAME_TRIAL_AXIS_TOLERANCE_DEG=${PRECISION_MVGOTRACK_AXIS_TOLERANCE_DEG:-1}
 export PRECISION_SAME_TRIAL_MAX_TILT_STEP_DEG=${PRECISION_SAME_TRIAL_MAX_TILT_STEP_DEG:-3}

@@ -232,6 +232,12 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
         "PRECISION_END_EFFECTOR": "robotiq_2f85",
         "PRECISION_GAP_MM": "5",
         "PRECISION_SKIP_LABELING": "1",
+        # The current capture4 cylinder track is retained as episode evidence,
+        # but its heavily occluded preinsert fit has not been commissioned for
+        # actuation.  Run the repeatability campaign on the already validated
+        # nominal/FK insertion handoff instead of moving the robot toward a
+        # visibly wrong tracked pose.
+        "PRECISION_MVGOTRACK_APPLY_CORRECTION": "0",
         # This campaign measures translation correction.  Keep the planned
         # insertion orientation instead of chasing the stopped-frame
         # cylinder-axis jitter that appears under gripper occlusion.  The
