@@ -26,15 +26,32 @@ def _campaign_module():
 
 
 def test_campaign_finishes_position_before_advancing():
-    slots = _campaign_module().build_slots(.4, -.3, .1)
+    module = _campaign_module()
+    slots = module.build_slots(.4, -.3, .1)
     assert len(slots) == 81
     assert [row["position_id"] for row in slots[:9]] == ["r0c0"] * 9
     assert [row["pose_name"] for row in slots[:9]] == (
         ["upright"] * 3 + ["lying_x"] * 3 + ["lying_y"] * 3)
     assert [row["repeat"] for row in slots[:9]] == [1, 2, 3] * 3
     assert slots[9]["position_id"] == "r0c1"
+    assert [row["candidate_id"] for row in slots[:9]] == (
+        ["table/0/001"] * 3 + ["table/1/000"] * 6)
     assert len({(row["slot_index"], row["position_id"], row["pose_name"],
                 row["repeat"]) for row in slots}) == 81
+
+
+def test_candidate_policy_migration_preserves_completed_evidence(tmp_path):
+    module = _campaign_module()
+    manifest = module.new_manifest(
+        tmp_path, center_x=.4, center_y=-.3, spacing_m=.1)
+    manifest["slots"][0]["status"] = "completed"
+    manifest["slots"][0]["candidate_id"] = "historical/completed"
+    manifest["slots"][1]["candidate_id"] = "provisional/unreachable"
+    manifest["candidate_policy"]["upright"] = "provisional/unreachable"
+    assert module.reconcile_pending_candidate_policy(manifest)
+    assert manifest["slots"][0]["candidate_id"] == "historical/completed"
+    assert manifest["slots"][1]["candidate_id"] == "table/0/001"
+    assert manifest["candidate_policy"]["upright"] == "table/0/001"
 
 
 def test_cylinder_axis_error_is_end_exchange_symmetric():

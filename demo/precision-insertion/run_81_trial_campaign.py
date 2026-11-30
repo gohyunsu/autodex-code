@@ -24,9 +24,10 @@ import time
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 SCHEMA = "precision_insertion_zerodex_81_campaign_v1"
-POSES = (("upright", "table/0/000"),
+POSES = (("upright", "table/0/001"),
          ("lying_x", "table/1/000"),
          ("lying_y", "table/1/000"))
+POSE_CANDIDATES = dict(POSES)
 
 
 def _atomic_json(path: Path, payload: dict) -> None:
@@ -81,13 +82,38 @@ def new_manifest(root: Path, *, center_x: float, center_y: float,
             "force_limit_exceeded_recorded_separately_release_and_continue"),
         "socket_policy": "fresh_session_measurement_every_slot",
         "candidate_policy": {
-            "upright": "table/0/000",
+            "upright": "table/0/001",
             "lying_x": "table/1/000",
             "lying_y": "table/1/000",
             "fixed_within_pose": True,
         },
         "slots": build_slots(center_x, center_y, spacing_m),
     }
+
+
+def reconcile_pending_candidate_policy(manifest: dict) -> bool:
+    """Apply the configured fixed candidates only to unfinished slots.
+
+    This permits a commissioned fixed candidate to replace an unreachable
+    provisional candidate without rewriting evidence from completed trials.
+    """
+    changed = False
+    policy = manifest.setdefault("candidate_policy", {})
+    for pose_name, candidate_id in POSES:
+        if policy.get(pose_name) != candidate_id:
+            policy[pose_name] = candidate_id
+            changed = True
+    if policy.get("fixed_within_pose") is not True:
+        policy["fixed_within_pose"] = True
+        changed = True
+    for slot in manifest["slots"]:
+        if slot["status"] == "completed":
+            continue
+        candidate_id = POSE_CANDIDATES[slot["pose_name"]]
+        if slot.get("candidate_id") != candidate_id:
+            slot["candidate_id"] = candidate_id
+            changed = True
+    return changed
 
 
 def _latest_attempt(run_dir: Path) -> Path | None:
@@ -241,6 +267,9 @@ def main(argv=None) -> int:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if manifest.get("schema") != SCHEMA or len(manifest.get("slots", ())) != 81:
             raise ValueError("invalid 81-trial campaign manifest")
+        if reconcile_pending_candidate_policy(manifest):
+            manifest["updated_at_s"] = time.time()
+            _atomic_json(manifest_path, manifest)
         if args.mode == "status":
             print(json.dumps(summarize(manifest), indent=2))
             return 0
