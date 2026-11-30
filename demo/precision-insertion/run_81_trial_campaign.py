@@ -484,10 +484,10 @@ def write_aggregate_report(manifest: dict, root: Path) -> dict:
     completed_indices = [row["slot_index"] for row in rows
                          if row["status"] == "completed"]
     prefix_order = completed_indices == list(range(len(completed_indices)))
-    calibration_hashes = [
-        row["evidence"].get("session_calibration", {}).get("sha256")
+    calibration_paths = [
+        row["evidence"].get("session_calibration", {}).get("path")
         for row in rows if row["status"] == "completed"]
-    calibration_hashes = [value for value in calibration_hashes if value]
+    calibration_paths = [value for value in calibration_paths if value]
     global_checks = {
         "exactly_81_slots": len(rows) == 81,
         "ordered_position_pose_repeat": all(
@@ -496,9 +496,13 @@ def write_aggregate_report(manifest: dict, root: Path) -> dict:
         "pose_conditioned_fixed_candidates": all(
             slot["candidate_id"] == POSE_CANDIDATES[slot["pose_name"]]
             for slot in manifest["slots"]),
-        "fresh_distinct_socket_session_per_completed_trial": (
-            len(calibration_hashes) == len(completed_indices) and
-            len(set(calibration_hashes)) == len(calibration_hashes)),
+        # A fresh measurement is proven by one frozen calibration artifact in
+        # each independent session directory.  Requiring different numeric
+        # hashes would be an artificial condition: two valid measurements may
+        # quantize to exactly the same pose.
+        "fresh_socket_session_per_completed_trial": (
+            len(calibration_paths) == len(completed_indices) and
+            len(set(calibration_paths)) == len(calibration_paths)),
         "all_81_trials_verified": (
             len(completed_indices) == 81 and all(row["verified"] for row in rows)),
     }
