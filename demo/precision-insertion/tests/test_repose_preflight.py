@@ -230,6 +230,24 @@ def test_repose_held_chain_keeps_socket_and_does_not_authorize_release(
     assert "target" not in calibration.collision_scene["mesh"]
 
 
+def test_positive_release_height_uses_audited_direct_path_when_descent_fails(
+    tmp_path, monkeypatch,
+):
+    calibration, scene, pickup, rest, limits = _fixture(tmp_path, monkeypatch)
+    planner = _Planner()
+    planner.reject_descent = True
+    result = _plan(tmp_path, calibration, scene, pickup, rest, limits, planner)
+    assert result.status == "sampled_held_path_pass_release_unplanned", (
+        result.sampled_held_path_audit["failures"])
+    assert result.sampled_held_path_audit["sampled_clear"] is True
+    assert np.array_equal(result.descent_trajectory[0],
+                          result.descent_trajectory[1])
+    assert [call[0] for call in planner.calls] == [
+        "lift", "transfer", "descent", "transfer"]
+    assert result.planner_query_records[-1]["stage"] == (
+        "held_direct_release")
+
+
 def test_supported_descent_ends_with_key_bottom_on_board(tmp_path, monkeypatch):
     calibration, scene, pickup, rest, limits = _fixture(tmp_path, monkeypatch)
     planner = _Planner()
@@ -517,13 +535,16 @@ def test_v8_reset_seed_is_screened_then_planned_in_frozen_socket_world(
         "start", "pickup", "lift", "transfer", "descent"]
     assert planner.calls[3] == ("transfer", ["fixture_socket"])
     planner.reject_descent = True
-    rejected = _transition(tmp_path, calibration, scene, limits, planner)
-    assert rejected.status == "no_held_reset_path"
-    descent_query = rejected.attempted_seeds[0]["held_planner_queries"][-1]
+    recovered = _transition(tmp_path, calibration, scene, limits, planner)
+    assert recovered.status == "held_reset_path_available_release_unplanned"
+    queries = recovered.attempted_seeds[0]["held_planner_queries"]
+    descent_query = queries[-2]
     assert descent_query["failure_detail"].endswith(
         "INVALID_START_STATE_WORLD_COLLISION")
     assert descent_query["failed_step"] == 17
     assert descent_query["failed_target_z_m"] == 0.125
+    assert queries[-1]["stage"] == "held_direct_release"
+    assert queries[-1]["success"] is True
 
 
 def test_repose_does_not_plan_if_target_has_no_insertable_grasp(

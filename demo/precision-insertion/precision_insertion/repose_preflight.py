@@ -252,7 +252,53 @@ def _plan_held_return_to_table(
             else stroke.step_records[-1].get("target_z_m")),
     })
     if not stroke.success or stroke.trajectory is None:
-        return result("held_descent_unreachable", transfer=transfer)
+        # A tabletop reorientation can make a straight world-Z descent
+        # impossible even though the requested above-table release pose is
+        # reachable through a collision-free free-space path.  This occurs
+        # when an upright cylinder is rotated to a lying pose: one finger or
+        # the wrist may cross the table on the vertical IK branch.  For a
+        # positive drop height, try the exact same release pose directly.
+        # cuRobo still checks the robot against the fixed world, and the
+        # sampled held-object audit below still checks the full key and hand
+        # against the socket and table before the path can pass.
+        if height <= 0.0:
+            return result("held_descent_unreachable", transfer=transfer)
+        direct_plan = planner.plan_cartesian_pose(
+            lift[-1], release_wrist, scene_cfg=carried_scene,
+            include_obj_obstacle=False, return_result=True, lock_hand=True,
+            timing_phase="precision_insertion_repose_preflight")
+        queries.append({
+            "stage": "held_direct_release",
+            "planner_api": "plan_cartesian_pose",
+            "success": bool(direct_plan.success),
+            "constraint_mode": getattr(direct_plan, "constraint_mode", None),
+            "failure_stage": getattr(direct_plan, "failure_stage", None),
+        })
+        if not direct_plan.success or direct_plan.trajectory is None:
+            return result("held_direct_release_unreachable", transfer=transfer)
+        direct = _path(
+            direct_plan.trajectory, "repose held direct release",
+            lift[-1], held)
+        if not _goal_met(validate_se3(planner.fk_wrist(direct[-1]),
+                                      name="reset direct-release FK"),
+                         release_wrist, limits):
+            return result("held_direct_release_goal_residual", transfer=direct)
+        # The held transfer already terminates at the release pose.  Preserve
+        # the executor's transfer/descent/release interface with an explicit
+        # two-sample hold; no second Cartesian motion is introduced here.
+        descent = np.repeat(direct[-1][None, :], 2, axis=0)
+        audit = audit_repose_held_paths(
+            shared_root=shared_root, mode=mode, calibration=calibration,
+            planner=planner, lift_trajectory=lift,
+            transfer_trajectory=direct, descent_trajectory=descent,
+            held_hand_q=held, T_key_hand=key_hand,
+            T_robot_key_initial=initial, T_robot_key_rest=rest,
+            release_height_m=height, limits=limits)
+        if not audit["sampled_clear"]:
+            return result("sampled_held_path_rejected", transfer=direct,
+                          descent=descent, audit=audit)
+        return result("sampled_held_path_pass_release_unplanned",
+                      transfer=direct, descent=descent, audit=audit)
     descent = _path(stroke.trajectory, "repose held descent",
                     transfer[-1], held)
     if not _goal_met(validate_se3(planner.fk_wrist(descent[-1]),
