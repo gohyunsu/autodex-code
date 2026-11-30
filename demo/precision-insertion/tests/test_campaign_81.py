@@ -104,7 +104,9 @@ def test_reconcile_completed_launches_credits_saved_physical_trial(tmp_path):
     object_root = tmp_path / "precision_key"
     run_dir = object_root / "_pipeline_runs" / "campaign_slot"
     run_dir.mkdir(parents=True)
-    (run_dir / "action_loop_result.json").write_text("{}\n")
+    (run_dir / "action_loop_result.json").write_text(json.dumps({
+        "status": "success",
+    }) + "\n")
     attempt = object_root / "attempt_abc"
     attempt.mkdir()
     (attempt / "result.json").write_text(json.dumps({
@@ -114,6 +116,35 @@ def test_reconcile_completed_launches_credits_saved_physical_trial(tmp_path):
     (attempt / "insertion_force_quality.json").write_text(json.dumps({
         "force_limit_exceeded": False,
         "smooth_insertion": True,
+    }))
+    (attempt / "socket_release_execution.json").write_text("{}\n")
+    extraction = attempt / "successful_key_extraction_upright_plan_0"
+    extraction.mkdir()
+    (extraction / "execution.json").write_text("{}\n")
+    binding = {"key_capture_id": "key_capture"}
+    (attempt / "preflight_binding.json").write_text(json.dumps(binding))
+    for folder in ("lift_assessments/000", "preinsert_assessments/000",
+                   "released_insertion_assessments/000"):
+        report = attempt / folder / "report.json"
+        report.parent.mkdir(parents=True)
+        report.write_text(json.dumps({
+            "model": "motion_only_no_label",
+            "evidence": "image inference skipped",
+        }))
+    for phase in ("after_lift", "preinsert", "final_clear_view"):
+        images = attempt / phase / "images"
+        images.mkdir(parents=True)
+        for camera in range(4):
+            (images / f"{camera}.png").write_bytes(b"image")
+    initial = run_dir / "key_captures/key_capture/initial_tabletop/images"
+    initial.mkdir(parents=True)
+    for camera in range(4):
+        (initial / f"{camera}.png").write_bytes(b"image")
+    (run_dir / "frozen_session_calibration.json").write_text("{}\n")
+    normalization = run_dir / "campaign_key_normalization"
+    normalization.mkdir()
+    (normalization / "check_000.json").write_text(json.dumps({
+        "accepted": True,
     }))
     receipt = tmp_path / "receipts" / "campaign_slot" / "recording_ref.json"
     receipt.parent.mkdir(parents=True)
@@ -132,3 +163,47 @@ def test_reconcile_completed_launches_credits_saved_physical_trial(tmp_path):
     assert slot["force_limit_exceeded"] is False
     assert slot["smooth_insertion"] is True
     assert slot["launch_attempts"][0]["completed_physical_trial"] is True
+
+
+def test_historical_launch_failures_do_not_exhaust_new_resume(tmp_path,
+                                                               monkeypatch):
+    module = _campaign_module()
+    root = tmp_path / "campaign"
+    root.mkdir()
+    manifest = module.new_manifest(
+        root, center_x=.4, center_y=-.3, spacing_m=.1)
+    manifest["slots"][0]["launch_attempts"] = [
+        {"completed_physical_trial": False, "evidence": {}}
+        for _ in range(19)]
+    module._atomic_json(root / "campaign.json", manifest)
+    calls = []
+
+    def fake_run(slot, campaign_root, *, system_profile):
+        calls.append(slot["slot_index"])
+        return {"completed_physical_trial": False, "evidence": {},
+                "exit_code": 1}
+
+    monkeypatch.setattr(module, "run_slot", fake_run)
+    assert module.main([
+        "resume", "--campaign-root", str(root),
+        "--max-launch-retries", "2"]) == 2
+    assert calls == [0, 0]
+    saved = json.loads((root / "campaign.json").read_text())
+    assert len(saved["slots"][0]["launch_attempts"]) == 21
+
+
+def test_reconcile_refreshes_legacy_completed_slot_from_disk(tmp_path):
+    module = _campaign_module()
+    manifest = module.new_manifest(
+        tmp_path / "campaign", center_x=.4, center_y=-.3, spacing_m=.1)
+    slot = manifest["slots"][0]
+    slot["status"] = "completed"
+    slot["evidence"] = {"legacy": True}
+    slot["launch_attempts"] = [{
+        "completed_physical_trial": True,
+        "evidence": {"run_dir": str(tmp_path / "missing"),
+                     "recording_receipt": str(tmp_path / "receipt.json")},
+    }]
+    assert module.reconcile_completed_launches(manifest)
+    assert slot["status"] == "pending"
+    assert "evidence" not in slot

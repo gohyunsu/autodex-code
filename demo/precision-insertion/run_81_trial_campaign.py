@@ -12,7 +12,9 @@ repositions the key before tracking and insertion planning.
 from __future__ import annotations
 
 import argparse
+import csv
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -152,21 +154,84 @@ def _read_json(path: Path) -> dict | None:
         return None
 
 
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _files(paths) -> list[str]:
+    return [str(path) for path in paths if path.is_file()]
+
+
+def _initial_tabletop_images(run_dir: Path, attempt: Path | None) -> list[str]:
+    """Resolve the exact initial capture bound to this physical attempt."""
+    if attempt is None:
+        return []
+    binding = _read_json(attempt / "preflight_binding.json")
+    capture_id = None if binding is None else binding.get("key_capture_id")
+    if not isinstance(capture_id, str) or not capture_id.startswith("key_"):
+        return []
+    return _files(sorted(
+        (run_dir / "key_captures" / capture_id / "initial_tabletop" /
+         "images").glob("*")))
+
+
+def _no_label_evidence(attempt: Path | None) -> list[str]:
+    """Find saved checkpoint reports proving image inference was skipped."""
+    if attempt is None:
+        return []
+    rows = []
+    for path in sorted(attempt.glob("*_assessments/*/report.json")):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if ("motion_only_no_label" in text and
+                "image inference skipped" in text):
+            rows.append(str(path))
+    return rows
+
+
+def _campaign_target_evidence(run_dir: Path) -> dict:
+    checks = []
+    for path in sorted((run_dir / "campaign_key_normalization").glob(
+            "check_*.json")):
+        record = _read_json(path)
+        if record is not None:
+            checks.append({"path": str(path), "record": record})
+    placements = _files(sorted(
+        (run_dir / "campaign_key_normalization").glob(
+            "placement_*/execution.json")))
+    accepted = [row for row in checks if row["record"].get("accepted") is True]
+    return {
+        "checks": [row["path"] for row in checks],
+        "accepted_check": None if not accepted else accepted[-1]["path"],
+        "placement_executions": placements,
+    }
+
+
 def collect_slot_evidence(run_dir: Path, receipt_dir: Path) -> dict:
     attempt = _latest_attempt(run_dir)
     force_path = None if attempt is None else attempt / "insertion_force_quality.json"
     force = _read_json(force_path) if force_path is not None else None
     extraction_paths = ([] if attempt is None else sorted(
         attempt.glob("successful_key_extraction_upright_plan_*/execution.json")))
-    checkpoints = {}
+    checkpoints = {"initial_tabletop": _initial_tabletop_images(
+        run_dir, attempt)}
     if attempt is not None:
-        for phase in ("initial_tabletop", "after_lift", "preinsert",
-                      "final_clear_view"):
+        for phase in ("after_lift", "preinsert", "final_clear_view"):
             found = sorted(path for path in attempt.rglob("*")
                            if path.is_file() and phase in str(path) and
                            path.suffix.lower() in {".png", ".jpg", ".jpeg"})
             checkpoints[phase] = [str(path) for path in found]
-    return {
+    calibration_path = run_dir / "frozen_session_calibration.json"
+    release_path = None if attempt is None else (
+        attempt / "socket_release_execution.json")
+    target = _campaign_target_evidence(run_dir)
+    result = {
         "run_dir": str(run_dir),
         "attempt_dir": None if attempt is None else str(attempt),
         "action_loop_result": _read_json(run_dir / "action_loop_result.json"),
@@ -178,10 +243,47 @@ def collect_slot_evidence(run_dir: Path, receipt_dir: Path) -> dict:
         "smooth_insertion": (
             None if force is None else force.get("smooth_insertion")),
         "extraction_records": [str(path) for path in extraction_paths],
+        "release_record": (
+            None if release_path is None or not release_path.is_file()
+            else str(release_path)),
+        "session_calibration": (
+            None if not calibration_path.is_file() else {
+                "path": str(calibration_path),
+                "sha256": _sha256(calibration_path),
+            }),
         "recording_receipt": str(receipt_dir / "recording_ref.json"),
         "checkpoint_images": checkpoints,
+        "no_label_reports": _no_label_evidence(attempt),
+        "campaign_target": target,
         "manual_task_labels": None,
     }
+    result["local_only_live_paths"] = all(
+        not str(value).startswith("/mnt/")
+        for value in (run_dir, attempt) if value is not None)
+    return result
+
+
+def completed_physical_trial(evidence: dict) -> bool:
+    """Credit one trial only when all requested physical evidence exists.
+
+    These are artifact-completeness checks after motion, not additional robot
+    safety or task-success labels.  Force crossing remains an independent
+    recorded outcome and does not make a trial incomplete.
+    """
+    action = evidence.get("action_loop_result")
+    checkpoints = evidence.get("checkpoint_images", {})
+    return bool(
+        isinstance(action, dict) and action.get("status") == "success" and
+        evidence.get("force_quality_path") is not None and
+        evidence.get("release_record") is not None and
+        evidence.get("extraction_records") and
+        evidence.get("session_calibration") is not None and
+        evidence.get("no_label_reports") and
+        evidence.get("campaign_target", {}).get("accepted_check") is not None and
+        evidence.get("local_only_live_paths") is True and
+        all(len(checkpoints.get(phase, ())) >= 4 for phase in (
+            "initial_tabletop", "after_lift", "preinsert",
+            "final_clear_view")))
 
 
 def reconcile_completed_launches(manifest: dict) -> bool:
@@ -194,8 +296,7 @@ def reconcile_completed_launches(manifest: dict) -> bool:
     """
     changed = False
     for slot in manifest["slots"]:
-        if slot["status"] == "completed":
-            continue
+        found_complete = False
         for launch in reversed(slot.get("launch_attempts", ())):
             previous = launch.get("evidence", {})
             run_dir_value = previous.get("run_dir")
@@ -204,20 +305,37 @@ def reconcile_completed_launches(manifest: dict) -> bool:
                 continue
             evidence = collect_slot_evidence(
                 Path(run_dir_value), Path(receipt_value).parent)
-            launch["evidence"] = evidence
-            completed = bool(
-                evidence["force_quality_path"] is not None and
-                evidence["action_loop_result"] is not None)
-            launch["completed_physical_trial"] = completed
+            if launch.get("evidence") != evidence:
+                launch["evidence"] = evidence
+                changed = True
+            completed = completed_physical_trial(evidence)
+            if launch.get("completed_physical_trial") is not completed:
+                launch["completed_physical_trial"] = completed
+                changed = True
             if not completed:
                 continue
+            found_complete = True
+            if slot.get("status") != "completed":
+                changed = True
             slot["status"] = "completed"
-            slot["force_limit_exceeded"] = evidence[
-                "force_limit_exceeded"]
-            slot["smooth_insertion"] = evidence["smooth_insertion"]
-            slot["evidence"] = evidence
-            changed = True
+            for key, value in (
+                    ("force_limit_exceeded",
+                     evidence["force_limit_exceeded"]),
+                    ("smooth_insertion", evidence["smooth_insertion"]),
+                    ("evidence", evidence)):
+                if slot.get(key) != value:
+                    slot[key] = value
+                    changed = True
             break
+        if not found_complete and slot.get("status") == "completed":
+            # A formerly credited row that lacks the complete requested
+            # evidence is an unfinished campaign slot, not a successful task
+            # label.  Preserve all launch history and retry it on resume.
+            slot["status"] = "pending"
+            slot.pop("force_limit_exceeded", None)
+            slot.pop("smooth_insertion", None)
+            slot.pop("evidence", None)
+            changed = True
     return changed
 
 
@@ -282,10 +400,19 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
         "completed_at_s": time.time(), "exit_code": process.returncode,
         "log_path": str(log_path),
         "evidence": collect_slot_evidence(run_dir, receipt_dir),
+        "execution_contract": {
+            "vlm_labeling": "disabled",
+            "force_limit_action": "release_and_continue",
+            "fresh_socket_session": True,
+            "fixed_candidate": slot["candidate_id"],
+            "campaign_target_pose": slot["pose_name"],
+            "campaign_target_center_xy_robot_m":
+                slot["target_center_xy_robot_m"],
+            "live_write_root": str(run_root),
+        },
     }
-    result["completed_physical_trial"] = bool(
-        result["evidence"]["force_quality_path"] is not None and
-        (run_dir / "action_loop_result.json").is_file())
+    result["completed_physical_trial"] = completed_physical_trial(
+        result["evidence"])
     return result
 
 
@@ -304,6 +431,111 @@ def summarize(manifest: dict) -> dict:
     }
 
 
+def _slot_verification(slot: dict) -> dict:
+    evidence = slot.get("evidence", {})
+    checkpoints = evidence.get("checkpoint_images", {})
+    launch = next((row for row in reversed(slot.get("launch_attempts", ()))
+                   if row.get("completed_physical_trial") is True), None)
+    contract = {} if launch is None else launch.get("execution_contract", {})
+    checks = {
+        "physical_trial_complete": completed_physical_trial(evidence),
+        "candidate_fixed_for_pose": (
+            evidence.get("action_loop_result", {}).get("decision", {}).get(
+                "candidate_id") == slot.get("candidate_id")),
+        "vlm_labeling_disabled": bool(evidence.get("no_label_reports")),
+        "fresh_socket_measurement": evidence.get("session_calibration") is not None,
+        "force_outcome_recorded": evidence.get("force_quality_path") is not None,
+        "release_clear_view_recorded": evidence.get("release_record") is not None,
+        "extraction_recorded": bool(evidence.get("extraction_records")),
+        "target_pose_reached": (
+            evidence.get("campaign_target", {}).get("accepted_check") is not None),
+        "local_only_live_writes": evidence.get("local_only_live_paths") is True,
+        "four_view_checkpoints": all(
+            len(checkpoints.get(phase, ())) >= 4 for phase in (
+                "initial_tabletop", "after_lift", "preinsert",
+                "final_clear_view")),
+    }
+    # New launches carry an explicit environment contract. Historical rows
+    # are verified from saved no-label/release/calibration artifacts above.
+    if contract:
+        checks["launch_contract_matches"] = (
+            contract.get("vlm_labeling") == "disabled" and
+            contract.get("force_limit_action") == "release_and_continue" and
+            contract.get("fresh_socket_session") is True and
+            contract.get("fixed_candidate") == slot.get("candidate_id") and
+            not str(contract.get("live_write_root", "")).startswith("/mnt/"))
+    return {
+        "slot_index": slot["slot_index"],
+        "position_id": slot["position_id"],
+        "pose_name": slot["pose_name"],
+        "repeat": slot["repeat"],
+        "candidate_id": slot["candidate_id"],
+        "status": slot["status"],
+        "checks": checks,
+        "verified": slot["status"] == "completed" and all(checks.values()),
+        "force_limit_exceeded": slot.get("force_limit_exceeded"),
+        "smooth_insertion": slot.get("smooth_insertion"),
+        "evidence": evidence,
+    }
+
+
+def write_aggregate_report(manifest: dict, root: Path) -> dict:
+    rows = [_slot_verification(slot) for slot in manifest["slots"]]
+    completed_indices = [row["slot_index"] for row in rows
+                         if row["status"] == "completed"]
+    prefix_order = completed_indices == list(range(len(completed_indices)))
+    calibration_hashes = [
+        row["evidence"].get("session_calibration", {}).get("sha256")
+        for row in rows if row["status"] == "completed"]
+    calibration_hashes = [value for value in calibration_hashes if value]
+    global_checks = {
+        "exactly_81_slots": len(rows) == 81,
+        "ordered_position_pose_repeat": all(
+            row["slot_index"] == index for index, row in enumerate(rows)),
+        "completed_slots_are_ordered_prefix": prefix_order,
+        "pose_conditioned_fixed_candidates": all(
+            slot["candidate_id"] == POSE_CANDIDATES[slot["pose_name"]]
+            for slot in manifest["slots"]),
+        "fresh_distinct_socket_session_per_completed_trial": (
+            len(calibration_hashes) == len(completed_indices) and
+            len(set(calibration_hashes)) == len(calibration_hashes)),
+        "all_81_trials_verified": (
+            len(completed_indices) == 81 and all(row["verified"] for row in rows)),
+    }
+    report = {
+        "schema": "precision_insertion_zerodex_81_aggregate_v1",
+        "generated_at_s": time.time(),
+        "campaign_manifest": str(root / "campaign.json"),
+        "summary": summarize(manifest),
+        "candidate_interpretation": (
+            "one deterministic fixed candidate per physical tabletop class; "
+            "no candidate cycling within a class"),
+        "global_checks": global_checks,
+        "verified_complete": all(global_checks.values()),
+        "trials": rows,
+    }
+    _atomic_json(root / "aggregate_report.json", report)
+    with (root / "aggregate_trials.csv").open(
+            "w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=(
+            "slot_index", "position_id", "pose_name", "repeat",
+            "candidate_id", "status", "verified",
+            "force_limit_exceeded", "smooth_insertion", "attempt_dir",
+            "session_calibration_sha256"))
+        writer.writeheader()
+        for row in rows:
+            calibration = row["evidence"].get("session_calibration") or {}
+            writer.writerow({
+                **{key: row.get(key) for key in (
+                    "slot_index", "position_id", "pose_name", "repeat",
+                    "candidate_id", "status", "verified",
+                    "force_limit_exceeded", "smooth_insertion")},
+                "attempt_dir": row["evidence"].get("attempt_dir"),
+                "session_calibration_sha256": calibration.get("sha256"),
+            })
+    return report
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("prepare", "run", "resume", "status"))
@@ -316,7 +548,10 @@ def main(argv=None) -> int:
     parser.add_argument("--system-profile", type=Path, default=Path(
         "/home/hyunsu/precision_insertion_project/runtime/"
         "gap5_robotiq_rtx3090.env.sh"))
-    parser.add_argument("--max-launch-retries", type=int, default=3)
+    parser.add_argument(
+        "--max-launch-retries", type=int, default=3,
+        help=("maximum launch failures for one slot in this invocation; "
+              "historical failures never prevent resume"))
     parser.add_argument(
         "--stop-after-completed", type=int,
         help="commissioning/resume aid: return after this many new slots")
@@ -351,6 +586,7 @@ def main(argv=None) -> int:
             manifest["updated_at_s"] = time.time()
             _atomic_json(manifest_path, manifest)
         if args.mode == "status":
+            write_aggregate_report(manifest, root)
             print(json.dumps(summarize(manifest), indent=2))
             return 0
         # A killed runner leaves only orchestration state; its next launch
@@ -359,14 +595,18 @@ def main(argv=None) -> int:
         for slot in manifest["slots"]:
             if slot["status"] == "running":
                 slot["status"] = "pending"
+        manifest["updated_at_s"] = time.time()
+        _atomic_json(manifest_path, manifest)
         for slot in manifest["slots"]:
             if slot["status"] == "completed":
                 continue
-            while len(slot["launch_attempts"]) < args.max_launch_retries:
+            launches_this_invocation = 0
+            while launches_this_invocation < args.max_launch_retries:
                 slot["status"] = "running"
                 manifest["updated_at_s"] = time.time()
                 _atomic_json(manifest_path, manifest)
                 result = run_slot(slot, root, system_profile=args.system_profile)
+                launches_this_invocation += 1
                 slot["launch_attempts"].append(result)
                 if result["completed_physical_trial"]:
                     slot["status"] = "completed"
@@ -379,6 +619,7 @@ def main(argv=None) -> int:
                 slot["status"] = "pending"
                 manifest["updated_at_s"] = time.time()
                 _atomic_json(manifest_path, manifest)
+                write_aggregate_report(manifest, root)
             if slot["status"] != "completed":
                 manifest["status"] = "needs_attention"
                 manifest["updated_at_s"] = time.time()
@@ -387,6 +628,7 @@ def main(argv=None) -> int:
                 return 2
             manifest["updated_at_s"] = time.time()
             _atomic_json(manifest_path, manifest)
+            write_aggregate_report(manifest, root)
             print(json.dumps(summarize(manifest), sort_keys=True), flush=True)
             newly_completed += 1
             if (args.stop_after_completed is not None and
@@ -396,6 +638,9 @@ def main(argv=None) -> int:
         manifest["completed_at_s"] = time.time()
         manifest["summary"] = summarize(manifest)
         _atomic_json(manifest_path, manifest)
+        report = write_aggregate_report(manifest, root)
+        if not report["verified_complete"]:
+            raise RuntimeError("campaign manifest completed without verified evidence")
         print(json.dumps(manifest["summary"], indent=2))
         return 0
 
