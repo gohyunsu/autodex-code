@@ -318,7 +318,10 @@ def test_held_xy_plan_failure_keeps_key_held_for_reverse_return(
         _preflight=SimpleNamespace(trial_scene={}),
         _postlift_preflight=SimpleNamespace(targets=SimpleNamespace(
             T_robot_key_preinsert=pose)))
-    planner = SimpleNamespace(fk_wrist=lambda _q: pose)
+    planner = SimpleNamespace(
+        fk_wrist=lambda _q: pose,
+        plan_cartesian_pose=lambda *_args, **_kwargs: SimpleNamespace(
+            success=False, trajectory=None))
     monkeypatch.setattr(
         same_trial, "plan_jacobian_linear_stroke",
         lambda *_args, **_kwargs: SimpleNamespace(
@@ -412,6 +415,76 @@ def test_held_xy_uses_one_local_jacobian_plan_and_records_backend(
     assert report["planning_backend"] == "damped_jacobian_linear"
     assert report["cartesian_target_segments"] == 2
     assert report["linear_plan_timing"] == {"total_s": .01}
+
+
+def test_held_xy_falls_back_to_curobo_endpoint_after_local_nonconvergence(
+        tmp_path, monkeypatch):
+    import precision_insertion.same_trial_xy as same_trial
+
+    pose = np.eye(4)
+    start_q = np.zeros(13)
+    end_q = start_q.copy()
+    end_q[0] = .006
+    trajectory = np.stack((start_q, end_q))
+    states = iter((
+        LiveRobotState(start_q, np.zeros(7), 20., 20., 10., 20.,
+                       np.zeros(6), np.zeros(6), 0., np.zeros(6)),
+        LiveRobotState(end_q, np.zeros(7), 20., 20., 10., 20.,
+                       np.zeros(6), np.zeros(6), 0., np.zeros(6)),
+    ))
+
+    def fk(q):
+        wrist = pose.copy()
+        wrist[0, 3] = q[0]
+        return wrist
+
+    endpoint_calls = []
+
+    def endpoint(*args, **kwargs):
+        endpoint_calls.append((args, kwargs))
+        return SimpleNamespace(success=True, trajectory=trajectory)
+
+    runner = SimpleNamespace(
+        active_attempt=SimpleNamespace(
+            attempt_id="a1", candidate_id="table/0/42"),
+        _attempt_dir=tmp_path, shared_root=tmp_path, mode=object(),
+        calibration=object(), _preflight=SimpleNamespace(trial_scene={}),
+        _postlift_preflight=SimpleNamespace(targets=SimpleNamespace(
+            T_robot_key_preinsert=pose)))
+    monkeypatch.setattr(same_trial, "validated_frozen_socket_pose",
+                        lambda **_kwargs: pose)
+    monkeypatch.setattr(same_trial, "build_held_scene_from_trial",
+                        lambda **_kwargs: {})
+    monkeypatch.setattr(
+        same_trial, "plan_jacobian_linear_stroke",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            success=False, trajectory=None,
+            failure_code="linear_jacobian_residual_not_converged",
+            step_records=[], timing={"total_s": .02}))
+    monkeypatch.setattr(same_trial, "_path",
+                        lambda *_args, **_kwargs: trajectory)
+    monkeypatch.setattr(same_trial, "_audit_held_geometry_samples",
+                        lambda **_kwargs: ([], {}, None))
+    monkeypatch.setattr(same_trial, "verify_transfer_controller_result",
+                        lambda *_args, **_kwargs: (10., 11., {}))
+    report_path = same_trial.plan_and_execute_shift(
+        runner=runner,
+        planner=SimpleNamespace(
+            fk_wrist=fk, plan_cartesian_pose=endpoint),
+        adapter=SimpleNamespace(
+            follow_transfer=lambda *_args, **_kwargs: {}),
+        read_state=lambda: next(states), motion_interlock=lambda: True,
+        limits=SimpleNamespace(max_execution_duration_s=5.),
+        path_limits=SimpleNamespace(minimum_hand_clearance_m=0.),
+        increment_socket_m=(.006, 0.), residual_socket_m=(0., 0.),
+        residual_source="current_metric_multiview", index=0)
+    assert len(endpoint_calls) == 1
+    assert endpoint_calls[0][1]["lock_hand"] is True
+    report = json.loads(report_path.read_text())
+    assert report["planning_backend"] == (
+        "curobo_endpoint_after_damped_jacobian")
+    assert report["linear_plan_timing"]["jacobian_failure_code"] == (
+        "linear_jacobian_residual_not_converged")
 
 
 def test_held_axis_alignment_uses_tip_pivot_jacobian_and_fixed_hand(

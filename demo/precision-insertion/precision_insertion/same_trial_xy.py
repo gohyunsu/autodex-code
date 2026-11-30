@@ -627,12 +627,34 @@ def plan_and_execute_shift(*, runner, planner, adapter, read_state,
             direction_robot=delta / distance, scene_cfg=scene,
             expected_travel_m=distance, step_m=min(.001, distance))
         if not query.success or query.trajectory is None:
-            unavailable(query.failure_code or "held_xy_linear_unreachable")
-        trajectory = _path(query.trajectory, "same-trial held XY",
-                           start.full_q, start.full_q[7:])
-        segment_count = len(query.step_records)
-        linear_plan_timing = query.timing
-        planning_backend = "damped_jacobian_linear"
+            # A local damped-Jacobian stroke can fail to converge for a
+            # perfectly reachable several-millimetre correction near a
+            # singular wrist pose.  The normal cuRobo endpoint planner is the
+            # existing global alternative and the resulting path still goes
+            # through the same rigid-held geometry audit below.
+            linear_failure = query.failure_code or "held_xy_linear_unreachable"
+            fallback = planner.plan_cartesian_pose(
+                start.full_q, goal, scene_cfg=scene,
+                include_obj_obstacle=False, return_result=True,
+                lock_hand=True,
+                timing_phase="precision_insertion_same_trial_xy_fallback")
+            if not fallback.success or fallback.trajectory is None:
+                unavailable(linear_failure)
+            trajectory = _path(
+                fallback.trajectory, "same-trial held XY fallback",
+                start.full_q, start.full_q[7:])
+            segment_count = 1
+            linear_plan_timing = {
+                "jacobian": query.timing,
+                "jacobian_failure_code": linear_failure,
+            }
+            planning_backend = "curobo_endpoint_after_damped_jacobian"
+        else:
+            trajectory = _path(query.trajectory, "same-trial held XY",
+                               start.full_q, start.full_q[7:])
+            segment_count = len(query.step_records)
+            linear_plan_timing = query.timing
+            planning_backend = "damped_jacobian_linear"
     elif tip_axis_correction:
         translation = (socket[:3, :2] @ increment +
                        socket[:3, 2] * axis_increment_socket_m)

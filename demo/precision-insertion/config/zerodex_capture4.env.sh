@@ -108,6 +108,10 @@ export PRECISION_CUROBO_PYTHONPATH=${PRECISION_CUROBO_PYTHONPATH:-$precision_pro
 
 export PRECISION_CAPTURE4_SSH_HOST=${PRECISION_CAPTURE4_SSH_HOST:-capture4@147.46.219.136}
 export PRECISION_CAPTURE4_SSH_PORT=${PRECISION_CAPTURE4_SSH_PORT:-77}
+# Four-view SAM3 batching exceeds capture4's 16 GB GPU once FoundPose and
+# continuous MV-GoTrack are resident.  Sequential SAM keeps the same four-view
+# request/provenance while avoiding the transient batch allocation peak.
+export PRECISION_SAM3_BATCH=${PRECISION_SAM3_BATCH:-0}
 export PRECISION_CAPTURE4_IP=${PRECISION_CAPTURE4_IP:-147.46.219.136}
 export PRECISION_CAPTURE4_HOME=${PRECISION_CAPTURE4_HOME:-/home/capture4}
 export PRECISION_CAPTURE4_ADAPTER_DIR=${PRECISION_CAPTURE4_ADAPTER_DIR:-$PRECISION_CAPTURE4_HOME/precision_insertion_capture4_20261027}
