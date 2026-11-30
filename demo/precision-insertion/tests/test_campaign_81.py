@@ -2,6 +2,7 @@
 
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import json
 import sys
 
 import numpy as np
@@ -80,3 +81,54 @@ def test_campaign_records_distinct_lying_orientations():
         measured_pose_robot=x_pose, target_pose_robot=y_pose,
         pose_name="lying_y")
     assert result["axis_error_deg"] == pytest.approx(90.)
+
+
+def test_campaign_binds_attempt_from_sibling_episode_store(tmp_path):
+    module = _campaign_module()
+    object_root = tmp_path / "precision_key"
+    run_dir = object_root / "_pipeline_runs" / "campaign_slot"
+    run_dir.mkdir(parents=True)
+    attempt = object_root / "attempt_abc"
+    attempt.mkdir()
+    (attempt / "result.json").write_text(json.dumps({
+        "session_run": str(run_dir / "session_run.json"),
+        "last_event_at_s": 12.0,
+    }))
+    assert module._latest_attempt(run_dir) == attempt
+
+
+def test_reconcile_completed_launches_credits_saved_physical_trial(tmp_path):
+    module = _campaign_module()
+    manifest = module.new_manifest(
+        tmp_path / "campaign", center_x=.4, center_y=-.3, spacing_m=.1)
+    object_root = tmp_path / "precision_key"
+    run_dir = object_root / "_pipeline_runs" / "campaign_slot"
+    run_dir.mkdir(parents=True)
+    (run_dir / "action_loop_result.json").write_text("{}\n")
+    attempt = object_root / "attempt_abc"
+    attempt.mkdir()
+    (attempt / "result.json").write_text(json.dumps({
+        "session_run": str(run_dir / "session_run.json"),
+        "last_event_at_s": 12.0,
+    }))
+    (attempt / "insertion_force_quality.json").write_text(json.dumps({
+        "force_limit_exceeded": False,
+        "smooth_insertion": True,
+    }))
+    receipt = tmp_path / "receipts" / "campaign_slot" / "recording_ref.json"
+    receipt.parent.mkdir(parents=True)
+    receipt.write_text("{}\n")
+    slot = manifest["slots"][0]
+    slot["status"] = "running"
+    slot["launch_attempts"].append({
+        "completed_physical_trial": False,
+        "evidence": {
+            "run_dir": str(run_dir),
+            "recording_receipt": str(receipt),
+        },
+    })
+    assert module.reconcile_completed_launches(manifest)
+    assert slot["status"] == "completed"
+    assert slot["force_limit_exceeded"] is False
+    assert slot["smooth_insertion"] is True
+    assert slot["launch_attempts"][0]["completed_physical_trial"] is True

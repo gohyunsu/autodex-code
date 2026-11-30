@@ -117,8 +117,32 @@ def reconcile_pending_candidate_policy(manifest: dict) -> bool:
 
 
 def _latest_attempt(run_dir: Path) -> Path | None:
-    attempts = sorted(path for path in run_dir.glob("attempt_*") if path.is_dir())
-    return attempts[-1] if attempts else None
+    # Session artifacts live below ``_pipeline_runs/<tag>``, while AutoDex's
+    # episode store places ``attempt_<uuid>`` beside ``_pipeline_runs``.  The
+    # first campaign implementation searched inside the session directory,
+    # so a physically completed run was not credited and the same slot was
+    # launched again.  Bind an attempt by its immutable ``session_run`` path.
+    direct = sorted(
+        path for path in run_dir.glob("attempt_*") if path.is_dir())
+    if direct:
+        return direct[-1]
+    object_root = run_dir.parent.parent
+    matches = []
+    expected = run_dir.resolve()
+    for result_path in object_root.glob("attempt_*/result.json"):
+        result = _read_json(result_path)
+        if not result or not result.get("session_run"):
+            continue
+        session = Path(result["session_run"]).expanduser()
+        session_dir = session.parent if session.name == "session_run.json" else session
+        try:
+            same_run = session_dir.resolve() == expected
+        except OSError:
+            same_run = False
+        if same_run:
+            matches.append((float(result.get("last_event_at_s", 0.)),
+                            result_path.parent))
+    return max(matches)[1] if matches else None
 
 
 def _read_json(path: Path) -> dict | None:
@@ -158,6 +182,43 @@ def collect_slot_evidence(run_dir: Path, receipt_dir: Path) -> dict:
         "checkpoint_images": checkpoints,
         "manual_task_labels": None,
     }
+
+
+def reconcile_completed_launches(manifest: dict) -> bool:
+    """Credit completed physical trials after an interrupted runner.
+
+    Evidence is recalculated from disk rather than trusting the orchestration
+    row cached before the corrected attempt lookup existed.  This changes only
+    campaign bookkeeping; it never relabels task success and never commands a
+    robot.
+    """
+    changed = False
+    for slot in manifest["slots"]:
+        if slot["status"] == "completed":
+            continue
+        for launch in reversed(slot.get("launch_attempts", ())):
+            previous = launch.get("evidence", {})
+            run_dir_value = previous.get("run_dir")
+            receipt_value = previous.get("recording_receipt")
+            if not run_dir_value or not receipt_value:
+                continue
+            evidence = collect_slot_evidence(
+                Path(run_dir_value), Path(receipt_value).parent)
+            launch["evidence"] = evidence
+            completed = bool(
+                evidence["force_quality_path"] is not None and
+                evidence["action_loop_result"] is not None)
+            launch["completed_physical_trial"] = completed
+            if not completed:
+                continue
+            slot["status"] = "completed"
+            slot["force_limit_exceeded"] = evidence[
+                "force_limit_exceeded"]
+            slot["smooth_insertion"] = evidence["smooth_insertion"]
+            slot["evidence"] = evidence
+            changed = True
+            break
+    return changed
 
 
 def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
@@ -273,6 +334,9 @@ def main(argv=None) -> int:
         if manifest.get("schema") != SCHEMA or len(manifest.get("slots", ())) != 81:
             raise ValueError("invalid 81-trial campaign manifest")
         if reconcile_pending_candidate_policy(manifest):
+            manifest["updated_at_s"] = time.time()
+            _atomic_json(manifest_path, manifest)
+        if reconcile_completed_launches(manifest):
             manifest["updated_at_s"] = time.time()
             _atomic_json(manifest_path, manifest)
         if args.mode == "status":
