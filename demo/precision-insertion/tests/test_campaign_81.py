@@ -26,6 +26,16 @@ def _campaign_module():
     return module
 
 
+def _grid_preflight_module():
+    spec = spec_from_file_location(
+        "precision_campaign_grid_preflight",
+        DEMO / "preflight_upright_campaign_grid.py")
+    module = module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_campaign_finishes_position_before_advancing():
     module = _campaign_module()
     slots = module.build_slots(.4, -.3, .1)
@@ -80,6 +90,30 @@ def test_upright_campaign_reuses_exact_matching_completed_slots(tmp_path):
     assert manifest["slots"][1]["force_limit_exceeded"] is True
     assert manifest["slots"][0]["imported_from"] == {
         "campaign_manifest": str(source_path), "source_slot_index": 0}
+
+
+def test_upright_grid_preflight_deduplicates_repeats(tmp_path):
+    campaign = _campaign_module()
+    preflight = _grid_preflight_module()
+    manifest = campaign.new_manifest(
+        tmp_path, center_x=.4, center_y=-.3, spacing_m=.1,
+        poses=campaign.UPRIGHT_POSES, campaign_tag="campaign27")
+    rows = preflight._grid_positions(manifest)
+    assert len(rows) == 9
+    assert [row["position_id"] for row in rows] == [
+        "r0c0", "r0c1", "r0c2", "r1c0", "r1c1", "r1c2",
+        "r2c0", "r2c1", "r2c2"]
+
+
+def test_upright_grid_preflight_excludes_every_other_candidate():
+    module = _grid_preflight_module()
+    catalog = {"candidates": [
+        {"key": ["table", "0", "000"], "eligible": True},
+        {"key": ["table", "0", "001"], "eligible": True},
+        {"key": ["table", "1", "000"], "eligible": False},
+    ]}
+    assert module._fixed_candidate_attempted(catalog, "table/0/001") == (
+        ("table", "0", "000"),)
 
 
 def test_candidate_policy_migration_preserves_completed_evidence(tmp_path):
