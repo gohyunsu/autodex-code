@@ -156,6 +156,7 @@ class CampaignKeyNormalizer:
     position_tolerance_m: float = .04
     orientation_tolerance_deg: float = 30.
     restoration_height_cm: int = 12
+    check_count: int = 0
     placement_count: int = 0
 
     @classmethod
@@ -198,7 +199,8 @@ class CampaignKeyNormalizer:
             pose_name=self.pose_name)
         root = Path(runner.output_dir) / "campaign_key_normalization"
         root.mkdir(exist_ok=True)
-        check = root / f"check_{self.placement_count:03d}.json"
+        check = root / f"check_{self.check_count:03d}.json"
+        self.check_count += 1
         accepted = (error["center_xy_error_m"] <= self.position_tolerance_m and
                     error["axis_error_deg"] <= self.orientation_tolerance_deg)
         _write(check, {
