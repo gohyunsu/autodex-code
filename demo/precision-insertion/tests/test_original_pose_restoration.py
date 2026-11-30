@@ -11,8 +11,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from precision_insertion.assets import AssetPaths  # noqa: E402
 from precision_insertion.config import select_mode  # noqa: E402
 from precision_insertion.original_pose_restoration import (  # noqa: E402
-    original_center_release_xy, plan_original_pose_restoration,
+    cylinder_rest_symmetry_variants, original_center_release_xy,
+    plan_original_pose_restoration,
 )
+from precision_insertion.analytic_gripper import KEY_END_EXCHANGE  # noqa: E402
 from autodex.utils.conversion import se32cart  # noqa: E402
 
 
@@ -33,6 +35,19 @@ def test_canonical_release_origin_preserves_original_cad_center(tmp_path):
     assert xy == pytest.approx((.28, -.08))
     assert np.asarray(xy) + (canonical[:3, :3] @ center)[:2] == pytest.approx(
         (.32, -.08))
+
+
+def test_cylinder_rest_variants_include_roll_and_identical_end_exchange():
+    rest = np.eye(4)
+    rest[:3, 3] = (.2, -.3, .04)
+    variants = cylinder_rest_symmetry_variants(rest)
+    assert len(variants) == 16
+    assert [(roll, exchanged) for roll, exchanged, _ in variants[:8]] == [
+        (45.0 * index, False) for index in range(8)]
+    assert [(roll, exchanged) for roll, exchanged, _ in variants[8:]] == [
+        (45.0 * index, True) for index in range(8)]
+    assert np.allclose(variants[0][2], rest)
+    assert np.allclose(variants[8][2], rest @ KEY_END_EXCHANGE)
 
 
 def test_restoration_requires_exposure_aligned_measured_joints(tmp_path):

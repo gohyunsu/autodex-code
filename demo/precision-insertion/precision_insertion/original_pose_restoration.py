@@ -17,6 +17,7 @@ from autodex.utils.conversion import cart2se3
 from autodex.utils.robot_config import INSPIRE_INIT
 
 from .analytic_gripper import (
+    KEY_END_EXCHANGE,
     analytic_franka_gripper_grasp_for_candidate,
     match_cylinder_tabletop_stem,
 )
@@ -38,6 +39,35 @@ from .repose_transition import (
 )
 from .table_surface import session_support_plane_robot
 from .world import build_trial_scene_from_session
+
+
+def cylinder_rest_symmetry_variants(
+        rest: np.ndarray) -> list[tuple[float, bool, np.ndarray]]:
+    """Enumerate exact D-infinity representatives of one cylinder rest pose.
+
+    Axial roll and exchange of the two identical ends leave this key's
+    physical geometry unchanged.  Both matter to the attached gripper goal:
+    end exchange moves the already-held end to the opposite representative
+    and can expose a reachable Franka IK branch without changing the desired
+    tabletop key pose.
+    """
+    base = validate_se3(rest, name="cylinder rest pose")
+    variants = []
+    for end_exchange in (False, True):
+        representative = (
+            base if not end_exchange else base @ KEY_END_EXCHANGE)
+        for index in range(8):
+            angle = 2.0 * math.pi * index / 8.0
+            rotation = np.eye(4, dtype=np.float64)
+            rotation[:3, :3] = np.asarray([
+                [math.cos(angle), -math.sin(angle), 0.0],
+                [math.sin(angle), math.cos(angle), 0.0],
+                [0.0, 0.0, 1.0],
+            ])
+            variants.append((
+                math.degrees(angle), end_exchange,
+                representative @ rotation))
+    return variants
 
 
 def original_center_release_xy(*, shared_root: Path, mode,
@@ -181,18 +211,9 @@ def plan_original_pose_restoration(
     # reorient a lying cylinder to upright: a single arbitrary CAD roll can
     # place the Franka wrist at a joint limit even though the physical target
     # is reachable through another symmetry-equivalent representative.
-    rest_variants = [(0.0, rest)]
+    rest_variants = [(0.0, False, rest)]
     if spec.is_parallel_gripper and mode.family == "cylinder":
-        rest_variants = []
-        for index in range(8):
-            angle = 2.0 * math.pi * index / 8.0
-            rotation = np.eye(4, dtype=np.float64)
-            rotation[:3, :3] = np.asarray([
-                [math.cos(angle), -math.sin(angle), 0.0],
-                [math.sin(angle), math.cos(angle), 0.0],
-                [0.0, 0.0, 1.0],
-            ])
-            rest_variants.append((math.degrees(angle), rest @ rotation))
+        rest_variants = cylinder_rest_symmetry_variants(rest)
 
     install_curobo_planner_compat()
     for row in rows:
@@ -230,7 +251,7 @@ def plan_original_pose_restoration(
         hold_q = next(iter(nominal_hold_poses(
             pickup.pregrasp_pose, pickup.grasp_pose).values()))
         for candidate_release_height_m in release_heights:
-            for roll_deg, candidate_rest in rest_variants:
+            for roll_deg, end_exchange, candidate_rest in rest_variants:
                 held = plan_repose_held_chain(
                     planner=planner, pickup_plan=pickup, trial_scene=scene,
                     shared_root=shared_root, calibration=calibration, mode=mode,
@@ -246,6 +267,7 @@ def plan_original_pose_restoration(
                     **seed,
                     "release_height_m": candidate_release_height_m,
                     "target_symmetry_roll_deg": roll_deg,
+                    "target_end_exchange": end_exchange,
                     "status": held.status,
                     "planner_queries": [
                         dict(query) for query in getattr(
@@ -267,6 +289,7 @@ def plan_original_pose_restoration(
                     selected = dict(seed)
                     selected["release_height_m"] = candidate_release_height_m
                     selected["target_symmetry_roll_deg"] = roll_deg
+                    selected["target_end_exchange"] = end_exchange
                     return result(
                         "nominal_reset_preflight_pass_drop_unobserved",
                         selected, pickup, held, release,
