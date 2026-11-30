@@ -508,7 +508,13 @@ class StockSuccessfulKeyExtraction:
             phase = "withdraw_key"
             with timed("trial.extraction.socket_axis_withdraw", phase="trial",
                        kind="motion", attempt_id=attempt.attempt_id):
-                follow("axis_withdrawal", hand_q=float(grasp_q[0]))
+                # Keep the shallow exposed-key pinch loaded while it clears
+                # the bore.  The commissioned 0.6x carry rate pulled this
+                # 60 mm segment in 5.6 s and the smooth cylinder slipped back
+                # into the socket; the same saved path at 0.2x extracted it.
+                # Once clear, the ordinary held-transfer cap applies again.
+                follow("axis_withdrawal", hand_q=float(grasp_q[0]),
+                       speed=.20)
             phase = "return_key_to_table"
             with timed("trial.extraction.return_table", phase="trial",
                        kind="motion", attempt_id=attempt.attempt_id):
