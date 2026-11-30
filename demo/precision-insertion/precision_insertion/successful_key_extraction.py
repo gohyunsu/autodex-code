@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 from pathlib import Path
 import time
 import copy
@@ -363,13 +364,18 @@ class StockSuccessfulKeyExtraction:
     """One-use post-success extractor sharing the session FR3 executor."""
 
     def __init__(self, *, executor, planner, read_state,
-                 path_limits: PathAuditLimits):
+                 path_limits: PathAuditLimits,
+                 drop_bottom_clearance_m: float = .080):
         if not is_demo_completion_checked_executor(executor):
             raise TypeError("successful extraction needs the session FR3 executor")
         self.executor = executor
         self.planner = planner
         self.read_state = read_state
         self.path_limits = path_limits
+        self.drop_bottom_clearance_m = float(drop_bottom_clearance_m)
+        if (not math.isfinite(self.drop_bottom_clearance_m) or
+                self.drop_bottom_clearance_m <= 0):
+            raise ValueError("extraction drop clearance must be positive")
         self._prepared: _PreparedExtraction | None = None
 
     def prepare(self, *, runner, release_plan_path: Path) -> Path:
@@ -414,7 +420,8 @@ class StockSuccessfulKeyExtraction:
         with timed("trial.extraction.radial_plan", phase="trial",
                    kind="planning", attempt_id=attempt.attempt_id):
             report_path, paths = _plan(
-                folder, withdrawal_travel_m=.060, planner=self.planner)
+                folder, withdrawal_travel_m=.060, planner=self.planner,
+                drop_bottom_clearance_m=self.drop_bottom_clearance_m)
         report_sha256 = _sha(report_path)
         output = report_path.parent / "execution.json"
         started = report_path.parent / "execution_started.json"

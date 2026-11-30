@@ -593,7 +593,10 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
                         successful_extraction = StockSuccessfulKeyExtraction(
                             executor=core.executor, planner=core.planner,
                             read_state=core.read_state,
-                            path_limits=release_limits)
+                            path_limits=release_limits,
+                            drop_bottom_clearance_m=float(os.environ.get(
+                                "PRECISION_EXTRACTION_DROP_CLEARANCE_M",
+                                ".080")))
                     release_kwargs = {
                         "executor": core.executor,
                         "planner": core.planner,

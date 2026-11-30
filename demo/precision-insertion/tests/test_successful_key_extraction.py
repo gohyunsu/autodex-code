@@ -65,7 +65,8 @@ def test_extraction_regrasps_withdraws_returns_releases_and_clears(
     radial_report.write_text("{}", encoding="utf-8")
     monkeypatch.setattr(
         seated_recovery, "_plan",
-        lambda attempt, withdrawal_travel_m, planner: (radial_report, paths))
+        lambda attempt, withdrawal_travel_m, planner,
+        drop_bottom_clearance_m: (radial_report, paths))
 
     state = SimpleNamespace(to_record=lambda: {"measured": True})
     clear = SimpleNamespace(
@@ -137,7 +138,8 @@ def test_extraction_returns_open_to_clear_without_withdrawing_on_empty_close(
     radial_report.write_text("{}", encoding="utf-8")
     monkeypatch.setattr(
         seated_recovery, "_plan",
-        lambda attempt, withdrawal_travel_m, planner: (radial_report, paths))
+        lambda attempt, withdrawal_travel_m, planner,
+        drop_bottom_clearance_m: (radial_report, paths))
     runner = SimpleNamespace(
         active_attempt=SimpleNamespace(
             attempt_id="attempt_1", candidate_id="table/0/1"),

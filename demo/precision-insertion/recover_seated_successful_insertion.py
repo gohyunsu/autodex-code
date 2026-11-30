@@ -171,6 +171,7 @@ def _context(attempt: Path):
 def _plan(
     attempt: Path, *, withdrawal_travel_m: float, planner=None,
     drop_xy_robot_m: tuple[float, float] | None = None,
+    drop_bottom_clearance_m: float = .080,
 ) -> tuple[Path, dict[str, np.ndarray]]:
     from autodex.utils.robot_config import FR3_CLEAR_VIEW
     from autodex.utils.tabletop_geometry import table_surface_z
@@ -192,6 +193,10 @@ def _plan(
     withdrawal = float(withdrawal_travel_m)
     if not np.isfinite(withdrawal) or withdrawal <= 0.05:
         raise ValueError("withdrawal must pull the 50 mm seated tip fully clear")
+    requested_drop_clearance = float(drop_bottom_clearance_m)
+    if (not np.isfinite(requested_drop_clearance) or
+            requested_drop_clearance <= 0):
+        raise ValueError("drop bottom clearance must be positive and finite")
     ctx = _context(attempt)
     spec = end_effector_spec("robotiq_2f85")
     # The standalone recovery command owns an offline planner.  The live
@@ -306,7 +311,7 @@ def _plan(
                 ctx["shared_root"], ctx["mode"]).raw_mesh(
                     ctx["mode"].key_object))
             rotated = key_mesh.vertices @ drop_key[:3, :3].T
-            drop_bottom_clearance_m = .080
+            drop_bottom_clearance_m = requested_drop_clearance
             drop_key[2, 3] = (
                 table_surface_z(ctx["calibration"].board) +
                 drop_bottom_clearance_m - float(rotated[:, 2].min()))
@@ -577,6 +582,11 @@ def main() -> int:
         help=("release above this robot-frame tabletop XY instead of the "
               "saved episode's original key XY"),
     )
+    parser.add_argument(
+        "--drop-bottom-clearance-m", type=float, default=.080,
+        help=("key-bottom clearance above the measured table at release; "
+              "the campaign uses 0.020 m to prevent bounce-out"),
+    )
     args = parser.parse_args()
     os.environ.setdefault("PRECISION_END_EFFECTOR", "robotiq_2f85")
     attempt = args.attempt_dir.expanduser().resolve()
@@ -595,7 +605,8 @@ def main() -> int:
         report, paths = _plan(
             attempt, withdrawal_travel_m=args.withdrawal_travel_m,
             drop_xy_robot_m=(None if args.drop_xy_robot_m is None else
-                             tuple(args.drop_xy_robot_m)))
+                             tuple(args.drop_xy_robot_m)),
+            drop_bottom_clearance_m=args.drop_bottom_clearance_m)
         print(f"[seated extraction] complete plan: {report}", flush=True)
     if args.execute:
         output = _execute(
