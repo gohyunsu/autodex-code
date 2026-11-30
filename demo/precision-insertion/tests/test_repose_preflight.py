@@ -240,8 +240,10 @@ def test_positive_release_height_uses_audited_direct_path_when_descent_fails(
     assert result.status == "sampled_held_path_pass_release_unplanned", (
         result.sampled_held_path_audit["failures"])
     assert result.sampled_held_path_audit["sampled_clear"] is True
-    assert np.array_equal(result.descent_trajectory[0],
-                          result.descent_trajectory[1])
+    assert np.array_equal(result.transfer_trajectory[-1],
+                          result.descent_trajectory[0])
+    assert not np.array_equal(result.descent_trajectory[0],
+                              result.descent_trajectory[-1])
     assert [call[0] for call in planner.calls] == [
         "lift", "transfer", "descent", "transfer"]
     assert result.planner_query_records[-1]["stage"] == (
