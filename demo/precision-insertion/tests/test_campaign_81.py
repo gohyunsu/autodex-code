@@ -186,7 +186,7 @@ def test_historical_launch_failures_do_not_exhaust_new_resume(tmp_path,
     monkeypatch.setattr(module, "run_slot", fake_run)
     assert module.main([
         "resume", "--campaign-root", str(root),
-        "--max-launch-retries", "2"]) == 2
+        "--max-launch-retries", "2", "--no-archive-between-trials"]) == 2
     assert calls == [0, 0]
     saved = json.loads((root / "campaign.json").read_text())
     assert len(saved["slots"][0]["launch_attempts"]) == 21
@@ -207,3 +207,26 @@ def test_reconcile_refreshes_legacy_completed_slot_from_disk(tmp_path):
     assert module.reconcile_completed_launches(manifest)
     assert slot["status"] == "pending"
     assert "evidence" not in slot
+
+
+def test_completed_trial_archive_is_retried_before_new_motion(tmp_path,
+                                                              monkeypatch):
+    module = _campaign_module()
+    manifest = module.new_manifest(
+        tmp_path, center_x=.4, center_y=-.3, spacing_m=.1)
+    slot = manifest["slots"][0]
+    slot["status"] = "completed"
+    slot["launch_attempts"] = [{
+        "completed_physical_trial": True,
+        "execution_contract": {"post_trial_archive_required": True},
+        "evidence": {"recording_receipt": str(tmp_path / "receipt.json")},
+        "post_trial_archive": {"status": "archive_error_source_preserved"},
+    }]
+    monkeypatch.setattr(module, "archive_recording_after_trial", lambda *_: {
+        "status": module.ARCHIVE_SUCCESS,
+    })
+    changed, failures = module.reconcile_required_archives(
+        manifest, tmp_path / "nas")
+    assert changed and not failures
+    assert slot["launch_attempts"][0]["post_trial_archive"]["status"] == (
+        module.ARCHIVE_SUCCESS)

@@ -30,6 +30,7 @@ POSES = (("upright", "table/0/001"),
          ("lying_x", "table/1/000"),
          ("lying_y", "table/1/000"))
 POSE_CANDIDATES = dict(POSES)
+ARCHIVE_SUCCESS = "archived_verified_source_deleted"
 
 
 def _atomic_json(path: Path, payload: dict) -> None:
@@ -416,6 +417,92 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
     return result
 
 
+def archive_recording_after_trial(receipt_path: Path, nas_root: Path) -> dict:
+    """Archive only after live execution exits, then reclaim capture4 space."""
+    started = time.time()
+    try:
+        receipt = _read_json(receipt_path)
+        if receipt is None:
+            raise FileNotFoundError(receipt_path)
+        remote = str(receipt.get("remote_directory", ""))
+        relative = Path(remote).relative_to(
+            "/home/capture4/precision_insertion_capture4_20261027/recordings")
+        if len(relative.parts) != 2:
+            raise ValueError("capture4 receipt path must be YYYYMMDD/run_id")
+        day, run_id = relative.parts
+        destination = (nas_root / "runs/zerodex_capture4" /
+                       day[:4] / day[4:6] / day[6:8] / run_id)
+        cleanup = _read_json(destination / "source_cleanup.json")
+        if (cleanup is not None and cleanup.get("source_deleted") is True and
+                cleanup.get("remote_source") == remote):
+            return {
+                "status": ARCHIVE_SUCCESS,
+                "destination": str(destination),
+                "receipt": str(receipt_path),
+                "started_at_s": started,
+                "completed_at_s": time.time(),
+                "recovered_existing_audit": True,
+            }
+        command = [
+            sys.executable, str(HERE / "upload_zerodex_recording.py"),
+            "--receipt", str(receipt_path),
+            "--nas-root", str(nas_root),
+            "--delete-source-after-verify",
+        ]
+        completed = subprocess.run(
+            command, cwd=REPO, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT)
+        if completed.returncode != 0:
+            raise RuntimeError(
+                f"post-trial archive exited {completed.returncode}: "
+                f"{completed.stdout[-4000:]}")
+        cleanup = _read_json(destination / "source_cleanup.json")
+        if (cleanup is None or cleanup.get("source_deleted") is not True):
+            raise RuntimeError("post-trial archive lacks verified cleanup audit")
+        return {
+            "status": ARCHIVE_SUCCESS,
+            "destination": str(destination),
+            "receipt": str(receipt_path),
+            "started_at_s": started,
+            "completed_at_s": time.time(),
+            "uploader_output": completed.stdout.strip(),
+        }
+    except Exception as exc:
+        return {
+            "status": "archive_error_source_preserved",
+            "receipt": str(receipt_path),
+            "started_at_s": started,
+            "completed_at_s": time.time(),
+            "error_type": type(exc).__name__,
+            "error": str(exc),
+        }
+
+
+def reconcile_required_archives(manifest: dict, nas_root: Path) -> tuple[bool, list]:
+    """Retry interrupted post-trial archives before the next physical slot."""
+    changed = False
+    failures = []
+    for slot in manifest["slots"]:
+        if slot.get("status") != "completed":
+            continue
+        launch = next((row for row in reversed(slot.get("launch_attempts", ()))
+                       if row.get("completed_physical_trial") is True), None)
+        if launch is None:
+            continue
+        contract = launch.get("execution_contract", {})
+        if contract.get("post_trial_archive_required") is not True:
+            continue
+        if launch.get("post_trial_archive", {}).get("status") == ARCHIVE_SUCCESS:
+            continue
+        receipt = launch.get("evidence", {}).get("recording_receipt")
+        outcome = archive_recording_after_trial(Path(receipt or ""), nas_root)
+        launch["post_trial_archive"] = outcome
+        changed = True
+        if outcome["status"] != ARCHIVE_SUCCESS:
+            failures.append({"slot_index": slot["slot_index"], **outcome})
+    return changed, failures
+
+
 def summarize(manifest: dict) -> dict:
     slots = manifest["slots"]
     completed = [slot for slot in slots if slot["status"] == "completed"]
@@ -464,6 +551,10 @@ def _slot_verification(slot: dict) -> dict:
             contract.get("fresh_socket_session") is True and
             contract.get("fixed_candidate") == slot.get("candidate_id") and
             not str(contract.get("live_write_root", "")).startswith("/mnt/"))
+        if contract.get("post_trial_archive_required") is True:
+            checks["post_trial_archive_verified"] = (
+                launch.get("post_trial_archive", {}).get("status") ==
+                ARCHIVE_SUCCESS)
     return {
         "slot_index": slot["slot_index"],
         "position_id": slot["position_id"],
@@ -557,6 +648,14 @@ def main(argv=None) -> int:
         help=("maximum launch failures for one slot in this invocation; "
               "historical failures never prevent resume"))
     parser.add_argument(
+        "--archive-between-trials", action=argparse.BooleanOptionalAction,
+        default=True,
+        help=("after each live trial exits, archive/checksum its capture4 "
+              "recording and reclaim only that verified source"))
+    parser.add_argument(
+        "--nas-root", type=Path,
+        default=Path("/mnt/paradex2/hyunsu/precision_insertion"))
+    parser.add_argument(
         "--stop-after-completed", type=int,
         help="commissioning/resume aid: return after this many new slots")
     args = parser.parse_args(argv)
@@ -593,6 +692,18 @@ def main(argv=None) -> int:
             write_aggregate_report(manifest, root)
             print(json.dumps(summarize(manifest), indent=2))
             return 0
+        archive_changed, archive_failures = reconcile_required_archives(
+            manifest, args.nas_root.expanduser().resolve())
+        if archive_changed:
+            manifest["updated_at_s"] = time.time()
+            _atomic_json(manifest_path, manifest)
+            write_aggregate_report(manifest, root)
+        if archive_failures:
+            manifest["status"] = "needs_attention"
+            manifest["archive_failures"] = archive_failures
+            manifest["updated_at_s"] = time.time()
+            _atomic_json(manifest_path, manifest)
+            return 3
         # A killed runner leaves only orchestration state; its next launch
         # freshly observes/normalizes the key and remeasures the socket.
         newly_completed = 0
@@ -611,6 +722,12 @@ def main(argv=None) -> int:
                 _atomic_json(manifest_path, manifest)
                 result = run_slot(slot, root, system_profile=args.system_profile)
                 launches_this_invocation += 1
+                result.setdefault("execution_contract", {})[
+                    "post_trial_archive_required"] = args.archive_between_trials
+                if result["completed_physical_trial"] and args.archive_between_trials:
+                    result["post_trial_archive"] = archive_recording_after_trial(
+                        Path(result["evidence"]["recording_receipt"]),
+                        args.nas_root.expanduser().resolve())
                 slot["launch_attempts"].append(result)
                 if result["completed_physical_trial"]:
                     slot["status"] = "completed"
@@ -619,6 +736,19 @@ def main(argv=None) -> int:
                         "force_limit_exceeded"]
                     slot["smooth_insertion"] = force["smooth_insertion"]
                     slot["evidence"] = force
+                    if (args.archive_between_trials and
+                            result.get("post_trial_archive", {}).get("status") !=
+                            ARCHIVE_SUCCESS):
+                        slot["status"] = "completed"
+                        manifest["status"] = "needs_attention"
+                        manifest["archive_failures"] = [{
+                            "slot_index": slot["slot_index"],
+                            **result.get("post_trial_archive", {}),
+                        }]
+                        manifest["updated_at_s"] = time.time()
+                        _atomic_json(manifest_path, manifest)
+                        write_aggregate_report(manifest, root)
+                        return 3
                     break
                 slot["status"] = "pending"
                 manifest["updated_at_s"] = time.time()

@@ -8,6 +8,7 @@ uploader, so NAS transfer cannot delay camera, perception or robot control.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -16,6 +17,10 @@ import shutil
 import subprocess
 
 from precision_insertion.project_layout import nas_project_root
+
+
+CAPTURE4_RECORDING_ROOT = Path(
+    "/home/capture4/precision_insertion_capture4_20261027/recordings")
 
 
 def _sha256(path: Path) -> str:
@@ -63,20 +68,76 @@ def recording_entries(recording: dict) -> list[dict]:
     raise ValueError("finished run has no recorded video")
 
 
-def upload(receipt_path: Path, nas_root: Path, *, ssh_port: int = 77) -> Path:
+def recording_day_and_id(receipt: dict) -> tuple[str, str]:
+    """Validate and resolve one managed capture4 recording directory."""
+    remote = Path(str(receipt.get("remote_directory", "")))
+    try:
+        relative = remote.relative_to(CAPTURE4_RECORDING_ROOT)
+    except ValueError as exc:
+        raise ValueError("recording directory is outside capture4 root") from exc
+    if len(relative.parts) != 2:
+        raise ValueError("recording directory must be YYYYMMDD/run_id")
+    day, remote_id = relative.parts
+    run_id = str(receipt.get("run_id", ""))
+    if (not re.fullmatch(r"\d{8}", day) or remote_id != run_id or
+            not re.fullmatch(r"[A-Za-z0-9_-]+", run_id) or len(run_id) < 8):
+        raise ValueError("recording receipt has an invalid day or run ID")
+    return day, run_id
+
+
+def _whole_directory_checksum_clean(receipt: dict, destination: Path, *,
+                                    ssh_port: int) -> None:
+    source = (f"{receipt['remote_host']}:"
+              f"{receipt['remote_directory'].rstrip('/')}/")
+    compared = subprocess.run(
+        ["rsync", "-a", "--checksum", "--dry-run", "--no-owner",
+         "--no-group", "--no-perms", "--omit-dir-times",
+         "--itemize-changes", "-e",
+         f"ssh -p {ssh_port} -o BatchMode=yes", source,
+         str(destination) + "/"],
+        check=True, text=True, stdout=subprocess.PIPE)
+    differences = [line for line in compared.stdout.splitlines() if line.strip()]
+    if differences:
+        raise RuntimeError(
+            "whole-directory checksum still differs:\n" +
+            "\n".join(differences[:20]))
+
+
+def _delete_verified_source(receipt: dict, destination: Path, *,
+                            ssh_port: int) -> Path:
+    _whole_directory_checksum_clean(receipt, destination, ssh_port=ssh_port)
+    remote_host = str(receipt["remote_host"])
+    remote_directory = str(receipt["remote_directory"])
+    subprocess.run(
+        ["ssh", "-p", str(ssh_port), "-o", "BatchMode=yes", remote_host,
+         "rm", "-rf", "--", remote_directory], check=True)
+    exists = subprocess.run(
+        ["ssh", "-p", str(ssh_port), "-o", "BatchMode=yes", remote_host,
+         "test", "-d", remote_directory])
+    if exists.returncode == 0:
+        raise RuntimeError("verified capture4 source still exists after cleanup")
+    audit = destination / "source_cleanup.json"
+    audit.write_text(json.dumps({
+        "schema": "precision_insertion_capture4_source_cleanup_v1",
+        "completed_utc": datetime.now(timezone.utc).isoformat(),
+        "remote_source": remote_directory,
+        "verification": (
+            "receipt_video_sha256_and_whole_directory_rsync_checksum"),
+        "source_deleted": True,
+    }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return audit
+
+
+def upload(receipt_path: Path, nas_root: Path, *, ssh_port: int = 77,
+           delete_source_after_verify: bool = False) -> Path:
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     if receipt.get("schema") != "precision_insertion_zerodex_recording_receipt_v1":
         raise ValueError("not a capture4 recording receipt")
-    run_id = receipt["run_id"]
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id) or len(run_id) < 8:
-        raise ValueError("invalid run ID")
+    day, run_id = recording_day_and_id(receipt)
     recording = receipt.get("recording")
     if not isinstance(recording, dict):
         raise ValueError("finished run has no recording manifest")
     entries = recording_entries(recording)
-    day = run_id[:8]
-    if not re.fullmatch(r"\d{8}", day):
-        raise ValueError("run ID does not begin with YYYYMMDD")
     destination = (nas_root.expanduser().resolve() / "runs" /
                    "zerodex_capture4" / day[:4] / day[4:6] /
                    day[6:8] / run_id)
@@ -84,7 +145,7 @@ def upload(receipt_path: Path, nas_root: Path, *, ssh_port: int = 77) -> Path:
     source = (f"{receipt['remote_host']}:"
               f"{receipt['remote_directory'].rstrip('/')}/")
     subprocess.run(
-        ["rsync", "-a", "--no-owner", "--no-group", "--no-perms",
+        ["rsync", "-a", "--partial", "--no-owner", "--no-group", "--no-perms",
          "-e", f"ssh -p {ssh_port} -o BatchMode=yes",
          source, str(destination) + "/"], check=True)
     for entry in entries:
@@ -96,6 +157,7 @@ def upload(receipt_path: Path, nas_root: Path, *, ssh_port: int = 77) -> Path:
     summary = {
         "schema": "precision_insertion_zerodex_nas_run_v1",
         "run_id": run_id, "rig": "zerodex_capture4",
+        "remote_source": receipt["remote_directory"],
         "recordings": [{
             "camera_id": entry["camera_id"],
             "path": str((destination / entry["relative_path"]).relative_to(
@@ -109,6 +171,10 @@ def upload(receipt_path: Path, nas_root: Path, *, ssh_port: int = 77) -> Path:
     (destination / "run_manifest.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True) + "\n",
         encoding="utf-8")
+    if delete_source_after_verify:
+        _delete_verified_source(
+            receipt, destination, ssh_port=ssh_port)
+    subprocess.run(["chmod", "-R", "a+rwX", str(destination)], check=True)
     return destination
 
 
@@ -118,8 +184,14 @@ def main() -> None:
     parser.add_argument("--nas-root", type=Path,
                         default=nas_project_root())
     parser.add_argument("--ssh-port", type=int, default=77)
+    parser.add_argument(
+        "--delete-source-after-verify", action="store_true",
+        help=("after receipt hashes and a whole-directory checksum pass, "
+              "remove only this capture4 recording directory"))
     args = parser.parse_args()
-    print(upload(args.receipt, args.nas_root, ssh_port=args.ssh_port))
+    print(upload(
+        args.receipt, args.nas_root, ssh_port=args.ssh_port,
+        delete_source_after_verify=args.delete_source_after_verify))
 
 
 if __name__ == "__main__":

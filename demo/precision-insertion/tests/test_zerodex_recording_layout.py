@@ -73,6 +73,19 @@ def test_post_run_uploader_rejects_incomplete_all_view_manifest():
         _upload_module().recording_entries(recording)
 
 
+def test_campaign_run_id_uses_remote_directory_day():
+    module = _upload_module()
+    day, run_id = module.recording_day_and_id({
+        "run_id": "campaign81_s003_r0c0_lying_x_n1_20261130_160000",
+        "remote_directory": (
+            "/home/capture4/precision_insertion_capture4_20261027/"
+            "recordings/20261130/"
+            "campaign81_s003_r0c0_lying_x_n1_20261130_160000"),
+    })
+    assert day == "20261130"
+    assert run_id.startswith("campaign81_s003")
+
+
 def test_all_view_recording_spans_first_motion_to_final_capture(
         tmp_path, monkeypatch):
     module = _module()
