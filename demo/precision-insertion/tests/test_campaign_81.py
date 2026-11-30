@@ -89,7 +89,33 @@ def test_upright_campaign_reuses_exact_matching_completed_slots(tmp_path):
         ["completed", "completed", "completed", "pending"])
     assert manifest["slots"][1]["force_limit_exceeded"] is True
     assert manifest["slots"][0]["imported_from"] == {
-        "campaign_manifest": str(source_path), "source_slot_index": 0}
+        "campaign_manifest": str(source_path), "source_slot_index": 0,
+        "source_position_id": "r0c0"}
+
+
+def test_upright_campaign_reuses_same_metric_target_after_grid_translation(
+        tmp_path):
+    module = _campaign_module()
+    source = module.new_manifest(
+        tmp_path / "source", center_x=.386, center_y=-.34, spacing_m=.1)
+    # Provisional r0c0 is (.286, -.44).
+    for index in range(3):
+        source["slots"][index].update({
+            "status": "completed",
+            "evidence": {"attempt_dir": f"attempt_{index}"},
+        })
+    # After translating the grid left, the same metric target is final r0c2.
+    target = module.new_manifest(
+        tmp_path / "target", center_x=.186, center_y=-.34, spacing_m=.1,
+        poses=module.UPRIGHT_POSES, campaign_tag="campaign27")
+    source_path = tmp_path / "source" / "campaign.json"
+    assert module.import_completed_slots(
+        target, source, source_path=source_path) == 3
+    imported = target["slots"][6:9]
+    assert all(row["status"] == "completed" for row in imported)
+    assert all(row["position_id"] == "r0c2" for row in imported)
+    assert all(row["imported_from"]["source_position_id"] == "r0c0"
+               for row in imported)
 
 
 def test_upright_grid_preflight_deduplicates_repeats(tmp_path):

@@ -142,19 +142,29 @@ def import_completed_slots(manifest: dict, source: dict, *,
     grid identity, pose, repeat, metric target and fixed candidate are exactly
     the same as the new campaign contract.
     """
-    source_slots = {
-        (row.get("position_id"), row.get("pose_name"), row.get("repeat")): row
-        for row in source.get("slots", ()) if row.get("status") == "completed"
-    }
+    # A grid can be translated after an IK audit.  In that case a physical
+    # target which was r0c0 in the provisional grid may be r0c2 in the final
+    # grid.  The cell label is only ordering metadata; the metric target,
+    # pose, repeat and commissioned grasp define whether evidence is reusable.
+    def evidence_key(row: dict):
+        xy = row.get("target_center_xy_robot_m")
+        if not isinstance(xy, list) or len(xy) != 2:
+            return None
+        return (row.get("pose_name"), row.get("repeat"),
+                row.get("candidate_id"), tuple(xy))
+
+    source_slots = {}
+    for row in source.get("slots", ()):
+        if row.get("status") != "completed":
+            continue
+        key = evidence_key(row)
+        if key is not None:
+            source_slots[key] = row
     imported = 0
     for slot in manifest["slots"]:
-        key = (slot["position_id"], slot["pose_name"], slot["repeat"])
+        key = evidence_key(slot)
         old = source_slots.get(key)
         if old is None:
-            continue
-        if (old.get("candidate_id") != slot["candidate_id"] or
-                old.get("target_center_xy_robot_m") !=
-                slot["target_center_xy_robot_m"]):
             continue
         for name in ("launch_attempts", "force_limit_exceeded",
                      "smooth_insertion", "evidence"):
@@ -164,6 +174,7 @@ def import_completed_slots(manifest: dict, source: dict, *,
         slot["imported_from"] = {
             "campaign_manifest": str(source_path),
             "source_slot_index": old.get("slot_index"),
+            "source_position_id": old.get("position_id"),
         }
         imported += 1
     if imported:
