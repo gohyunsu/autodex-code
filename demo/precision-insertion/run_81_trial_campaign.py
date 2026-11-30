@@ -351,6 +351,11 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
         "PRECISION_END_EFFECTOR": "robotiq_2f85",
         "PRECISION_GAP_MM": "5",
         "PRECISION_SKIP_LABELING": "1",
+        # The dedicated capture4 daemon is currently idle between trials
+        # (READY, controller=None).  Each campaign invocation therefore owns
+        # and arms the four-camera stream for its session instead of assuming
+        # that a separate teleoperation controller is still running.
+        "PRECISION_ATTACH_CAMERAS": "0",
         # The current capture4 cylinder track is retained as episode evidence,
         # but its heavily occluded preinsert fit has not been commissioned for
         # actuation.  Run the repeatability campaign on the already validated
@@ -405,6 +410,7 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
             "vlm_labeling": "disabled",
             "force_limit_action": "release_and_continue",
             "fresh_socket_session": True,
+            "camera_stream_ownership": "per_trial_controller",
             "fixed_candidate": slot["candidate_id"],
             "campaign_target_pose": slot["pose_name"],
             "campaign_target_center_xy_robot_m":
