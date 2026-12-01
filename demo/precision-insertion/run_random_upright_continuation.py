@@ -19,6 +19,8 @@ import time
 
 import numpy as np
 
+from precision_insertion.campaign_replay import write_position_catalog
+
 
 HERE = Path(__file__).resolve().parent
 SCHEMA = "precision_insertion_zerodex_campaign_v2"
@@ -160,6 +162,11 @@ def main(argv=None) -> int:
     parser.add_argument("--seed", type=int, default=20261201)
     parser.add_argument("--max-positions", type=int, default=0,
                         help="0 keeps selecting positions until stopped")
+    parser.add_argument("--position-catalog", type=Path,
+                        help="refresh this 1 mm replay-position catalog")
+    parser.add_argument("--position-source-campaign", type=Path,
+                        action="append", default=[],
+                        help="fixed campaign included when refreshing catalog")
     args = parser.parse_args(argv)
 
     root = args.root.expanduser().resolve()
@@ -172,6 +179,16 @@ def main(argv=None) -> int:
     if state["seed"] != args.seed or state["bounds_xy_robot_m"] != bounds:
         raise ValueError("resume seed/bounds differ from saved continuation")
     atomic_json(state_path, state)
+
+    def refresh_position_catalog() -> None:
+        if args.position_catalog is None:
+            return
+        write_position_catalog(
+            args.position_catalog,
+            fixed_campaigns=args.position_source_campaign,
+            random_roots=[root], source_gap_mm=1)
+
+    refresh_position_catalog()
 
     while (args.max_positions == 0 or
            state["next_position_index"] < args.max_positions):
@@ -286,6 +303,7 @@ def main(argv=None) -> int:
         state["next_position_index"] = int(active["position_index"]) + 1
         state["active_campaign"] = None
         atomic_json(state_path, state)
+        refresh_position_catalog()
     return 0
 
 

@@ -14,6 +14,7 @@ RELOCATION_TARGET=/home/hyunsu/precision_insertion_project/runtime/socket_target
 ROBOT_CONFIG=/home/hyunsu/precision_insertion_project/runtime/active_shared_data/AutoDex/precision_insertion/zerodex_capture4/franka_runtime.json
 RELATION=/home/hyunsu/precision_insertion_project/runtime/grasp_relations/robotiq_2f85/precision_key_cylinder_r15_h80/table_1_000_physical_20261201.npz
 SKIP_FIXED_MARKER="$FIXED/SKIP_REMAINING_FIXED_POSITIONS"
+POSITION_CATALOG=/home/hyunsu/precision_insertion_project/campaigns/replay_positions/gap1_upright_executed_positions.json
 
 export PRECISION_ANALYTIC_GRASP_RELATION=$RELATION
 export PRECISION_SAVED_GRASP_UPRIGHT_ADAPTATION=top_down_pad
@@ -56,4 +57,6 @@ exec "$PY" "$ROOT/demo/precision-insertion/run_random_upright_continuation.py" \
   --socket-nominal-calibration "$NOMINAL" \
   --socket-relocation-target-calibration "$RELOCATION_TARGET" \
   --socket-relocation-threshold-mm 10 \
-  --socket-relocation-robot-config "$ROBOT_CONFIG"
+  --socket-relocation-robot-config "$ROBOT_CONFIG" \
+  --position-catalog "$POSITION_CATALOG" \
+  --position-source-campaign "$FIXED"
