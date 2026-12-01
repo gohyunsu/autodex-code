@@ -125,6 +125,9 @@ def _stop_recorder(*, host: str, port: str, remote_dir: Path,
 def run(mode: str) -> int:
     if mode not in ("--run", "--plan-only"):
         raise ValueError("expected --run or --plan-only")
+    recording_disabled = os.environ.get(
+        "PRECISION_DISABLE_VIDEO_RECORDING", "0").strip().lower() in {
+            "1", "true", "yes", "on"}
     receipt_root = Path(os.environ.get(
         "PRECISION_RECORDING_RECEIPT_ROOT",
         str(Path(os.environ["PRECISION_RUN_OUTPUT_ROOT"]) /
@@ -162,10 +165,21 @@ def run(mode: str) -> int:
     for marker in (trigger, ready_ack, stop_trigger):
         marker.unlink(missing_ok=True)
     local_pipeline_log.unlink(missing_ok=True)
-    env = {**os.environ, "PRECISION_RUN_TAG": run_tag,
-           "PRECISION_EXECUTION_READY_MARKER": str(trigger),
-           "PRECISION_RECORDING_READY_ACK": str(ready_ack),
-           "PRECISION_FINAL_CAPTURE_COMPLETED_MARKER": str(stop_trigger)}
+    env = {**os.environ, "PRECISION_RUN_TAG": run_tag}
+    if recording_disabled:
+        # Keep pose/correction/force/timing artifacts, but do not start the
+        # remote recorder or make the physical pipeline wait for its ACK.
+        for name in (
+                "PRECISION_EXECUTION_READY_MARKER",
+                "PRECISION_RECORDING_READY_ACK",
+                "PRECISION_FINAL_CAPTURE_COMPLETED_MARKER"):
+            env.pop(name, None)
+    else:
+        env.update({
+            "PRECISION_EXECUTION_READY_MARKER": str(trigger),
+            "PRECISION_RECORDING_READY_ACK": str(ready_ack),
+            "PRECISION_FINAL_CAPTURE_COMPLETED_MARKER": str(stop_trigger),
+        })
     code_commit = os.environ.get("PRECISION_CODE_COMMIT")
     if code_commit is None:
         result = subprocess.run(
@@ -199,7 +213,8 @@ def run(mode: str) -> int:
         output_thread.start()
         while True:
             status = pipeline.poll()
-            if not recorder_was_started and trigger.is_file():
+            if (not recording_disabled and not recorder_was_started and
+                    trigger.is_file()):
                 recording_trigger = json.loads(
                     trigger.read_text(encoding="utf-8"))
                 try:
@@ -288,7 +303,10 @@ def run(mode: str) -> int:
                                  if recorder_was_started else None),
             "started_unix_ns": start_ns, "ended_unix_ns": time.time_ns(),
             "recording_policy": (
+                "disabled_for_additional_random_positions"
+                if recording_disabled else
                 "after_planning_before_first_motion_until_final_capture_before_vlm"),
+            "video_recording_enabled": not recording_disabled,
             "recording_trigger": recording_trigger,
             "recording_started_unix_ns": recording_started_ns,
             "recording_stop_trigger": recording_stop_trigger,

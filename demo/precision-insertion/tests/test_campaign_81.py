@@ -291,7 +291,7 @@ def test_historical_launch_failures_do_not_exhaust_new_resume(tmp_path,
     cleanups = []
 
     def fake_run(slot, campaign_root, *, system_profile,
-                     endpoint_catalog=None):
+                     endpoint_catalog=None, record_video=True):
         calls.append(slot["slot_index"])
         return {"completed_physical_trial": False,
                 "evidence": {"recording_receipt": str(
@@ -393,3 +393,4 @@ def test_random_continuation_repeats_one_ik_position_three_times(tmp_path):
     assert all(slot["candidate_id"] == "table/0/000"
                for slot in record["slots"])
     assert record["socket_policy"].startswith("fresh_pretrial_measurement")
+    assert record["video_recording_policy"].startswith("disabled_for_additional")

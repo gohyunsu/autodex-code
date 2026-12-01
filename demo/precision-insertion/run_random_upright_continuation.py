@@ -70,6 +70,9 @@ def manifest(root: Path, *, position_index: int, sample_index: int,
         "poses": ["upright"],
         "repeats_per_pose": 3,
         "label_policy": "no_vlm_or_manual_labels_during_execution",
+        "video_recording_policy": (
+            "disabled_for_additional_random_positions; "
+            "pose_correction_force_timing_artifacts_retained"),
         "force_policy": (
             "force_limit_exceeded_recorded_separately_release_and_continue"),
         "socket_policy": (
@@ -202,6 +205,7 @@ def main(argv=None) -> int:
             "--system-profile", str(args.system_profile),
             "--endpoint-catalog", str(args.endpoint_catalog),
             "--no-archive-between-trials",
+            "--no-video-recording",
             "--socket-nominal-calibration", str(args.socket_nominal_calibration),
             "--socket-relocation-target-calibration",
             str(args.socket_relocation_target_calibration),

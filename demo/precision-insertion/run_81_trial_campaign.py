@@ -516,6 +516,7 @@ def reconcile_completed_launches(manifest: dict) -> bool:
 def run_slot(
     slot: dict, campaign_root: Path, *, system_profile: Path,
     endpoint_catalog: Path | None = None,
+    record_video: bool = True,
 ) -> dict:
     stamp = time.strftime("%Y%m%d_%H%M%S")
     campaign_tag = slot.get("campaign_tag", "campaign81")
@@ -558,6 +559,8 @@ def run_slot(
     if endpoint_catalog is not None:
         env["PRECISION_ENDPOINT_CATALOG"] = str(
             endpoint_catalog.expanduser().resolve())
+    env["PRECISION_DISABLE_VIDEO_RECORDING"] = (
+        "0" if record_video else "1")
     log_dir = campaign_root / "logs"
     log_dir.mkdir(exist_ok=True)
     log_path = log_dir / f"{tag}.log"
@@ -590,6 +593,9 @@ def run_slot(
             "campaign_target_center_xy_robot_m":
                 slot["target_center_xy_robot_m"],
             "live_write_root": str(run_root),
+            "video_recording": (
+                "enabled" if record_video else
+                "disabled_for_additional_random_positions"),
         },
     }
     result["completed_physical_trial"] = completed_physical_trial(
@@ -893,6 +899,11 @@ def main(argv=None) -> int:
         help=("after each live trial exits, archive/checksum its capture4 "
               "recording and reclaim only that verified source"))
     parser.add_argument(
+        "--video-recording", action=argparse.BooleanOptionalAction,
+        default=True,
+        help=("record all capture4 views for fixed campaign positions; use "
+              "--no-video-recording for additional random positions"))
+    parser.add_argument(
         "--nas-root", type=Path,
         default=Path("/mnt/paradex2/hyunsu/precision_insertion"))
     parser.add_argument(
@@ -1012,15 +1023,19 @@ def main(argv=None) -> int:
                 _atomic_json(manifest_path, manifest)
                 result = run_slot(
                     slot, root, system_profile=args.system_profile,
-                    endpoint_catalog=args.endpoint_catalog)
+                    endpoint_catalog=args.endpoint_catalog,
+                    record_video=args.video_recording)
                 launches_this_invocation += 1
+                archive_required = (
+                    args.archive_between_trials and args.video_recording)
                 result.setdefault("execution_contract", {})[
-                    "post_trial_archive_required"] = args.archive_between_trials
-                if result["completed_physical_trial"] and args.archive_between_trials:
+                    "post_trial_archive_required"] = archive_required
+                if result["completed_physical_trial"] and archive_required:
                     result["post_trial_archive"] = archive_recording_after_trial(
                         Path(result["evidence"]["recording_receipt"]),
                         args.nas_root.expanduser().resolve())
-                elif not result["completed_physical_trial"]:
+                elif (not result["completed_physical_trial"] and
+                      args.video_recording):
                     receipt = result.get("evidence", {}).get(
                         "recording_receipt")
                     if receipt:
@@ -1034,7 +1049,7 @@ def main(argv=None) -> int:
                         "force_limit_exceeded"]
                     slot["smooth_insertion"] = force["smooth_insertion"]
                     slot["evidence"] = force
-                    if (args.archive_between_trials and
+                    if (archive_required and
                             result.get("post_trial_archive", {}).get("status") !=
                             ARCHIVE_SUCCESS):
                         slot["status"] = "completed"

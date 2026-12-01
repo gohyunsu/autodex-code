@@ -196,3 +196,43 @@ def test_failed_plan_preserves_pipeline_diagnostic(tmp_path, monkeypatch):
     assert receipt["pipeline_log"]["path"] == "pipeline.log"
     assert (run_dir / "pipeline.log").read_text() == (
         "planning initialized\nplanner failed: no solution\n")
+
+
+def test_disabled_video_mode_never_starts_capture4_recorder(
+        tmp_path, monkeypatch):
+    module = _module()
+    receipt_root = tmp_path / "receipts"
+    trigger_root = tmp_path / "triggers"
+    monkeypatch.setenv("PRECISION_RUN_OUTPUT_ROOT", str(tmp_path / "runs"))
+    monkeypatch.setenv("PRECISION_RECORDING_RECEIPT_ROOT", str(receipt_root))
+    monkeypatch.setenv("PRECISION_RECORDING_TRIGGER_ROOT", str(trigger_root))
+    monkeypatch.setenv("PRECISION_RUN_TAG", "random_position_no_video")
+    monkeypatch.setenv("PRECISION_DISABLE_VIDEO_RECORDING", "1")
+    monkeypatch.setenv("PRECISION_CODE_COMMIT", "c" * 40)
+    observed = {}
+
+    class Pipeline:
+        def __init__(self, _argv, *, env, **_kwargs):
+            observed["env"] = env
+            self.stdout = io.StringIO("pipeline without video\n")
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(module.subprocess, "Popen", Pipeline)
+    monkeypatch.setattr(
+        module, "_start_recorder",
+        lambda **_kwargs: pytest.fail("recorder must stay disabled"))
+    assert module.run("--run") == 0
+    for name in (
+            "PRECISION_EXECUTION_READY_MARKER",
+            "PRECISION_RECORDING_READY_ACK",
+            "PRECISION_FINAL_CAPTURE_COMPLETED_MARKER"):
+        assert name not in observed["env"]
+    receipt = json.loads((receipt_root / "random_position_no_video" /
+                          "recording_ref.json").read_text())
+    assert receipt["video_recording_enabled"] is False
+    assert receipt["recording_policy"] == (
+        "disabled_for_additional_random_positions")
+    assert receipt["remote_directory"] is None
+    assert receipt["recording"] is None
