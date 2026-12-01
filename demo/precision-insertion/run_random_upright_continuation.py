@@ -155,6 +155,24 @@ def main(argv=None) -> int:
             xy = sample_xy(args.seed, sample_index, bounds)
             campaign_root = (root / "positions" /
                              f"p{position_index:04d}_s{sample_index:06d}")
+            # A user-service restart can interrupt the offline preflight before
+            # it advances state.json. Keep that partial directory as evidence
+            # and move to the next deterministic sample instead of failing on
+            # mkdir(exist_ok=False) forever. This is resume bookkeeping only;
+            # it does not introduce another acceptance or safety threshold.
+            while campaign_root.exists():
+                state["rejected_samples"].append({
+                    "sample_index": sample_index,
+                    "xy_robot_m": list(xy),
+                    "campaign_root": str(campaign_root),
+                    "reason": "interrupted_preflight_directory",
+                })
+                sample_index += 1
+                state["next_sample_index"] = sample_index
+                atomic_json(state_path, state)
+                xy = sample_xy(args.seed, sample_index, bounds)
+                campaign_root = (root / "positions" /
+                                 f"p{position_index:04d}_s{sample_index:06d}")
             campaign_root.mkdir(parents=True, exist_ok=False)
             atomic_json(campaign_root / "campaign.json", manifest(
                 campaign_root, position_index=position_index,
