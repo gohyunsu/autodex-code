@@ -14,6 +14,7 @@ if str(DEMO) not in sys.path:
 from precision_insertion.analytic_gripper import (  # noqa: E402
     ROBOTIQ_SIDE_DOWN_GRASP_ABOVE_CENTER_M,
     ROBOTIQ_SIDE_DOWN_GRASP_REAR_OFFSET_M,
+    ROBOTIQ_UPRIGHT_FACE_PAD_PALM_TO_KEY_CENTER_M,
     analytic_franka_gripper_grasp,
     analytic_franka_gripper_grasp_for_candidate,
     classify_cylinder_tabletop,
@@ -99,6 +100,36 @@ def test_upright_candidate_ids_sample_eight_symmetry_equivalent_sides():
     assert len({tuple(np.round(row, 8)) for row in approaches}) == 8
     assert all(np.allclose(key @ grasp.T_key_hand, grasp.T_robot_hand)
                for grasp in grasps)
+
+
+def test_robotiq_face_pad_candidate_reuses_reachable_side_and_moves_distally():
+    key = _pose(np.eye(3))
+    normal = np.asarray([0.0, 0.0, 1.0])
+    legacy = analytic_franka_gripper_grasp_for_candidate(
+        key, table_normal_robot=normal,
+        identifier=("table", "0", "001"), end_effector="robotiq_2f85")
+    face_pad = analytic_franka_gripper_grasp_for_candidate(
+        key, table_normal_robot=normal,
+        identifier=("table", "0", "008"), end_effector="robotiq_2f85")
+    np.testing.assert_allclose(
+        face_pad.T_robot_hand[:3, :3], legacy.T_robot_hand[:3, :3])
+    np.testing.assert_allclose(face_pad.grasp_q, legacy.grasp_q)
+    distal_shift = (face_pad.T_robot_hand[:3, 3] -
+                    legacy.T_robot_hand[:3, 3])
+    np.testing.assert_allclose(
+        distal_shift, -0.020 * legacy.T_robot_hand[:3, 2], atol=1e-9)
+    assert np.linalg.norm(face_pad.T_key_hand[:2, 3]) == pytest.approx(
+        ROBOTIQ_UPRIGHT_FACE_PAD_PALM_TO_KEY_CENTER_M)
+    assert face_pad.T_key_hand[2, 3] == pytest.approx(0.055)
+    assert face_pad.T_key_hand_insertion_gauge[2, 3] == pytest.approx(0.025)
+
+
+def test_face_pad_candidate_is_not_available_for_stock_franka_gripper():
+    with pytest.raises(ValueError, match="outside the catalog"):
+        analytic_franka_gripper_grasp_for_candidate(
+            _pose(np.eye(3)), table_normal_robot=[0.0, 0.0, 1.0],
+            identifier=("table", "0", "008"),
+            end_effector="franka_gripper")
 
 
 def test_side_down_candidate_ids_are_top_down_wrist_flips():

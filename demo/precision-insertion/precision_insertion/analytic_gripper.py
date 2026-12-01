@@ -33,6 +33,9 @@ KEY_END_EXCHANGE = np.asarray([
 ], dtype=np.float64)
 KEY_DIAMETER_M = 0.030
 ROBOTIQ_PALM_TO_KEY_CENTER_M = 0.125
+ROBOTIQ_UPRIGHT_FACE_PAD_PALM_TO_KEY_CENTER_M = 0.145
+ROBOTIQ_UPRIGHT_FACE_PAD_VARIANT = 8
+ROBOTIQ_UPRIGHT_FACE_PAD_APPROACH_VARIANT = 1
 ROBOTIQ_KEY_GRASP_Q_RAD = 0.53
 # A lying 30 mm cylinder cannot be pinched through its geometric centre by
 # the long Robotiq fingertips without placing the fingertip collision bodies
@@ -318,11 +321,14 @@ def analytic_franka_gripper_grasp_for_candidate(
 ) -> AnalyticGripperGrasp:
     """Reconstruct one catalogued symmetry-equivalent analytic grasp.
 
-    Scene ``0`` is the upright/end-down tabletop class and uses eight radial
-    approaches. Scene ``1`` is the side-down class and uses the two wrist
-    orientations related by a 180-degree flip about the top-down approach.
-    The mapping is deterministic and shared by asset generation, live
-    planning and failed-attempt restoration.
+    Scene ``0`` is the upright/end-down tabletop class. Variants 0--7 are the
+    original eight radial approaches. Variant 8 is an additive Robotiq-only
+    fingertip-face profile: it reuses variant 1's known reachable approach,
+    but shifts the key centre 20 mm distally so the flat fingertip pads, not
+    the inner linkage, oppose the cylinder. Scene ``1`` is the side-down class
+    and uses the two wrist orientations related by a 180-degree flip about
+    the top-down approach. The mapping is deterministic and shared by asset
+    generation, live planning and failed-attempt restoration.
     """
     if (not isinstance(identifier, tuple) or len(identifier) != 3 or
             identifier[0] != "table" or
@@ -336,6 +342,18 @@ def analytic_franka_gripper_grasp_for_candidate(
     if scene_id != expected_scene:
         raise ValueError("analytic gripper candidate differs from tabletop class")
     if grasp_class == "end_down":
+        if (end_effector == "robotiq_2f85" and
+                variant == ROBOTIQ_UPRIGHT_FACE_PAD_VARIANT):
+            return analytic_franka_gripper_grasp(
+                T_robot_key, table_normal_robot=table_normal_robot,
+                robot_base_position_robot=robot_base_position_robot,
+                approach_azimuth_rad=(
+                    2.0 * np.pi * ROBOTIQ_UPRIGHT_FACE_PAD_APPROACH_VARIANT /
+                    UPRIGHT_APPROACH_VARIANTS),
+                palm_to_key_center_m=(
+                    ROBOTIQ_UPRIGHT_FACE_PAD_PALM_TO_KEY_CENTER_M),
+                upright_grasp_above_center_m=upright_grasp_above_center_m,
+                end_effector=end_effector)
         if not 0 <= variant < UPRIGHT_APPROACH_VARIANTS:
             raise ValueError("upright gripper variant is outside the catalog")
         return analytic_franka_gripper_grasp(
