@@ -418,7 +418,6 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
         "PRECISION_EXPERIMENT_PROFILE":
             "mvgotrack_axis_alignment_capture4.env.sh",
         "PRECISION_END_EFFECTOR": "robotiq_2f85",
-        "PRECISION_GAP_MM": "5",
         "PRECISION_SKIP_LABELING": "1",
         # The dedicated capture4 daemon is currently idle between trials
         # (READY, controller=None).  Each campaign invocation therefore owns
@@ -428,7 +427,6 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
         # Grasp identity stays fixed; MV-GoTrack owns only the continuously
         # measured held-key pose and pre-insertion axis/XY correction.
         "PRECISION_XY_ESTIMATOR": "mvgotrack",
-        "PRECISION_SAME_TRIAL_XY_TOLERANCE_MM": "",
         "PRECISION_FORCE_LIMIT_ACTION": "release_and_continue",
         "PRECISION_KEY_ALREADY_PLACED": "1",
         "PRECISION_EXTRACT_AFTER_SUCCESS": "1",
