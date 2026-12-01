@@ -13,6 +13,7 @@ NOMINAL=/home/hyunsu/precision_insertion_project/runtime/socket_targets/gap1/pro
 RELOCATION_TARGET=/home/hyunsu/precision_insertion_project/runtime/socket_targets/gap1/proprio_relocation_target_compensated.json
 ROBOT_CONFIG=/home/hyunsu/precision_insertion_project/runtime/active_shared_data/AutoDex/precision_insertion/zerodex_capture4/franka_runtime.json
 RELATION=/home/hyunsu/precision_insertion_project/runtime/grasp_relations/robotiq_2f85/precision_key_cylinder_r15_h80/table_1_000_physical_20261201.npz
+SKIP_FIXED_MARKER="$FIXED/SKIP_REMAINING_FIXED_POSITIONS"
 
 export PRECISION_ANALYTIC_GRASP_RELATION=$RELATION
 export PRECISION_SAVED_GRASP_UPRIGHT_ADAPTATION=top_down_pad
@@ -33,12 +34,16 @@ common_socket_args=(
   --socket-relocation-shared-root "$SHARED"
 )
 
-"$PY" "$ROOT/demo/precision-insertion/run_81_trial_campaign.py" resume \
-  --campaign-root "$FIXED" \
-  --system-profile "$PROFILE" \
-  --endpoint-catalog "$CATALOG" \
-  --no-archive-between-trials \
-  "${common_socket_args[@]}"
+if [[ ! -e "$SKIP_FIXED_MARKER" ]]; then
+  "$PY" "$ROOT/demo/precision-insertion/run_81_trial_campaign.py" resume \
+    --campaign-root "$FIXED" \
+    --system-profile "$PROFILE" \
+    --endpoint-catalog "$CATALOG" \
+    --no-archive-between-trials \
+    "${common_socket_args[@]}"
+else
+  echo "[campaign] fixed grid skipped by $SKIP_FIXED_MARKER" >&2
+fi
 
 exec "$PY" "$ROOT/demo/precision-insertion/run_random_upright_continuation.py" \
   --root "$RANDOM_ROOT" \
