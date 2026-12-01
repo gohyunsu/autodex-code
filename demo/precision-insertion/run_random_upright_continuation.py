@@ -23,6 +23,10 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 SCHEMA = "precision_insertion_zerodex_campaign_v2"
 CANDIDATE = "table/0/000"
+CUROBO_EXTENSIONS = {
+    "kinematics_fused_cu", "geom_cu", "tensor_step_cu",
+    "lbfgs_step_cu", "line_search_cu",
+}
 
 
 def atomic_json(path: Path, payload: dict) -> None:
@@ -106,6 +110,31 @@ def sample_xy(seed: int, sample_index: int,
             float(rng.uniform(bounds[2], bounds[3])))
 
 
+def clear_orphaned_curobo_locks() -> list[str]:
+    """Remove only cuRobo build locks with no process in the build directory."""
+    cache = Path.home() / ".cache" / "torch_extensions"
+    if not cache.is_dir():
+        return []
+    process_cwds = set()
+    for cwd in Path("/proc").glob("[0-9]*/cwd"):
+        try:
+            process_cwds.add(cwd.resolve())
+        except (FileNotFoundError, PermissionError):
+            continue
+    cleared = []
+    for lock in cache.glob("*/**/lock"):
+        if lock.parent.name not in CUROBO_EXTENSIONS:
+            continue
+        if lock.parent.resolve() in process_cwds:
+            continue
+        try:
+            lock.unlink()
+        except FileNotFoundError:
+            continue
+        cleared.append(str(lock))
+    return cleared
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -161,11 +190,13 @@ def main(argv=None) -> int:
             # mkdir(exist_ok=False) forever. This is resume bookkeeping only;
             # it does not introduce another acceptance or safety threshold.
             while campaign_root.exists():
+                cleared_locks = clear_orphaned_curobo_locks()
                 state["rejected_samples"].append({
                     "sample_index": sample_index,
                     "xy_robot_m": list(xy),
                     "campaign_root": str(campaign_root),
                     "reason": "interrupted_preflight_directory",
+                    "cleared_orphaned_curobo_locks": cleared_locks,
                 })
                 sample_index += 1
                 state["next_sample_index"] = sample_index

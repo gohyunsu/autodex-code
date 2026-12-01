@@ -12,6 +12,8 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 UNIT_NAME=precision-zerodex-franka.service
 UNIT_SOURCE="$SCRIPT_DIR/systemd/$UNIT_NAME"
 UNIT_TARGET="$HOME/.config/systemd/user/$UNIT_NAME"
+WATCHDOG_SERVICE=precision-zerodex-franka-watchdog.service
+WATCHDOG_TIMER=precision-zerodex-franka-watchdog.timer
 DAEMON=/home/hyunsu/vive-teleop/franka_control/franka_daemon/build/franka_daemon
 ACTION=${1:-status}
 
@@ -28,8 +30,14 @@ require_capabilities() {
 install_unit() {
   require_capabilities
   install -Dm644 "$UNIT_SOURCE" "$UNIT_TARGET"
+  install -Dm644 "$SCRIPT_DIR/systemd/$WATCHDOG_SERVICE" \
+    "$HOME/.config/systemd/user/$WATCHDOG_SERVICE"
+  install -Dm644 "$SCRIPT_DIR/systemd/$WATCHDOG_TIMER" \
+    "$HOME/.config/systemd/user/$WATCHDOG_TIMER"
+  chmod +x "$SCRIPT_DIR/ensure_zerodex_franka_live.sh"
   systemctl --user daemon-reload
   systemctl --user enable "$UNIT_NAME"
+  systemctl --user enable --now "$WATCHDOG_TIMER"
   echo "Installed $UNIT_TARGET"
   echo "Run '$0 start' after any root-owned daemon on ports 5555/5556 is stopped."
 }

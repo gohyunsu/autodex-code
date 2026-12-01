@@ -1,0 +1,7 @@
+[Unit]
+Description=Recover stale ZeroDex precision-insertion Franka state stream
+After=precision-zerodex-franka.service
+
+[Service]
+Type=oneshot
+ExecStart=/home/hyunsu/precision-integrate-upright/demo/precision-insertion/ensure_zerodex_franka_live.sh

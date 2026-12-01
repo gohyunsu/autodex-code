@@ -1,0 +1,18 @@
+[Unit]
+Description=ZeroDex upright precision-insertion fixed then random campaign
+Wants=precision-zerodex-franka.service
+After=precision-zerodex-franka.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hyunsu/precision-integrate-upright
+ExecStart=/home/hyunsu/precision-integrate-upright/demo/precision-insertion/run_upright_campaign_service.sh
+Restart=always
+RestartSec=10
+KillMode=control-group
+TimeoutStopSec=30
+StandardOutput=append:/home/hyunsu/precision_insertion_project/campaigns/precision-upright-campaign.service.log
+StandardError=append:/home/hyunsu/precision_insertion_project/campaigns/precision-upright-campaign.service.log
+
+[Install]
+WantedBy=default.target

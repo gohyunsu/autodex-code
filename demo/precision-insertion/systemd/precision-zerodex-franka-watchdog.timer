@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically verify ZeroDex Franka state stream
+
+[Timer]
+OnBootSec=20
+OnUnitActiveSec=15
+AccuracySec=1
+Unit=precision-zerodex-franka-watchdog.service
+
+[Install]
+WantedBy=timers.target
