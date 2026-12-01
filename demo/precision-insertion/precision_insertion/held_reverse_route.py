@@ -181,6 +181,7 @@ def plan_held_reverse_route(
         shared_root=Path(shared_root), mode=mode, calibration=calibration,
         wrist=wrist, T_key_hand=held_relation, held_hand_q=held_hand,
         minimum_hand_clearance_m=limits.minimum_hand_clearance_m,
+        allow_terminal_key_table_support=True,
         stop_on_first_failure=True, collision_only_if_clear=True)
     if failures:
         raise ValueError(f"reverse held geometry failed: {failures[0]}")

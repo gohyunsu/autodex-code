@@ -134,6 +134,38 @@ def test_collision_only_hand_margin_is_explicitly_allowed():
         replace(_limits(), minimum_hand_clearance_m=-0.001).validate()
 
 
+def test_reverse_lift_allows_only_terminal_tabletop_support(
+        tmp_path, monkeypatch):
+    calibration, _, _ = _fixture(tmp_path, monkeypatch)
+    poses = []
+    for z in (-0.05, -0.0975):
+        pose = np.eye(4)
+        pose[:3, 3] = (0.20, 0.0, z)
+        poses.append(pose)
+    common = dict(
+        shared_root=tmp_path, mode=select_mode("square", 1.5),
+        calibration=calibration, wrist={"reverse_lift": poses},
+        T_key_hand=np.eye(4), held_hand_q=np.zeros(6),
+        minimum_hand_clearance_m=0.001, stop_on_first_failure=True,
+        collision_only_if_clear=True)
+    failures, _, _ = _audit_held_geometry_samples(**common)
+    assert any(row["moving"] == "key" and
+               row["obstacle"] == "cuboid/table" and row["sample"] == 1
+               for row in failures)
+    failures, _, _ = _audit_held_geometry_samples(
+        **common, allow_terminal_key_table_support=True)
+    assert failures == []
+
+    penetrating = [pose.copy() for pose in poses]
+    penetrating[-1][2, 3] = -0.099
+    failures, _, _ = _audit_held_geometry_samples(
+        **{**common, "wrist": {"reverse_lift": penetrating}},
+        allow_terminal_key_table_support=True)
+    assert any(row["moving"] == "key" and
+               row["obstacle"] == "cuboid/table" and row["sample"] == 1
+               for row in failures)
+
+
 def _audit(tmp_path, fixture, transfer, descent):
     calibration, targets, _ = fixture
     return audit_held_joint_paths(

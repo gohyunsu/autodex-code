@@ -100,6 +100,25 @@ def test_targets_keep_key_hand_rigid_through_tilted_socket(
     assert "target" not in session.collision_scene["mesh"]
 
 
+
+def test_targets_accept_measured_shorter_preinsert_clearance(tmp_path):
+    mode = select_mode("cylinder", 20)
+    session, _, _ = _fixture(tmp_path, mode)
+    targets = build_rigid_insertion_targets(
+        mode=mode, shared_root=tmp_path, calibration=session,
+        T_key_hand=np.eye(4), preinsert_clearance_m=.023)
+    assert targets.preinsert_clearance_m == pytest.approx(.023)
+    np.testing.assert_allclose(
+        targets.T_robot_key_entry[:3, 3] -
+        targets.T_robot_key_preinsert[:3, 3],
+        targets.insertion_axis_robot * .023)
+    np.testing.assert_allclose(
+        targets.T_robot_key_verification[:3, 3] -
+        targets.T_robot_key_entry[:3, 3],
+        targets.insertion_axis_robot * .020)
+
+
+
 def test_targets_reject_wrong_socket_geometry_and_bad_preinsert(tmp_path):
     mode = select_mode("square", 1.5)
     session, paths, geometry = _fixture(tmp_path, mode)

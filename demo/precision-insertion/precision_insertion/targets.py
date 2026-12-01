@@ -85,6 +85,7 @@ def build_rigid_insertion_targets(
     xy_offset_socket_m: tuple[float, float] = (0.0, 0.0),
     cylinder_yaw_gauge_socket_rad: float = 0.0,
     target_depth_m: float | None = None,
+    preinsert_clearance_m: float | None = None,
 ) -> InsertionTargets:
     """Compose CAD key targets with the frozen socket and one fixed grasp.
 
@@ -127,15 +128,26 @@ def build_rigid_insertion_targets(
     if math.isclose(depth, mode.target_depth_m, rel_tol=0, abs_tol=1e-9):
         if not np.allclose(verification, canonical_verification, atol=1e-8, rtol=0):
             raise ValueError("canonical verification target changed")
-    clearance = float(geometry.get("preinsert_clearance_m", float("nan")))
+    canonical_clearance = float(
+        geometry.get("preinsert_clearance_m", float("nan")))
+    clearance = (canonical_clearance if preinsert_clearance_m is None else
+                 float(preinsert_clearance_m))
     if (not math.isfinite(clearance) or clearance <= 0 or
             not np.allclose(direction[:2], [0.0, 0.0], atol=1e-8) or
             not np.isclose(abs(direction[2]), 1.0, atol=1e-8)):
         raise ValueError("preinsert clearance or socket-local axial direction invalid")
-    if (not np.allclose(preinsert[:3, :3], entry[:3, :3], atol=1e-8) or
+    if (not math.isfinite(canonical_clearance) or
+            canonical_clearance <= 0 or
+            not np.allclose(preinsert[:3, :3], entry[:3, :3], atol=1e-8) or
             not np.allclose(preinsert[:3, 3] - entry[:3, 3],
-                            -clearance * direction, atol=1e-8)):
+                            -canonical_clearance * direction, atol=1e-8)):
         raise ValueError("preinsert CAD pose is not above entry on the socket axis")
+    if preinsert_clearance_m is not None:
+        # A held-key correction can introduce a measured component along the
+        # socket axis. Replan from that stopped hold instead of commanding a
+        # separate return to the nominal CAD height first.
+        preinsert = entry.copy()
+        preinsert[:3, 3] -= clearance * direction
 
     displacement = np.array([offset[0], offset[1], 0.0], dtype=np.float64)
 

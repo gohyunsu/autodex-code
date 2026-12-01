@@ -267,11 +267,31 @@ def _aabb_distance_lower_bound(
     return float(np.linalg.norm(gap))
 
 
+def _is_terminal_table_support(
+    *, stage: str, sample: int, sample_count: int, moving_name: str,
+    fixed_name: str, moving_mesh, moving_pose: np.ndarray, fixed_mesh,
+    fixed_pose: np.ndarray, tolerance_m: float = 0.001,
+) -> bool:
+    """Accept only a reverse-lift landing at the measured table surface."""
+    if not (stage == "reverse_lift" and sample == sample_count - 1 and
+            moving_name == "key" and fixed_name == "cuboid/table"):
+        return False
+    moving_vertices = (moving_mesh.vertices @ moving_pose[:3, :3].T +
+                       moving_pose[:3, 3])
+    fixed_vertices = (fixed_mesh.vertices @ fixed_pose[:3, :3].T +
+                      fixed_pose[:3, 3])
+    key_bottom = float(np.min(moving_vertices[:, 2]))
+    table_top = float(np.max(fixed_vertices[:, 2]))
+    return (abs(key_bottom - table_top) <= tolerance_m and
+            key_bottom >= table_top - tolerance_m)
+
+
 def _audit_held_geometry_samples(
     *, shared_root: Path, mode, calibration, wrist: dict[str, list[np.ndarray]],
     T_key_hand: np.ndarray, held_hand_q: np.ndarray,
     minimum_hand_clearance_m: float,
     allow_initial_key_table_support: bool = False,
+    allow_terminal_key_table_support: bool = False,
     allow_initial_key_socket_support: bool = False,
     ignored_pairs: frozenset[tuple[str, str]] = frozenset(),
     stop_on_first_failure: bool = False,
@@ -321,6 +341,17 @@ def _audit_held_geometry_samples(
                         if (allow_initial_key_table_support and stage == "lift" and
                                 i == 0 and moving_name == "key" and
                                 fixed_name == "cuboid/table"):
+                            continue
+                        if (allow_terminal_key_table_support and
+                                _is_terminal_table_support(
+                                    stage=stage, sample=i,
+                                    sample_count=len(poses),
+                                    moving_name=moving_name,
+                                    fixed_name=fixed_name,
+                                    moving_mesh=moving_mesh,
+                                    moving_pose=moving_pose,
+                                    fixed_mesh=fixed_mesh,
+                                    fixed_pose=_fixed_pose)):
                             continue
                         if (allow_initial_key_socket_support and i == 0 and
                                 moving_name == "key" and
@@ -395,6 +426,17 @@ def _audit_held_geometry_samples(
                                     moving_name == "key" and
                                     fixed_name == "cuboid/table"):
                                 continue
+                            if (allow_terminal_key_table_support and
+                                    _is_terminal_table_support(
+                                        stage=stage, sample=i,
+                                        sample_count=len(poses),
+                                        moving_name=moving_name,
+                                        fixed_name=fixed_name,
+                                        moving_mesh=moving_mesh,
+                                        moving_pose=moving_pose,
+                                        fixed_mesh=fixed_mesh,
+                                        fixed_pose=_fixed_pose)):
+                                continue
                             if (allow_initial_key_socket_support and i == 0 and
                                     moving_name == "key" and
                                     fixed_name == "mesh/fixture_socket"):
@@ -456,7 +498,8 @@ def audit_held_joint_paths(
         xy_offset_socket_m=targets.xy_offset_socket_m,
         cylinder_yaw_gauge_socket_rad=(
             targets.cylinder_yaw_gauge_socket_rad),
-        target_depth_m=targets.target_depth_m)
+        target_depth_m=targets.target_depth_m,
+        preinsert_clearance_m=targets.preinsert_clearance_m)
     for name in ("T_robot_hand_preinsert", "T_robot_hand_entry",
                  "T_robot_hand_verification", "T_robot_key_verification"):
         if not np.allclose(getattr(refreshed, name), getattr(targets, name),

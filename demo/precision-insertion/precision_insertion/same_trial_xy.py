@@ -758,17 +758,21 @@ def plan_and_execute_shift(*, runner, planner, adapter, read_state,
 
 def _shifted_targets(original: InsertionTargets, socket: np.ndarray,
                      total_xy: np.ndarray,
-                     residual_xy: np.ndarray) -> InsertionTargets:
+                     residual_xy: np.ndarray,
+                     axis_raise_m: float = 0.) -> InsertionTargets:
     hand_delta = socket[:3, :2] @ total_xy
     key_delta = socket[:3, :2] @ residual_xy
+    axis_delta = socket[:3, 2] * float(axis_raise_m)
 
     def moved(pose, delta):
         result = pose.copy()
         result[:3, 3] += delta
         return result
 
-    shifted_key_preinsert = moved(original.T_robot_key_preinsert, key_delta)
-    shifted_hand_preinsert = moved(original.T_robot_hand_preinsert, hand_delta)
+    shifted_key_preinsert = moved(
+        original.T_robot_key_preinsert, key_delta + axis_delta)
+    shifted_hand_preinsert = moved(
+        original.T_robot_hand_preinsert, hand_delta + axis_delta)
     effective_relation = (np.linalg.inv(shifted_key_preinsert) @
                           shifted_hand_preinsert)
     return replace(
@@ -784,6 +788,8 @@ def _shifted_targets(original: InsertionTargets, socket: np.ndarray,
             original.T_robot_hand_verification, hand_delta),
         xy_offset_socket_m=tuple(np.asarray(
             original.xy_offset_socket_m) + residual_xy),
+        preinsert_clearance_m=(
+            original.preinsert_clearance_m + float(axis_raise_m)),
     )
 
 
@@ -795,7 +801,8 @@ def plan_corrected_axial_handoff(*, runner, planner,
                                 fallback_depth_m: float,
                                 observations: list[Path],
                                 shifts: list[Path],
-                                final_preinsert_bundle: Path) -> Path:
+                                final_preinsert_bundle: Path,
+                                axis_raise_m: float = 0.) -> Path:
     """Replan the socket-axis Jacobian stroke from the corrected live hold."""
     original = runner._postlift_preflight.targets
     if not isinstance(original, InsertionTargets):
@@ -826,7 +833,17 @@ def plan_corrected_axial_handoff(*, runner, planner,
         mode=runner.mode, shared_root=runner.shared_root,
         calibration=runner.calibration)
     state = read_state()
-    provisional = _shifted_targets(original, socket, total, residual)
+    if not math.isfinite(axis_raise_m):
+        raise ValueError("same-trial axial drift must be finite")
+    provisional = _shifted_targets(
+        original, socket, total, residual, axis_raise_m)
+    if provisional.preinsert_clearance_m <= 0:
+        raise ValueError("corrected hold has crossed the socket entry plane")
+    alignment_record.update({
+        "measured_axis_raise_socket_m": float(axis_raise_m),
+        "effective_preinsert_clearance_m": float(
+            provisional.preinsert_clearance_m),
+    })
     measured_wrist = validate_se3(planner.fk_wrist(state.full_q),
                                   name="corrected measured wrist FK")
     relation = np.linalg.inv(provisional.T_robot_key_preinsert) @ measured_wrist
@@ -844,7 +861,8 @@ def plan_corrected_axial_handoff(*, runner, planner,
             xy_offset_socket_m=provisional.xy_offset_socket_m,
             cylinder_yaw_gauge_socket_rad=(
                 original.cylinder_yaw_gauge_socket_rad),
-            target_depth_m=depth_m)
+            target_depth_m=depth_m,
+            preinsert_clearance_m=provisional.preinsert_clearance_m)
         endpoint = screen_grasp_endpoint(
             shared_root=runner.shared_root, mode=runner.mode,
             candidate_dir=candidate_dir,

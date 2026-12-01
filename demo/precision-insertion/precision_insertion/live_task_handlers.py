@@ -536,11 +536,17 @@ class LiveTaskHandlers:
                 self._preinsert_bundle = raw
                 continue
             if axis_choice["status"] == "tilt":
-                # Correct orientation first. Tilting about the observed key
-                # tip leaves its lateral position unchanged; the mandatory
-                # recapture then supplies the XY correction for that new axis.
+                # The multiview pose supplies the tip position and axis in the
+                # same observation. Correct both with one tip-pivot Jacobian
+                # motion, then recapture once. This avoids alternating XY and
+                # tilt commands that accumulate unnecessary axial drift.
                 current_residual = np.asarray(
                     axis_choice["tip_socket_m"][:2], dtype=float)
+                combined_xy = np.asarray(
+                    choice["increment_socket_m"]
+                    if choice["status"] == "shift" else (0., 0.),
+                    dtype=float)
+                combined = bool(np.linalg.norm(combined_xy) > 1e-9)
                 try:
                     with timed("trial.same_trial_axis_motion", phase="trial",
                                kind="motion", attempt_id=attempt.attempt_id):
@@ -551,7 +557,7 @@ class LiveTaskHandlers:
                             motion_interlock=self.motion_interlock,
                             limits=self.transfer_limits,
                             path_limits=self.path_limits,
-                            increment_socket_m=(0., 0.),
+                            increment_socket_m=combined_xy,
                             residual_socket_m=current_residual,
                             residual_source="current_metric_tip_and_axis",
                             current_axis_raise_socket_m=axis_raise,
@@ -560,7 +566,9 @@ class LiveTaskHandlers:
                             observed_tip_socket_m=axis_choice["tip_socket_m"],
                             observed_axis_socket=axis_choice[
                                 "observed_axis_socket"],
-                            index=index, action_tag="axis_alignment")
+                            index=index,
+                            action_tag=("axis_and_xy_alignment" if combined
+                                        else "axis_alignment"))
                 except HeldXYPlanUnavailable as exc:
                     runner.record_failure(
                         "preinsert_path_unavailable",
@@ -572,6 +580,8 @@ class LiveTaskHandlers:
                         })
                     return
                 shifts.append(tilted)
+                if combined:
+                    xy_shift_count += 1
                 motion = json.loads(tilted.read_text(encoding="utf-8"))
                 measured_step = np.asarray(
                     motion["measured_increment_socket_m"], dtype=float)
@@ -925,16 +935,13 @@ class LiveTaskHandlers:
                 self._next_alignment_observation(
                     runner=runner, decision=current, capture=capture))
             self._preinsert_bundle = raw
-        # The corrected axial handoff is always replanned from fresh measured
-        # FK below.  A sub-tolerance axial displacement introduced by the XY
-        # or tilt controller therefore needs no separate return trajectory;
-        # returning it first only adds another stop-plan-move-capture cycle.
-        # Reuse the configured endpoint tolerance instead of adding a new
-        # precision threshold.  Deliberate observation raises larger than that
-        # tolerance still return exactly as before.
+        # An explicitly requested observation raise is a temporary viewpoint,
+        # so restore it before insertion. Incidental axial drift from ordinary
+        # XY/tilt correction is instead consumed by the measured-hold replan.
         axial_return_tolerance = float(getattr(
             self.path_limits, "goal_position_tolerance_m", 0.))
-        if abs(axis_raise) > axial_return_tolerance:
+        if (observation_raise_attempted and
+                abs(axis_raise) > axial_return_tolerance):
             with timed("trial.same_trial_observation_return",
                        phase="trial", kind="motion",
                        attempt_id=attempt.attempt_id,
@@ -965,15 +972,20 @@ class LiveTaskHandlers:
                     return
             shifts.append(returned)
             motion = json.loads(returned.read_text(encoding="utf-8"))
-            total = [a + b for a, b in zip(
-                total, motion["measured_increment_socket_m"])]
+            measured_xy = motion["measured_increment_socket_m"]
+            total = [a + b for a, b in zip(total, measured_xy)]
             final_residual = [a + b for a, b in zip(
-                final_residual, motion["measured_increment_socket_m"])]
+                final_residual, measured_xy)]
+            axis_raise += motion["measured_axis_increment_socket_m"]
             current = runner.current_decision()
             raw, capture = self._capture(
                 runner=runner, decision=current,
                 callback=self.capture_preinsert, phase="preinsert")
             self._preinsert_bundle = raw
+        # Replan the axial stroke from this measured stopped hold.  Any
+        # incidental socket-axis motion produced by XY/tilt Jacobian steps is
+        # represented as a changed pre-insertion clearance; no extra nominal
+        # height-return motion is required.
         if final_residual is not None:
             with timed("trial.same_trial_axial_replan", phase="planning",
                        kind="planning", attempt_id=attempt.attempt_id,
@@ -989,7 +1001,8 @@ class LiveTaskHandlers:
                             self.same_trial_axial_fallback_depth_m),
                         observations=observations,
                         shifts=shifts,
-                        final_preinsert_bundle=self._preinsert_bundle)
+                        final_preinsert_bundle=self._preinsert_bundle,
+                        axis_raise_m=axis_raise)
                 except CorrectedAxialPlanUnavailable as exc:
                     # The held key has not undergone an insertion stroke.
                     # Preserve that distinction and the exact failed plan;
