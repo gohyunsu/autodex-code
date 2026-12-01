@@ -26,6 +26,16 @@ def _campaign_module():
     return module
 
 
+def _random_continuation_module():
+    spec = spec_from_file_location(
+        "precision_random_upright_continuation",
+        DEMO / "run_random_upright_continuation.py")
+    module = module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
 def _grid_preflight_module():
     spec = spec_from_file_location(
         "precision_campaign_grid_preflight",
@@ -46,7 +56,7 @@ def test_campaign_finishes_position_before_advancing():
     assert [row["repeat"] for row in slots[:9]] == [1, 2, 3] * 3
     assert slots[9]["position_id"] == "r0c1"
     assert [row["candidate_id"] for row in slots[:9]] == (
-        ["table/0/001"] * 3 + ["table/1/000"] * 6)
+        ["table/0/000"] * 3 + ["table/1/000"] * 6)
     assert len({(row["slot_index"], row["position_id"], row["pose_name"],
                 row["repeat"]) for row in slots}) == 81
 
@@ -61,7 +71,7 @@ def test_upright_campaign_has_27_position_major_slots():
     assert [row["pose_name"] for row in slots] == ["upright"] * 27
     assert [row["repeat"] for row in slots[:6]] == [1, 2, 3, 1, 2, 3]
     assert slots[3]["position_id"] == "r0c1"
-    assert all(row["candidate_id"] == "table/0/001" for row in slots)
+    assert all(row["candidate_id"] == "table/0/000" for row in slots)
     assert all(row["campaign_tag"] == "campaign27" for row in slots)
 
 
@@ -135,11 +145,11 @@ def test_upright_grid_preflight_excludes_every_other_candidate():
     module = _grid_preflight_module()
     catalog = {"candidates": [
         {"key": ["table", "0", "000"], "eligible": True},
-        {"key": ["table", "0", "001"], "eligible": True},
+        {"key": ["table", "0", "008"], "eligible": True},
         {"key": ["table", "1", "000"], "eligible": False},
     ]}
-    assert module._fixed_candidate_attempted(catalog, "table/0/001") == (
-        ("table", "0", "000"),)
+    assert module._fixed_candidate_attempted(catalog, "table/0/000") == (
+        ("table", "0", "008"),)
 
 
 def test_candidate_policy_migration_preserves_completed_evidence(tmp_path):
@@ -152,8 +162,8 @@ def test_candidate_policy_migration_preserves_completed_evidence(tmp_path):
     manifest["candidate_policy"]["upright"] = "provisional/unreachable"
     assert module.reconcile_pending_candidate_policy(manifest)
     assert manifest["slots"][0]["candidate_id"] == "historical/completed"
-    assert manifest["slots"][1]["candidate_id"] == "table/0/001"
-    assert manifest["candidate_policy"]["upright"] == "table/0/001"
+    assert manifest["slots"][1]["candidate_id"] == "table/0/000"
+    assert manifest["candidate_policy"]["upright"] == "table/0/000"
 
 
 def test_cylinder_axis_error_is_end_exchange_symmetric():
@@ -280,7 +290,8 @@ def test_historical_launch_failures_do_not_exhaust_new_resume(tmp_path,
     calls = []
     cleanups = []
 
-    def fake_run(slot, campaign_root, *, system_profile):
+    def fake_run(slot, campaign_root, *, system_profile,
+                     endpoint_catalog=None):
         calls.append(slot["slot_index"])
         return {"completed_physical_trial": False,
                 "evidence": {"recording_receipt": str(
@@ -365,3 +376,20 @@ def test_completed_trial_archive_is_retried_before_new_motion(tmp_path,
     assert changed and not failures
     assert slot["launch_attempts"][0]["post_trial_archive"]["status"] == (
         module.ARCHIVE_SUCCESS)
+
+
+def test_random_continuation_repeats_one_ik_position_three_times(tmp_path):
+    module = _random_continuation_module()
+    xy = module.sample_xy(20261201, 3, [.3, .5, -.25, -.05])
+    assert xy == module.sample_xy(20261201, 3, [.3, .5, -.25, -.05])
+    assert .3 <= xy[0] <= .5
+    assert -.25 <= xy[1] <= -.05
+    record = module.manifest(
+        tmp_path, position_index=4, sample_index=3, xy=xy)
+    assert record["expected_trials"] == 3
+    assert [slot["repeat"] for slot in record["slots"]] == [1, 2, 3]
+    assert len({tuple(slot["target_center_xy_robot_m"])
+                for slot in record["slots"]}) == 1
+    assert all(slot["candidate_id"] == "table/0/000"
+               for slot in record["slots"])
+    assert record["socket_policy"].startswith("fresh_pretrial_measurement")

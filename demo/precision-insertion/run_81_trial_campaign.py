@@ -23,15 +23,17 @@ import subprocess
 import sys
 import time
 
+import numpy as np
+
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 LEGACY_SCHEMA = "precision_insertion_zerodex_81_campaign_v1"
 SCHEMA = "precision_insertion_zerodex_campaign_v2"
-POSES = (("upright", "table/0/001"),
+POSES = (("upright", "table/0/000"),
          ("lying_x", "table/1/000"),
          ("lying_y", "table/1/000"))
-UPRIGHT_POSES = (("upright", "table/0/001"),)
+UPRIGHT_POSES = (("upright", "table/0/000"),)
 POSE_CANDIDATES = dict(POSES)
 ARCHIVE_SUCCESS = "archived_verified_source_deleted"
 
@@ -222,6 +224,110 @@ def _read_json(path: Path) -> dict | None:
         return None
 
 
+def _socket_pose(path: Path) -> np.ndarray:
+    record = json.loads(path.read_text(encoding="utf-8"))
+    pose = np.asarray(record["socket_pose_robot"], dtype=np.float64)
+    if pose.shape != (4, 4) or not np.isfinite(pose).all():
+        raise ValueError(f"invalid socket pose: {path}")
+    return pose
+
+
+def prepare_socket_for_slot(
+    slot: dict, campaign_root: Path, *, system_profile: Path,
+    endpoint_catalog: Path | None, nominal_calibration: Path,
+    relocation_target_calibration: Path, relocation_threshold_mm: float,
+    relocation_robot_config: Path, relocation_shared_root: Path,
+) -> dict:
+    """Measure and, when needed, return the socket to nominal XY.
+
+    This is an experiment-layout operation, not a task-success label. The
+    ordinary live slot still performs its own fresh socket measurement after
+    this hook. A key may remain on the table during this socket-only capture.
+    """
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    root = campaign_root / "socket_positioning" / (
+        f"s{slot['slot_index']:03d}_{slot['position_id']}_{stamp}")
+    capture = root / "measurement"
+    root.mkdir(parents=True, exist_ok=False)
+    env = dict(os.environ)
+    env.update({
+        "PRECISION_SYSTEM_PROFILE": str(system_profile),
+        "PRECISION_END_EFFECTOR": "robotiq_2f85",
+        "PRECISION_ATTACH_CAMERAS": "0",
+        # Every slot uses the same capture basename ("measurement"). Keep
+        # its crash-persistent local trace under this slot's unique root so a
+        # prior attempt cannot collide with a later unattended retry.
+        "PRECISION_TIMING_LOCAL_ROOT": str(root / "local_timing"),
+    })
+    if endpoint_catalog is not None:
+        env["PRECISION_ENDPOINT_CATALOG"] = str(
+            endpoint_catalog.expanduser().resolve())
+    command = [
+        "bash", str(HERE / "run_zerodex_capture4.sh"), "--camera-only",
+        "--output-dir", str(capture), "--key-already-placed",
+        "--socket-only",
+    ]
+    measured_log = root / "measurement.log"
+    with measured_log.open("x", encoding="utf-8") as stream:
+        measured = subprocess.run(
+            command, cwd=REPO, env=env, stdout=stream,
+            stderr=subprocess.STDOUT, text=True)
+    calibration = capture / "ledger" / "frozen_session_calibration.json"
+    if measured.returncode != 0 or not calibration.is_file():
+        raise RuntimeError(
+            f"socket position measurement failed; see {measured_log}")
+    current = _socket_pose(calibration)
+    nominal = _socket_pose(nominal_calibration)
+    xy_error_mm = float(np.linalg.norm(
+        current[:2, 3] - nominal[:2, 3]) * 1000.0)
+    record = {
+        "schema": "precision_insertion_campaign_socket_positioning_v1",
+        "slot_index": slot["slot_index"],
+        "position_id": slot["position_id"],
+        "measured_calibration": str(calibration),
+        "nominal_calibration": str(nominal_calibration),
+        "relocation_target_calibration": str(relocation_target_calibration),
+        "measured_socket_xyz_robot_m": current[:3, 3].tolist(),
+        "nominal_socket_xyz_robot_m": nominal[:3, 3].tolist(),
+        "xy_error_mm": xy_error_mm,
+        "relocation_threshold_mm": relocation_threshold_mm,
+        "relocation_required": xy_error_mm > relocation_threshold_mm,
+        "status": "within_layout_tolerance",
+    }
+    if record["relocation_required"]:
+        relocation_output = root / "relocation.json"
+        relocation_log = root / "relocation.log"
+        relocation_command = [
+            sys.executable, str(HERE / "plan_socket_relocation.py"),
+            "--current-calibration", str(calibration),
+            "--target-calibration", str(relocation_target_calibration),
+            "--shared-root", str(relocation_shared_root),
+            "--robot-config", str(relocation_robot_config),
+            "--output", str(relocation_output), "--execute",
+            "--release-height-mm", "20", "--grasp-height-mm", "55",
+            "--grasp-variant", "7", "--motion-confirmation",
+            "RELOCATE_SOCKET",
+        ]
+        with relocation_log.open("x", encoding="utf-8") as stream:
+            relocated = subprocess.run(
+                relocation_command, cwd=REPO, env=env, stdout=stream,
+                stderr=subprocess.STDOUT, text=True)
+        record.update({
+            "relocation_output": str(relocation_output),
+            "relocation_log": str(relocation_log),
+            "relocation_exit_code": relocated.returncode,
+            "status": ("relocated_to_nominal_target"
+                       if relocated.returncode == 0 else "relocation_failed"),
+        })
+        _atomic_json(root / "record.json", record)
+        if relocated.returncode != 0:
+            raise RuntimeError(
+                f"socket relocation failed; see {relocation_log}")
+    else:
+        _atomic_json(root / "record.json", record)
+    return record
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -407,7 +513,10 @@ def reconcile_completed_launches(manifest: dict) -> bool:
     return changed
 
 
-def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
+def run_slot(
+    slot: dict, campaign_root: Path, *, system_profile: Path,
+    endpoint_catalog: Path | None = None,
+) -> dict:
     stamp = time.strftime("%Y%m%d_%H%M%S")
     campaign_tag = slot.get("campaign_tag", "campaign81")
     tag = (f"{campaign_tag}_s{slot['slot_index']:03d}_{slot['position_id']}_"
@@ -446,6 +555,9 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
         "PRECISION_CAMPAIGN_ORIENTATION_TOLERANCE_DEG": "30",
         "PRECISION_RUN_TAG": tag,
     })
+    if endpoint_catalog is not None:
+        env["PRECISION_ENDPOINT_CATALOG"] = str(
+            endpoint_catalog.expanduser().resolve())
     log_dir = campaign_root / "logs"
     log_dir.mkdir(exist_ok=True)
     log_path = log_dir / f"{tag}.log"
@@ -769,6 +881,9 @@ def main(argv=None) -> int:
         "/home/hyunsu/precision_insertion_project/runtime/"
         "gap5_robotiq_rtx3090.env.sh"))
     parser.add_argument(
+        "--endpoint-catalog", type=Path,
+        help="explicit screened catalog used by every campaign slot")
+    parser.add_argument(
         "--max-launch-retries", type=int, default=3,
         help=("maximum launch failures for one slot in this invocation; "
               "historical failures never prevent resume"))
@@ -783,10 +898,27 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--stop-after-completed", type=int,
         help="commissioning/resume aid: return after this many new slots")
+    parser.add_argument("--socket-nominal-calibration", type=Path)
+    parser.add_argument("--socket-relocation-target-calibration", type=Path)
+    parser.add_argument("--socket-relocation-threshold-mm", type=float,
+                        default=10.0)
+    parser.add_argument("--socket-relocation-robot-config", type=Path)
+    parser.add_argument("--socket-relocation-shared-root", type=Path)
     args = parser.parse_args(argv)
     if (args.stop_after_completed is not None and
             args.stop_after_completed < 1):
         parser.error("--stop-after-completed must be positive")
+    socket_options = (
+        args.socket_nominal_calibration,
+        args.socket_relocation_target_calibration,
+        args.socket_relocation_robot_config,
+        args.socket_relocation_shared_root,
+    )
+    if any(value is not None for value in socket_options) and not all(
+            value is not None for value in socket_options):
+        parser.error("socket relocation needs all four socket path arguments")
+    if args.socket_relocation_threshold_mm < 0:
+        parser.error("--socket-relocation-threshold-mm must be nonnegative")
     root = args.campaign_root.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     manifest_path = root / "campaign.json"
@@ -856,12 +988,31 @@ def main(argv=None) -> int:
         for slot in manifest["slots"]:
             if slot["status"] == "completed":
                 continue
+            if all(value is not None for value in socket_options):
+                positioning = prepare_socket_for_slot(
+                    slot, root, system_profile=args.system_profile,
+                    endpoint_catalog=args.endpoint_catalog,
+                    nominal_calibration=(
+                        args.socket_nominal_calibration.expanduser().resolve()),
+                    relocation_target_calibration=(
+                        args.socket_relocation_target_calibration.expanduser().resolve()),
+                    relocation_threshold_mm=args.socket_relocation_threshold_mm,
+                    relocation_robot_config=(
+                        args.socket_relocation_robot_config.expanduser().resolve()),
+                    relocation_shared_root=(
+                        args.socket_relocation_shared_root.expanduser().resolve()),
+                )
+                slot.setdefault("socket_positioning", []).append(positioning)
+                manifest["updated_at_s"] = time.time()
+                _atomic_json(manifest_path, manifest)
             launches_this_invocation = 0
             while launches_this_invocation < args.max_launch_retries:
                 slot["status"] = "running"
                 manifest["updated_at_s"] = time.time()
                 _atomic_json(manifest_path, manifest)
-                result = run_slot(slot, root, system_profile=args.system_profile)
+                result = run_slot(
+                    slot, root, system_profile=args.system_profile,
+                    endpoint_catalog=args.endpoint_catalog)
                 launches_this_invocation += 1
                 result.setdefault("execution_contract", {})[
                     "post_trial_archive_required"] = args.archive_between_trials
