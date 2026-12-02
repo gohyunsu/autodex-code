@@ -1027,7 +1027,8 @@ def plan_corrected_axial_handoff(*, runner, planner,
             targets=targets, start_q=state.full_q,
             held_hand_q=state.full_q[7:], held_hand_source="measured",
             limits=path_limits, axial_waypoint_step_m=.005,
-            start_at_preinsert=True, exact_distances=False)
+            start_at_preinsert=True, exact_distances=False,
+            observed_held_target=True)
         if not planned.sampled_planning_pass or planned.axial_trajectory is None:
             return targets, endpoint, planned, planned.status
         return targets, endpoint, planned, "sampled_planning_pass"

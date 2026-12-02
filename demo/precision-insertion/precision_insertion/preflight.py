@@ -247,6 +247,7 @@ def plan_held_transfer_and_axial(
     exact_distances: bool = True,
     preferred_transfer_goal_q: np.ndarray | None = None,
     socket_pose_robot: np.ndarray | None = None,
+    observed_held_target: bool = False,
 ) -> InsertionPreflight:
     """Plan from a measured held state to preinsert and nominal 20 mm pose.
 
@@ -393,7 +394,8 @@ def plan_held_transfer_and_axial(
             descent_trajectory=axial, held_hand_q=held, limits=limits,
             lift_trajectory=lift, stop_on_first_geometry_failure=True,
             exact_distances=exact_distances,
-            socket_pose_robot=socket_pose_robot)
+            socket_pose_robot=socket_pose_robot,
+            observed_held_target=observed_held_target)
     if not sampled["sampled_clear"]:
         failures = sampled.get("failures")
         transfer_hit_socket = (

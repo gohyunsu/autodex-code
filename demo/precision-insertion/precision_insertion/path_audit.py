@@ -483,6 +483,7 @@ def audit_held_joint_paths(
     stop_on_first_geometry_failure: bool = False,
     exact_distances: bool = True,
     socket_pose_robot: np.ndarray | None = None,
+    observed_held_target: bool = False,
 ) -> dict[str, Any]:
     """Audit FK samples of lift, transfer and axial approach.
 
@@ -510,11 +511,33 @@ def audit_held_joint_paths(
         target_depth_m=targets.target_depth_m,
         preinsert_clearance_m=targets.preinsert_clearance_m,
         T_robot_socket_override=socket_pose_robot)
-    for name in ("T_robot_hand_preinsert", "T_robot_hand_entry",
-                 "T_robot_hand_verification", "T_robot_key_verification"):
-        if not np.allclose(getattr(refreshed, name), getattr(targets, name),
-                           atol=1e-8):
-            raise ValueError(f"stale insertion target: {name}")
+    if observed_held_target:
+        axis = np.asarray(targets.insertion_axis_robot, dtype=float)
+        if not np.isclose(np.linalg.norm(axis), 1., atol=1e-8):
+            raise ValueError("observed insertion target has a non-unit axis")
+        for suffix in ("preinsert", "entry", "verification"):
+            key = validate_se3(getattr(targets, f"T_robot_key_{suffix}"),
+                               name=f"observed key {suffix}")
+            hand = validate_se3(getattr(targets, f"T_robot_hand_{suffix}"),
+                                name=f"observed hand {suffix}")
+            if not np.allclose(key @ targets.T_key_hand, hand, atol=1e-8):
+                raise ValueError(
+                    f"observed key/hand relation changed at {suffix}")
+        entry_delta = (targets.T_robot_key_entry[:3, 3] -
+                       targets.T_robot_key_preinsert[:3, 3])
+        depth_delta = (targets.T_robot_key_verification[:3, 3] -
+                       targets.T_robot_key_entry[:3, 3])
+        if (not np.allclose(entry_delta,
+                            targets.preinsert_clearance_m * axis, atol=1e-8) or
+                not np.allclose(depth_delta,
+                                targets.target_depth_m * axis, atol=1e-8)):
+            raise ValueError("observed insertion target is not an axial stroke")
+    else:
+        for name in ("T_robot_hand_preinsert", "T_robot_hand_entry",
+                     "T_robot_hand_verification", "T_robot_key_verification"):
+            if not np.allclose(getattr(refreshed, name), getattr(targets, name),
+                               atol=1e-8):
+                raise ValueError(f"stale insertion target: {name}")
     if refreshed.task_geometry_sha256 != targets.task_geometry_sha256:
         raise ValueError("task geometry changed since targets were constructed")
     if (refreshed.socket_collision_mesh_sha256 !=
