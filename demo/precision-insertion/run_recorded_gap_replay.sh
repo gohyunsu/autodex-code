@@ -116,7 +116,7 @@ case "$ACTION" in
     require_file "$RELOCATION_TARGET"
     "$PY" -c 'import json,sys; p=json.load(open(sys.argv[1])); raise SystemExit(0 if p["all_positions_passed"] else 2)' "$PREFLIGHT/report.json"
     video_args=(--no-video-recording)
-    if [[ ${PRECISION_REPLAY_RECORD_VIDEO:-0} == 1 ]]; then
+    if [[ ${PRECISION_REPLAY_RECORD_VIDEO:-1} == 1 ]]; then
       video_args=(--video-recording)
     fi
     "$PY" "$ROOT/demo/precision-insertion/run_81_trial_campaign.py" resume \

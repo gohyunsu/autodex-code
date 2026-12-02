@@ -6,7 +6,16 @@ UNIT=precision-zerodex-franka.service
 PROBE=/home/hyunsu/precision-integrate-upright/demo/precision-insertion/probe_robot_feedback_only.py
 
 state_live() {
-  "$PY" -c "import importlib.util; p=importlib.util.spec_from_file_location("feedback_probe", "$PROBE"); m=importlib.util.module_from_spec(p); p.loader.exec_module(m); m.read_arm_feedback(host="127.0.0.1", timeout_s=2.0)"
+  "$PY" - "$PROBE" <<'PY'
+import importlib.util
+import sys
+
+probe = sys.argv[1]
+spec = importlib.util.spec_from_file_location("feedback_probe", probe)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+module.read_arm_feedback(host="127.0.0.1", timeout_s=2.0)
+PY
 }
 
 if state_live; then
