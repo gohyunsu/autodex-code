@@ -7,6 +7,9 @@ unset precision_experiment_dir
 
 export PRECISION_SOCKET_TRACKING_MODE=online
 
+# Three-frame center/axis average suppresses isolated tracker jitter.
+export PRECISION_MOVING_SOCKET_FILTER_FRAMES=${PRECISION_MOVING_SOCKET_FILTER_FRAMES:-3}
+
 # Keep the existing experiment alignment tolerances. They are used both for
 # pre-insertion alignment and for deciding whether descent must be retried.
 export PRECISION_MVGOTRACK_ENDPOINT=${PRECISION_MVGOTRACK_ENDPOINT:-tcp://147.46.219.136:5591}

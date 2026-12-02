@@ -36,6 +36,12 @@ The subscriber accepts a pair only when native-valid key and socket messages
 have the same frame_seq. It does not add score, workspace, jump, age, or
 retry-count gates.
 
+The current socket center and signed opening axis use a three-frame temporal
+mean by default. This removes isolated tracker jitter before applying the
+existing alignment tolerances; it does not introduce a new failure condition.
+The unobservable axial yaw is never averaged. The history length is configured
+with `PRECISION_MOVING_SOCKET_FILTER_FRAMES`.
+
 ## Symmetry
 
 The cylindrical key is reduced under D-infinity symmetry:
@@ -143,4 +149,3 @@ the branch-owned capture4 manager, run --check, and first move the socket only
 between correction cycles. Continuous slow motion can then be tested while
 the segmented descent evidence records whether and where re-correction was
 triggered.
-

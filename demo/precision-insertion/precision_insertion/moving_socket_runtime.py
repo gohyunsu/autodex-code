@@ -8,6 +8,7 @@ and planning stages.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 import json
 import os
@@ -22,7 +23,8 @@ from .assets import AssetPaths
 from .live_key_trial import ObservedLiveKey, PreparedLiveKeyTrial
 from .mvgotrack import (
     MVGoTrackMultiSubscriber, MVGoTrackPosePair,
-    alignment_from_tracker_pair, canonicalize_axisymmetric_socket_pose,
+    alignment_from_tracker_pair, average_axisymmetric_socket_poses,
+    canonicalize_axisymmetric_socket_pose,
 )
 from .mvgotrack_runtime import (
     MVGoTrackRuntime, MVGoTrackRuntimeConfig, lift_retention_from_motion,
@@ -45,6 +47,9 @@ class MovingSocketMVGoTrackRuntime(MVGoTrackRuntime):
     _last_frame_seq: int = field(default=-1, init=False)
     _lift_start_pair: MVGoTrackPosePair | None = field(
         default=None, init=False, repr=False)
+    _socket_pose_history: deque = field(
+        default_factory=deque, init=False, repr=False)
+    _socket_filter_frames: int = field(default=3, init=False, repr=False)
 
     def _accept_pair(self, pair: MVGoTrackPosePair) -> dict:
         expected = self.config.expected_calibration_session
@@ -55,11 +60,21 @@ class MovingSocketMVGoTrackRuntime(MVGoTrackRuntime):
         nominal_socket = validated_frozen_socket_pose(
             mode=self.runner.mode, shared_root=self.runner.shared_root,
             calibration=self.runner.calibration)
-        socket = canonicalize_axisymmetric_socket_pose(
+        socket_raw = canonicalize_axisymmetric_socket_pose(
             tracked_pose_world=pair.socket.pose_world,
             T_world_robot=np.asarray(
                 self.runner.calibration.record["c2r"], dtype=float),
             nominal_socket_robot=nominal_socket)
+        history = getattr(self, "_socket_pose_history", None)
+        if history is None:
+            history = deque()
+            self._socket_pose_history = history
+        frame_count = int(getattr(self, "_socket_filter_frames", 3))
+        history.append(socket_raw)
+        while len(history) > frame_count:
+            history.popleft()
+        socket = average_axisymmetric_socket_poses(
+            list(history), nominal_socket_robot=nominal_socket)
         self.runner._online_socket_pose_robot = socket
         self.runner._online_socket_frame_seq = pair.frame_seq
         if getattr(self.runner, "_postlift_preflight", None) is None:
@@ -68,10 +83,15 @@ class MovingSocketMVGoTrackRuntime(MVGoTrackRuntime):
                 "reason": "relative_alignment_deferred_until_planning_complete",
                 "frame_seq": pair.frame_seq,
                 "T_robot_socket": socket.tolist(),
+                "T_robot_socket_raw": socket_raw.tolist(),
+                "socket_pose_filter_frames": len(history),
                 "tracker_pose": pair.key.to_record(),
                 "socket_tracker_pose": pair.socket.to_record(),
             }
-        alignment = alignment_from_tracker_pair(runner=self.runner, pair=pair)
+        alignment = alignment_from_tracker_pair(
+            runner=self.runner, pair=pair, socket_pose_robot=socket)
+        alignment["T_robot_socket_raw"] = socket_raw.tolist()
+        alignment["socket_pose_filter_frames"] = len(history)
         self.runner._online_alignment = alignment
         return alignment
 
@@ -79,6 +99,12 @@ class MovingSocketMVGoTrackRuntime(MVGoTrackRuntime):
         observation = prepared.observation
         if observation.family != "cylinder":
             raise ValueError("moving-socket MV-GoTrack requires a cylinder mode")
+        self._socket_filter_frames = int(os.environ.get(
+            "PRECISION_MOVING_SOCKET_FILTER_FRAMES", "3"))
+        if self._socket_filter_frames < 1:
+            raise ValueError(
+                "PRECISION_MOVING_SOCKET_FILTER_FRAMES must be positive")
+        self._socket_pose_history.clear()
         local = (Path(self.runner.output_dir) / "mvgotrack_multi" /
                  f"init_{observation.capture_id}")
         local.mkdir(parents=True, exist_ok=False)

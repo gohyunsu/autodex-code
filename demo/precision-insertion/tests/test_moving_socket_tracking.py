@@ -22,6 +22,7 @@ from precision_insertion.moving_socket_descent import (  # noqa: E402
 )
 from precision_insertion.mvgotrack import (  # noqa: E402
     MVGoTrackPose, TRACKED_POSE_SCHEMA_MULTI,
+    average_axisymmetric_socket_poses,
     canonicalize_axisymmetric_socket_pose,
     socket_motion_exceeds_alignment,
 )
@@ -188,6 +189,43 @@ def test_cinf_socket_reduction_ignores_axial_yaw_and_axis_sign():
 
     np.testing.assert_allclose(reduced_yaw, nominal, atol=1e-12)
     np.testing.assert_allclose(reduced_flip, nominal, atol=1e-12)
+
+
+def test_cinf_temporal_average_suppresses_one_frame_axis_spike():
+    nominal = np.eye(4)
+    samples = []
+    for angle_deg in (0., 1.5, 0.):
+        angle = np.deg2rad(angle_deg)
+        pose = np.eye(4)
+        pose[:3, :3] = np.asarray([
+            [np.cos(angle), 0., np.sin(angle)],
+            [0., 1., 0.],
+            [-np.sin(angle), 0., np.cos(angle)],
+        ])
+        pose[0, 3] = angle_deg * .001
+        samples.append(pose)
+
+    averaged = average_axisymmetric_socket_poses(
+        samples, nominal_socket_robot=nominal)
+    axis_angle = np.arccos(np.clip(averaged[2, 2], -1., 1.))
+
+    assert np.rad2deg(axis_angle) == pytest.approx(.5, abs=.001)
+    assert averaged[0, 3] == pytest.approx(.0005)
+
+
+def test_cinf_temporal_average_ignores_axial_yaw_and_axis_sign():
+    nominal = np.eye(4)
+    yaw = np.eye(4)
+    yaw[:3, :3] = np.asarray([
+        [0., -1., 0.], [1., 0., 0.], [0., 0., 1.],
+    ])
+    flipped = np.eye(4)
+    flipped[:3, :3] = np.diag([1., -1., -1.])
+
+    averaged = average_axisymmetric_socket_poses(
+        [nominal, yaw, flipped], nominal_socket_robot=nominal)
+
+    np.testing.assert_allclose(averaged, nominal, atol=1e-12)
 
 
 def test_socket_motion_reuses_alignment_tolerances_and_ignores_yaw():

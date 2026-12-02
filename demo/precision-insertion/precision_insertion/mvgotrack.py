@@ -511,6 +511,40 @@ def canonicalize_axisymmetric_socket_pose(
     return validate_se3(result, name="symmetry-reduced T_robot_socket")
 
 
+def average_axisymmetric_socket_poses(
+    poses_robot: list[np.ndarray], *, nominal_socket_robot: np.ndarray,
+) -> np.ndarray:
+    """Average only the observable C-infinity center and signed +Z axis."""
+    if not poses_robot:
+        raise ValueError("socket pose average requires at least one pose")
+    nominal = validate_se3(
+        nominal_socket_robot, name="nominal T_robot_socket")
+    centers, axes = [], []
+    for index, value in enumerate(poses_robot):
+        pose = validate_se3(value, name=f"socket pose sample {index}")
+        axis = pose[:3, 2].copy()
+        axis /= np.linalg.norm(axis)
+        if float(axis @ nominal[:3, 2]) < 0.:
+            axis = -axis
+        centers.append(pose[:3, 3])
+        axes.append(axis)
+    z_axis = np.mean(np.asarray(axes), axis=0)
+    if np.linalg.norm(z_axis) <= 1e-9:
+        raise ValueError("socket pose average has an undefined opening axis")
+    z_axis /= np.linalg.norm(z_axis)
+    x_axis = nominal[:3, 0] - z_axis * float(nominal[:3, 0] @ z_axis)
+    if np.linalg.norm(x_axis) <= 1e-9:
+        x_axis = nominal[:3, 1] - z_axis * float(nominal[:3, 1] @ z_axis)
+    x_axis /= np.linalg.norm(x_axis)
+    y_axis = np.cross(z_axis, x_axis)
+    y_axis /= np.linalg.norm(y_axis)
+    x_axis = np.cross(y_axis, z_axis)
+    result = np.eye(4)
+    result[:3, :3] = np.column_stack((x_axis, y_axis, z_axis))
+    result[:3, 3] = np.mean(np.asarray(centers), axis=0)
+    return validate_se3(result, name="temporally averaged T_robot_socket")
+
+
 def socket_motion(
     reference_socket_robot: np.ndarray, current_socket_robot: np.ndarray,
 ) -> dict:
@@ -546,6 +580,7 @@ def socket_motion_exceeds_alignment(
 
 def alignment_from_tracker_pair(
     *, runner, pair: MVGoTrackPosePair,
+    socket_pose_robot: np.ndarray | None = None,
 ) -> dict:
     """Build a key-to-current-socket alignment from one synchronized frame."""
     paths = AssetPaths(Path(runner.shared_root), runner.mode)
@@ -554,9 +589,11 @@ def alignment_from_tracker_pair(
         mode=runner.mode, shared_root=runner.shared_root,
         calibration=runner.calibration)
     world_robot = np.asarray(runner.calibration.record["c2r"], dtype=float)
-    socket = canonicalize_axisymmetric_socket_pose(
+    socket = (canonicalize_axisymmetric_socket_pose(
         tracked_pose_world=pair.socket.pose_world,
         T_world_robot=world_robot, nominal_socket_robot=nominal_socket)
+        if socket_pose_robot is None else
+        validate_se3(socket_pose_robot, name="current T_robot_socket"))
     alignment = symmetry_reduced_alignment(
         tracked_pose_world=pair.key.pose_world, T_world_robot=world_robot,
         T_robot_socket=socket,
