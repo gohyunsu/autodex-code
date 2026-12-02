@@ -415,6 +415,10 @@ def _execute_stock_force_stroke(
         }
         _write_new(metric_path, metric)
         force_quality_path = output.with_name("insertion_force_quality.json")
+        terminal_force_limit = bool(result["force_limit_exceeded"])
+        force_limit_encountered = bool(
+            terminal_force_limit or
+            result.get("moving_socket_force_limit_encountered", False))
         force_quality = {
             "schema": "precision_insertion_force_quality_v1",
             "attempt_id": attempt.attempt_id,
@@ -422,8 +426,11 @@ def _execute_stock_force_stroke(
             "session_calibration_sha256": runner.session_sha256,
             "criterion": result["force_metric"],
             "threshold_n": result["force_threshold_n"],
-            "force_limit_exceeded": result["force_limit_exceeded"],
-            "smooth_insertion": not result["force_limit_exceeded"],
+            "force_limit_exceeded": force_limit_encountered,
+            "terminal_force_limit_exceeded": terminal_force_limit,
+            "smooth_insertion": not force_limit_encountered,
+            "force_retry_count": int(result.get(
+                "moving_socket_force_retry_count", 0)),
             "contact_force_increment_axis_n": result.get(
                 "contact_force_increment_axis_n"),
             "force_limit_action": force_limit_action,
@@ -462,6 +469,10 @@ def _execute_stock_force_stroke(
             "grasp_held": True,
             "retreat_completed": result["retreat_completed"],
             "force_limit_exceeded": result["force_limit_exceeded"],
+            "force_limit_encountered_during_descent": bool(
+                result.get("moving_socket_force_limit_encountered", False)),
+            "force_retry_count": int(result.get(
+                "moving_socket_force_retry_count", 0)),
             "force_limit_action": force_limit_action,
             "force_quality_record": {"path": str(force_quality_path),
                                      "sha256": _sha(force_quality_path)},

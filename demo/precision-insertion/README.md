@@ -106,7 +106,10 @@ tick. Contact response is selected explicitly with
 - `retreat` (default verification mode) stops the stream, follows only the
   actually visited socket-axis path backward to preinsert with the key
   gripped, records `force_abort`, and sends the held key through the existing
-  return-to-original-pose action.
+  return-to-original-pose action. In online-socket tracking mode, the same
+  measured retreat instead returns to preinsert, reobserves the key/socket
+  pair, rebuilds the corrected axial handoff, and retries insertion. No new
+  retry-count limit or force threshold is introduced by this loop.
 - `release_and_continue` (repeated experiment mode) records the same force
   crossing, stays at the measured contact pose, opens the gripper, retraces
   only the visited open-hand axis segment, reaches clear view, and continues
@@ -114,7 +117,10 @@ tick. Contact response is selected explicitly with
   the force trace a task success.
 
 Every stroke writes `insertion_force_quality.json`. `smooth_insertion` is
-true exactly when no sample crosses the incremental 12 N criterion;
+true exactly when no sample in the complete correction/retry sequence crosses
+the incremental 12 N criterion. A moving-socket retry additionally records
+`force_retry_count` and keeps terminal force status separate from an earlier
+recovered contact;
 `insertion_success` remains null there because final visual/manual outcome is
 stored independently. The FR3 integration now records
 that planned held transfer, descent, hand opening and clear-view exit from

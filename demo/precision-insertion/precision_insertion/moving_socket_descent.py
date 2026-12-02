@@ -76,6 +76,8 @@ class MovingSocketDescentController:
         begun = None
         events = []
         cycle = 0
+        force_retry_count = 0
+        force_limit_encountered = False
         while True:
             plan = self.plan.validated()
             reference = plan.socket_pose_robot
@@ -93,9 +95,30 @@ class MovingSocketDescentController:
                 visited = (segment.copy() if visited is None else
                            np.concatenate((visited, segment[1:]), axis=0))
                 if result["force_limit_exceeded"]:
+                    force_limit_encountered = True
                     retreat = None
                     if action == "retreat":
                         retreat = adapter.retreat_stock_force_path(visited)
+                    force_event = {
+                        "cycle": cycle, "segment": segment_index,
+                        "plan_source": plan.source,
+                        "force_limit_exceeded": True,
+                        "force_threshold_n": result.get("force_threshold_n"),
+                        "contact_force_increment_axis_n": result.get(
+                            "contact_force_increment_axis_n"),
+                        "retreat": retreat,
+                    }
+                    if retreat is not None:
+                        force_event["action"] = (
+                            "retreat_recorrect_replan_after_force")
+                        events.append(force_event)
+                        self.plan = self.recorrect_and_replan().validated()
+                        force_retry_count += 1
+                        cycle += 1
+                        restart = True
+                        break
+                    force_event["action"] = "hold_for_release_after_force"
+                    events.append(force_event)
                     return {
                         **result,
                         "started_at_s": begun,
@@ -110,6 +133,8 @@ class MovingSocketDescentController:
                             result["terminal_arm_q"]),
                         "moving_socket_cycles": events,
                         "moving_socket_cycle_count": cycle + 1,
+                        "moving_socket_force_limit_encountered": True,
+                        "moving_socket_force_retry_count": force_retry_count,
                         "moving_socket_final_handoff_path": plan.source,
                     }
                 current = validate_se3(
@@ -160,5 +185,8 @@ class MovingSocketDescentController:
                 "contact_handling": "stroke_completed_without_force_limit",
                 "moving_socket_cycles": events,
                 "moving_socket_cycle_count": cycle + 1,
+                "moving_socket_force_limit_encountered": (
+                    force_limit_encountered),
+                "moving_socket_force_retry_count": force_retry_count,
                 "moving_socket_final_handoff_path": plan.source,
             }

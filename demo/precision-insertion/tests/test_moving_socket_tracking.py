@@ -318,6 +318,25 @@ class _Adapter:
         return {"retreated": True}
 
 
+class _ForceOnceAdapter(_Adapter):
+    def follow_stock_force_segment(
+        self, axial, *, baseline_force_robot_n, force_axis_robot,
+    ):
+        result = super().follow_stock_force_segment(
+            axial, baseline_force_robot_n=baseline_force_robot_n,
+            force_axis_robot=force_axis_robot)
+        if len(self.segments) == 1:
+            result.update({
+                "safety_abort": True,
+                "force_limit_exceeded": True,
+                "force_limit_action": "retreat",
+                "contact_handling": "held_at_contact",
+                "contact_force_increment_axis_n": 12.4,
+                "terminal_arm_q": np.asarray(axial)[-1, :7].tolist(),
+            })
+        return result
+
+
 def test_stable_socket_completes_segmented_descent_without_replan():
     adapter = _Adapter()
     controller = MovingSocketDescentController(
@@ -335,6 +354,62 @@ def test_stable_socket_completes_segmented_descent_without_replan():
     assert result["moving_socket_final_handoff_path"] == "initial"
     assert len(adapter.segments) == 2
     assert adapter.retreats == []
+
+
+def test_force_stop_retreats_recorrects_and_retries_insertion():
+    adapter = _ForceOnceAdapter()
+    replans = []
+
+    def replan():
+        replans.append(True)
+        return _plan(x=0., source="force_replanned")
+
+    controller = MovingSocketDescentController(
+        initial_plan=_plan(x=0., source="initial"),
+        observe_socket=lambda: np.eye(4),
+        recorrect_and_replan=replan,
+        baseline_force=lambda: np.zeros(3),
+        translation_tolerance_m=.001,
+        axis_tolerance_rad=np.deg2rad(1.))
+
+    result = controller.run(adapter, force_limit_action="retreat")
+
+    assert replans == [True]
+    assert len(adapter.retreats) == 1
+    np.testing.assert_allclose(adapter.retreats[0], adapter.segments[0])
+    assert len(adapter.segments) == 3
+    assert result["safety_abort"] is False
+    assert result["force_limit_exceeded"] is False
+    assert result["moving_socket_force_limit_encountered"] is True
+    assert result["moving_socket_force_retry_count"] == 1
+    assert result["moving_socket_cycle_count"] == 2
+    assert result["moving_socket_final_handoff_path"] == "force_replanned"
+    force_event = result["moving_socket_cycles"][0]
+    assert force_event["action"] == (
+        "retreat_recorrect_replan_after_force")
+    assert force_event["contact_force_increment_axis_n"] == 12.4
+
+
+def test_release_policy_keeps_force_stop_terminal_without_recorrection():
+    adapter = _ForceOnceAdapter()
+    controller = MovingSocketDescentController(
+        initial_plan=_plan(x=0., source="initial"),
+        observe_socket=lambda: pytest.fail("unexpected socket observation"),
+        recorrect_and_replan=lambda: pytest.fail("unexpected replan"),
+        baseline_force=lambda: np.zeros(3),
+        translation_tolerance_m=.001,
+        axis_tolerance_rad=np.deg2rad(1.))
+
+    result = controller.run(
+        adapter, force_limit_action="release_and_continue")
+
+    assert adapter.retreats == []
+    assert result["safety_abort"] is True
+    assert result["force_limit_exceeded"] is True
+    assert result["moving_socket_force_limit_encountered"] is True
+    assert result["moving_socket_force_retry_count"] == 0
+    assert result["moving_socket_cycles"][0]["action"] == (
+        "hold_for_release_after_force")
 
 
 def test_socket_motion_retreats_visited_path_then_uses_replanned_descent():
