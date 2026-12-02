@@ -87,6 +87,7 @@ def execute_bound_guarded_insertion(
     enable_robot_motion: bool = False,
     observed_xy_retry: bool = False,
     force_limit_action: str = "retreat",
+    moving_socket_controller=None,
 ) -> dict:
     """Run one bound axial stroke; never infer physical key insertion.
 
@@ -186,7 +187,10 @@ def execute_bound_guarded_insertion(
             output=output, started_path=started_path, failure_path=failure_path,
             motion_interlock=motion_interlock,
             enable_robot_motion=enable_robot_motion,
-            force_limit_action=force_action)
+            force_limit_action=force_action,
+            moving_socket_controller=moving_socket_controller)
+    if moving_socket_controller is not None:
+        raise ValueError("moving-socket descent requires the stock force adapter")
     pre_state.validate(
         max_arm_hand_skew_s=limits.max_arm_hand_skew_s,
         max_hand_command_error_raw=limits.max_hand_command_error_raw,
@@ -309,6 +313,7 @@ def _execute_stock_force_stroke(
     started_path: Path, failure_path: Path,
     motion_interlock: Callable[[], bool], enable_robot_motion: bool,
     force_limit_action: str,
+    moving_socket_controller=None,
 ) -> dict:
     """Use stock force stop with an explicit verification/experiment action."""
     if enable_robot_motion is not True or motion_interlock() is not True:
@@ -333,12 +338,30 @@ def _execute_stock_force_stroke(
         **base, "schema": "precision_insertion_stock_force_started_v1",
         "requested_at_s": _wall_time()})
     try:
-        result = adapter.follow_stock_force_insertion(
-            axial.copy(),
-            baseline_force_robot_n=pre_state.wrench[:3].copy(),
-            force_axis_robot=np.asarray(
-                runner.calibration.socket_pose_robot, dtype=np.float64)[:3, 2],
-            force_limit_action=force_limit_action)
+        if moving_socket_controller is None:
+            result = adapter.follow_stock_force_insertion(
+                axial.copy(),
+                baseline_force_robot_n=pre_state.wrench[:3].copy(),
+                force_axis_robot=np.asarray(
+                    runner.calibration.socket_pose_robot, dtype=np.float64)[:3, 2],
+                force_limit_action=force_limit_action)
+        else:
+            result = moving_socket_controller.run(
+                adapter, force_limit_action=force_limit_action)
+            final_path = Path(
+                result["moving_socket_final_handoff_path"]).expanduser().resolve()
+            final_handoff = verify_guarded_axial_handoff(final_path)
+            if (final_handoff["attempt_id"] != attempt.attempt_id or
+                    final_handoff["candidate_id"] != attempt.candidate_id or
+                    final_handoff["session_calibration_sha256"] !=
+                    runner.session_sha256):
+                raise RuntimeError(
+                    "moving socket controller returned another axial handoff")
+            base["moving_socket_initial_axial_handoff"] = binding
+            base["axial_handoff"] = {
+                "path": str(final_path), "sha256": _sha(final_path)}
+            base["trajectory_archive_sha256"] = final_handoff[
+                "trajectory_archive_sha256"]
         expected_retreat = bool(
             isinstance(result, dict) and
             result.get("safety_abort") is True and

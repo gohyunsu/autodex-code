@@ -296,6 +296,7 @@ def _audit_held_geometry_samples(
     ignored_pairs: frozenset[tuple[str, str]] = frozenset(),
     stop_on_first_failure: bool = False,
     collision_only_if_clear: bool = False,
+    socket_pose_robot: np.ndarray | None = None,
 ) -> tuple[list[dict], dict[str, float], dict[str, str]]:
     """One collision implementation for held transfer and lateral-shift paths.
 
@@ -305,6 +306,13 @@ def _audit_held_geometry_samples(
     """
     fixed, world_hashes = _fixed_world_models(
         calibration, mode=mode, shared_root=shared_root)
+    if socket_pose_robot is not None:
+        fixed = dict(fixed)
+        name = "mesh/fixture_socket"
+        model, _pose, mesh, occupancy = fixed[name]
+        fixed[name] = (model, validate_se3(
+            socket_pose_robot, name="online audit T_robot_socket"),
+            mesh, occupancy)
     paths = AssetPaths(Path(shared_root).expanduser().resolve(), mode)
     key_path = paths.raw_mesh(mode.key_object)
     robot_path = paths.robot_urdf
@@ -474,6 +482,7 @@ def audit_held_joint_paths(
     lift_trajectory: np.ndarray | None = None,
     stop_on_first_geometry_failure: bool = False,
     exact_distances: bool = True,
+    socket_pose_robot: np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Audit FK samples of lift, transfer and axial approach.
 
@@ -499,7 +508,8 @@ def audit_held_joint_paths(
         cylinder_yaw_gauge_socket_rad=(
             targets.cylinder_yaw_gauge_socket_rad),
         target_depth_m=targets.target_depth_m,
-        preinsert_clearance_m=targets.preinsert_clearance_m)
+        preinsert_clearance_m=targets.preinsert_clearance_m,
+        T_robot_socket_override=socket_pose_robot)
     for name in ("T_robot_hand_preinsert", "T_robot_hand_entry",
                  "T_robot_hand_verification", "T_robot_key_verification"):
         if not np.allclose(getattr(refreshed, name), getattr(targets, name),
@@ -634,7 +644,8 @@ def audit_held_joint_paths(
                 allow_initial_key_table_support=lift is not None,
                 stop_on_first_failure=stop_on_first_geometry_failure,
                 collision_only_if_clear=(stop_on_first_geometry_failure and
-                                         not exact_distances)))
+                                         not exact_distances),
+                socket_pose_robot=socket_pose_robot))
     failures.extend(geometry_failures)
     geometry_scan_complete = not (
         stop_on_first_geometry_failure and

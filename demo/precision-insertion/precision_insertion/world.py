@@ -179,7 +179,8 @@ def build_trial_scene_from_session(
 
 
 def build_held_scene_from_trial(*, trial_scene: dict,
-                                calibration: SessionCalibration) -> dict:
+                                calibration: SessionCalibration,
+                                socket_pose_robot: np.ndarray | None = None) -> dict:
     """Remove only the carried key; retain the session's socket and table.
 
     AutoDex's historical reset code constructs an empty mesh world after
@@ -202,4 +203,10 @@ def build_held_scene_from_trial(*, trial_scene: dict,
             {name: spec for name, spec in trial_scene["mesh"].items()
              if name != "target"} != frozen["mesh"]):
         raise ValueError("trial fixed obstacles differ from frozen session world")
-    return copy.deepcopy(frozen)
+    result = copy.deepcopy(frozen)
+    if socket_pose_robot is not None:
+        current = validate_se3(
+            socket_pose_robot, name="online collision T_robot_socket")
+        result["mesh"]["fixture_socket"]["pose"] = (
+            se32cart(current).tolist())
+    return result

@@ -378,7 +378,8 @@ class StockSuccessfulKeyExtraction:
             raise ValueError("extraction drop clearance must be positive")
         self._prepared: _PreparedExtraction | None = None
 
-    def prepare(self, *, runner, release_plan_path: Path) -> Path:
+    def prepare(self, *, runner, release_plan_path: Path,
+                revision: int = 0) -> Path:
         """Bind reset to this attempt without planning through the socket."""
         attempt = runner.active_attempt
         if attempt is None or runner._attempt_dir is None:
@@ -389,8 +390,12 @@ class StockSuccessfulKeyExtraction:
                 release["candidate_id"] != attempt.candidate_id or
                 release["session_calibration_sha256"] != runner.session_sha256):
             raise ValueError("extraction release plan belongs to another attempt")
-        binding_path = (Path(runner._attempt_dir) /
-                        "successful_key_extraction_deferred.json")
+        if type(revision) is not int or revision < 0:
+            raise ValueError("extraction preparation revision must be nonnegative")
+        binding_name = ("successful_key_extraction_deferred.json"
+                        if revision == 0 else
+                        f"successful_key_extraction_deferred_{revision:03d}.json")
+        binding_path = Path(runner._attempt_dir) / binding_name
         _write_new(binding_path, {
             "schema": "precision_insertion_deferred_radial_extraction_v1",
             "attempt_id": attempt.attempt_id,

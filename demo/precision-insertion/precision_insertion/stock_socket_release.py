@@ -22,7 +22,10 @@ from .insertion_checkpoint import _metric_record
 from .post_insertion_release import (
     SCHEMA as RELEASE_SCHEMA, verify_post_insertion_release,
 )
-from .socket_release import plan_socket_release_exit, verify_socket_release_plan
+from .socket_release import (
+    plan_socket_release_exit, release_collision_scene,
+    verify_socket_release_plan,
+)
 from .stock_force_insertion import reverse_executed_path
 from .timing_profile import timed
 
@@ -38,6 +41,7 @@ class _PreparedRelease:
     report_sha256: str
     report: dict
     paths: dict[str, np.ndarray]
+    revision: int
 
 
 class StockSocketRelease:
@@ -56,30 +60,39 @@ class StockSocketRelease:
         self.successful_extraction = successful_extraction
         self._prepared: _PreparedRelease | None = None
 
-    def prepare(self, live, runner, decision, handoff_report_path: Path) -> Path:
+    def prepare(self, live, runner, decision, handoff_report_path: Path,
+                *, replace_same_attempt: bool = False) -> Path:
         """Preflight opening and exit before the robot enters the socket."""
         if (runner is not live.opened.runner or
                 runner.current_decision() != decision or
                 decision.action != "await_guarded_insertion_and_observation" or
-                runner.active_attempt is None or
-                self._prepared is not None and self._prepared.attempt_id ==
-                runner.active_attempt.attempt_id):
+                runner.active_attempt is None):
             raise ValueError("release preflight belongs to another live attempt")
+        same_attempt = (self._prepared is not None and
+                        self._prepared.attempt_id ==
+                        runner.active_attempt.attempt_id)
+        if same_attempt and not replace_same_attempt:
+            raise ValueError("release preflight belongs to another live attempt")
+        revision = self._prepared.revision + 1 if same_attempt else 0
+        folder_name = ("socket_release_plan" if revision == 0 else
+                       f"socket_release_plan_replan_{revision:03d}")
         report = plan_socket_release_exit(
             runner=runner, planner=self.planner,
             handoff_report_path=handoff_report_path,
             limits=self.path_limits,
-            output_dir=Path(runner._attempt_dir) / "socket_release_plan")
+            output_dir=Path(runner._attempt_dir) / folder_name)
         verified, paths = verify_socket_release_plan(report)
         # The insertion stroke follows immediately. Keep the already verified
         # plan in memory so release does not re-read meshes and archives while
         # the robot is at the socket.
         self._prepared = _PreparedRelease(
             runner.active_attempt.attempt_id, report, _sha(report),
-            verified, paths)
+            verified, paths, revision)
         if self.successful_extraction is not None:
-            self.successful_extraction.prepare(
-                runner=runner, release_plan_path=report)
+            kwargs = {"runner": runner, "release_plan_path": report}
+            if revision:
+                kwargs["revision"] = revision
+            self.successful_extraction.prepare(**kwargs)
         return report
 
     def __call__(self, live, runner, decision, execution: dict) -> Path:
@@ -102,8 +115,10 @@ class StockSocketRelease:
         prepared = self._prepared
         report_path = prepared.report_path
         report, paths = prepared.report, prepared.paths
+        handoff = json.loads(Path(report["handoff"]["path"]).read_text(
+            encoding="utf-8"))
         scene_sha = hashlib.sha256(json.dumps(
-            runner.calibration.collision_scene, sort_keys=True,
+            release_collision_scene(runner, handoff), sort_keys=True,
             allow_nan=False).encode()).hexdigest()
         if scene_sha != report["fixed_scene_sha256"]:
             raise ValueError("frozen socket world changed after release preflight")

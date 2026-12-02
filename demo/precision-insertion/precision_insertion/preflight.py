@@ -23,6 +23,7 @@ from autodex.utils.conversion import cart2se3
 from .assets import AssetPaths
 from .axis_jacobian import plan_jacobian_axis_stroke
 from .end_effector import planner_end_effector_spec
+from .world import build_held_scene_from_trial
 from .geometry import pose_angle_deg, validate_se3
 from .path_audit import PathAuditLimits, audit_held_joint_paths
 from .targets import InsertionTargets
@@ -245,6 +246,7 @@ def plan_held_transfer_and_axial(
     start_at_preinsert: bool = False,
     exact_distances: bool = True,
     preferred_transfer_goal_q: np.ndarray | None = None,
+    socket_pose_robot: np.ndarray | None = None,
 ) -> InsertionPreflight:
     """Plan from a measured held state to preinsert and nominal 20 mm pose.
 
@@ -274,6 +276,10 @@ def plan_held_transfer_and_axial(
             {name: value for name, value in trial_scene["mesh"].items()
              if name != "target"} != frozen.get("mesh")):
         raise ValueError("trial scene differs from frozen socket/table world")
+    planning_scene = (trial_scene if socket_pose_robot is None else
+                      build_held_scene_from_trial(
+                          trial_scene=trial_scene, calibration=calibration,
+                          socket_pose_robot=socket_pose_robot))
     start = np.asarray(start_q, dtype=np.float64)
     if (start.shape != (spec.full_dof,) or not np.all(np.isfinite(start)) or
             not np.allclose(start[7:], held, atol=1e-4, rtol=0)):
@@ -316,7 +322,7 @@ def plan_held_transfer_and_axial(
                 raise ValueError(
                     "preferred transfer endpoint must preserve the measured hold")
         transfer_kwargs = {
-            "scene_cfg": trial_scene,
+            "scene_cfg": planning_scene,
             "include_obj_obstacle": False,
             "return_result": True,
             "lock_hand": True,
@@ -355,7 +361,7 @@ def plan_held_transfer_and_axial(
         query = plan_jacobian_axis_stroke(
             planner, transfer[-1], targets.T_robot_hand_preinsert,
             targets.T_robot_hand_verification,
-            axis_robot=targets.insertion_axis_robot, scene_cfg=trial_scene,
+            axis_robot=targets.insertion_axis_robot, scene_cfg=planning_scene,
             expected_travel_m=travel, step_m=step)
     query_records.extend({
         **row, "planner_api": "plan_jacobian_axis_stroke",
@@ -386,7 +392,8 @@ def plan_held_transfer_and_axial(
             planner=planner, transfer_trajectory=transfer,
             descent_trajectory=axial, held_hand_q=held, limits=limits,
             lift_trajectory=lift, stop_on_first_geometry_failure=True,
-            exact_distances=exact_distances)
+            exact_distances=exact_distances,
+            socket_pose_robot=socket_pose_robot)
     if not sampled["sampled_clear"]:
         failures = sampled.get("failures")
         transfer_hit_socket = (
@@ -433,7 +440,7 @@ def plan_held_transfer_and_axial(
                         planner, staging[-1], staging_pose,
                         targets.T_robot_hand_preinsert,
                         axis_robot=targets.insertion_axis_robot,
-                        scene_cfg=trial_scene,
+                        scene_cfg=planning_scene,
                         expected_travel_m=staging_height,
                         step_m=step)
                     query_records.extend({
@@ -455,7 +462,7 @@ def plan_held_transfer_and_axial(
                             targets.T_robot_hand_preinsert,
                             targets.T_robot_hand_verification,
                             axis_robot=targets.insertion_axis_robot,
-                            scene_cfg=trial_scene,
+                            scene_cfg=planning_scene,
                             expected_travel_m=travel, step_m=step)
                         query_records.extend({
                             **row,
@@ -480,6 +487,7 @@ def plan_held_transfer_and_axial(
                                     transfer_trajectory=staged_transfer,
                                     descent_trajectory=staged_axial_path,
                                     held_hand_q=held, limits=limits,
+                                    socket_pose_robot=socket_pose_robot,
                                     lift_trajectory=lift,
                                     stop_on_first_geometry_failure=True,
                                     exact_distances=exact_distances)

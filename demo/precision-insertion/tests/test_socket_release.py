@@ -437,3 +437,57 @@ def test_stock_release_never_opens_after_force_stop(tmp_path, monkeypatch):
     next_report = callback.prepare(next_live, next_runner, decision,
                                    next_handoff)
     assert next_report.is_file()
+
+
+def test_online_release_preflight_replaces_same_attempt_with_new_revision(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(stock_socket_release,
+                        "is_demo_completion_checked_executor", lambda _: True)
+    planned = []
+
+    def plan_socket_release_exit(*, output_dir, **_kwargs):
+        folder = Path(output_dir)
+        folder.mkdir()
+        report = folder / "report.json"
+        report.write_text(json.dumps({"revision": len(planned)}),
+                          encoding="utf-8")
+        planned.append(report)
+        return report
+
+    monkeypatch.setattr(
+        stock_socket_release, "plan_socket_release_exit",
+        plan_socket_release_exit)
+    monkeypatch.setattr(
+        stock_socket_release, "verify_socket_release_plan",
+        lambda path: ({"path": str(path)}, {}))
+    attempt_dir = tmp_path / "attempt"
+    attempt_dir.mkdir()
+    decision = SimpleNamespace(
+        action="await_guarded_insertion_and_observation")
+    runner = SimpleNamespace(
+        active_attempt=SimpleNamespace(attempt_id="attempt_1"),
+        _attempt_dir=attempt_dir)
+    runner.current_decision = lambda: decision
+    live = SimpleNamespace(opened=SimpleNamespace(runner=runner))
+    extraction_calls = []
+    extraction = SimpleNamespace(
+        prepare=lambda **kwargs: extraction_calls.append(kwargs))
+    callback = stock_socket_release.StockSocketRelease(
+        executor=object(), planner=object(), read_state=lambda: None,
+        path_limits=object(), successful_extraction=extraction)
+
+    first = callback.prepare(
+        live, runner, decision, tmp_path / "handoff_0.json")
+    second = callback.prepare(
+        live, runner, decision, tmp_path / "handoff_1.json",
+        replace_same_attempt=True)
+
+    assert first.parent.name == "socket_release_plan"
+    assert second.parent.name == "socket_release_plan_replan_001"
+    assert extraction_calls[0]["release_plan_path"] == first
+    assert "revision" not in extraction_calls[0]
+    assert extraction_calls[1]["release_plan_path"] == second
+    assert extraction_calls[1]["revision"] == 1
+    with pytest.raises(ValueError, match="another live attempt"):
+        callback.prepare(
+            live, runner, decision, tmp_path / "handoff_2.json")

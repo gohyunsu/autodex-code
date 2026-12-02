@@ -52,6 +52,7 @@ from .visual_views import assessment_cameras
 from .mvgotrack_runtime import (
     MVGoTrackRuntime, MVGoTrackRuntimeConfig,
 )
+from .moving_socket_runtime import MovingSocketMVGoTrackRuntime
 from .campaign_key_normalization import CampaignKeyNormalizer
 
 
@@ -479,7 +480,15 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
         if (family == "cylinder" and options.xy_estimator == "mvgotrack"):
             if mvgotrack_runtime is not None:
                 raise RuntimeError("MV-GoTrack runtime was already assembled")
-            mvgotrack_runtime = MVGoTrackRuntime(
+            socket_tracking_mode = os.environ.get(
+                "PRECISION_SOCKET_TRACKING_MODE", "fixed").strip().lower()
+            if socket_tracking_mode not in {"fixed", "online"}:
+                raise ValueError(
+                    "PRECISION_SOCKET_TRACKING_MODE must be fixed or online")
+            runtime_type = (MovingSocketMVGoTrackRuntime
+                            if socket_tracking_mode == "online" else
+                            MVGoTrackRuntime)
+            mvgotrack_runtime = runtime_type(
                 MVGoTrackRuntimeConfig.from_environment(),
                 runner=live.opened.runner, planner=core.planner,
                 read_state=core.read_state)
@@ -488,6 +497,8 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
             stages["key_planning"]["on_prepared"] = (
                 mvgotrack_runtime.await_initialized)
             stages["task"]["mvgotrack"] = mvgotrack_runtime
+            stages["task"]["online_socket_tracking"] = (
+                socket_tracking_mode == "online")
             stages["lift"]["begin_lift_motion_observation"] = (
                 mvgotrack_runtime.begin_lift_motion_observation)
             stages["lift"]["finish_lift_motion_observation"] = (

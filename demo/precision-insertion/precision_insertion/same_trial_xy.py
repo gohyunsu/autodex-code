@@ -13,6 +13,7 @@ import hashlib
 from itertools import combinations
 import json
 import math
+from typing import Mapping
 from pathlib import Path
 import time
 
@@ -46,6 +47,62 @@ from .world import build_held_scene_from_trial, validated_frozen_socket_pose
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
+def current_socket_pose_robot(runner) -> np.ndarray:
+    """Return online pose when the separate moving-socket mode supplies it."""
+    value = getattr(runner, "_online_socket_pose_robot", None)
+    if value is not None:
+        return validate_se3(value, name="current online T_robot_socket")
+    return validated_frozen_socket_pose(
+        mode=runner.mode, shared_root=runner.shared_root,
+        calibration=runner.calibration)
+
+
+def current_tracked_key_pose_robot(
+    runner, socket: np.ndarray, fallback: np.ndarray,
+) -> np.ndarray:
+    """Reconstruct the Dinf key pose from its tracked tip and unoriented axis."""
+    alignment = getattr(runner, "_online_alignment", None)
+    if not isinstance(alignment, Mapping):
+        return validate_se3(fallback, name="fallback held key pose")
+    tip_socket = np.asarray(alignment.get("tip_socket_m"), dtype=float)
+    axis_socket = np.asarray(alignment.get("insertion_axis_socket"), dtype=float)
+    if (tip_socket.shape != (3,) or axis_socket.shape != (3,) or
+            not np.all(np.isfinite(tip_socket)) or
+            not np.all(np.isfinite(axis_socket)) or
+            np.linalg.norm(axis_socket) <= 1e-9):
+        raise ValueError("online alignment lacks a finite key tip and axis")
+    geometry = json.loads(AssetPaths(
+        Path(runner.shared_root), runner.mode).task_geometry.read_text(
+            encoding="utf-8"))
+    key_frame = geometry["key_frame"]
+    local_axis = np.asarray(key_frame["insertion_axis"], dtype=float)
+    local_axis /= np.linalg.norm(local_axis)
+    nominal = validate_se3(fallback, name="nominal held key pose")
+    nominal_axis = nominal[:3, :3] @ local_axis
+    observed_axis = socket[:3, :3] @ axis_socket
+    observed_axis /= np.linalg.norm(observed_axis)
+    cross = np.cross(nominal_axis, observed_axis)
+    sine = float(np.linalg.norm(cross))
+    cosine = float(np.clip(nominal_axis @ observed_axis, -1., 1.))
+    if sine <= 1e-9:
+        if cosine >= 0.:
+            turn = np.eye(3)
+        else:
+            orthogonal = nominal[:3, 0]
+            if abs(float(orthogonal @ nominal_axis)) > .9:
+                orthogonal = nominal[:3, 1]
+            orthogonal -= nominal_axis * float(orthogonal @ nominal_axis)
+            orthogonal /= np.linalg.norm(orthogonal)
+            turn = cv2.Rodrigues(orthogonal * math.pi)[0]
+    else:
+        turn = cv2.Rodrigues(
+            cross / sine * math.atan2(sine, cosine))[0]
+    result = np.eye(4)
+    result[:3, :3] = turn @ nominal[:3, :3]
+    tip_robot = (socket @ np.r_[tip_socket, 1.])[:3]
+    tip_local = local_axis * float(key_frame["tip_z_m"])
+    result[:3, 3] = tip_robot - result[:3, :3] @ tip_local
+    return validate_se3(result, name="tracked T_robot_key")
 
 def _write(path: Path, record: dict) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -438,9 +495,7 @@ def rank_lateral_observation_offsets(*, runner, current_xy_socket_m,
     xy = np.asarray(current_xy_socket_m, float)
     if xy.shape != (2,) or not np.all(np.isfinite(xy)):
         raise ValueError("current nominal socket XY must be finite")
-    socket = validated_frozen_socket_pose(
-        mode=runner.mode, shared_root=runner.shared_root,
-        calibration=runner.calibration)
+    socket = current_socket_pose_robot(runner)
     geometry = json.loads(AssetPaths(
         Path(runner.shared_root), runner.mode).task_geometry.read_text())
     key = runner._postlift_preflight.targets.T_robot_key_preinsert
@@ -544,17 +599,34 @@ def plan_and_execute_shift(*, runner, planner, adapter, read_state,
     start = read_state()
     if not isinstance(start, LiveRobotState):
         raise TypeError("same-trial shift needs measured FR3/end-effector state")
-    socket = validated_frozen_socket_pose(
-        mode=runner.mode, shared_root=runner.shared_root,
-        calibration=runner.calibration)
+    socket = current_socket_pose_robot(runner)
     start_wrist = validate_se3(planner.fk_wrist(start.full_q),
                                name="current measured wrist FK")
     residual = np.asarray(residual_socket_m, dtype=float)
     if residual.shape != (2,) or not np.all(np.isfinite(residual)):
         raise ValueError("held key residual must contain finite socket XY")
-    key_at_hold = runner._postlift_preflight.targets.T_robot_key_preinsert.copy()
-    key_at_hold[:3, 3] += (socket[:3, :2] @ residual +
-                           socket[:3, 2] * current_axis_raise_socket_m)
+    original_targets = runner._postlift_preflight.targets
+    if isinstance(getattr(runner, "_online_alignment", None), Mapping):
+        dynamic_nominal = build_rigid_insertion_targets(
+            mode=runner.mode, shared_root=runner.shared_root,
+            calibration=runner.calibration,
+            T_key_hand=original_targets.T_key_hand,
+            xy_offset_socket_m=tuple(residual),
+            cylinder_yaw_gauge_socket_rad=(
+                original_targets.cylinder_yaw_gauge_socket_rad),
+            target_depth_m=original_targets.target_depth_m,
+            preinsert_clearance_m=(
+                original_targets.preinsert_clearance_m +
+                current_axis_raise_socket_m),
+            T_robot_socket_override=socket)
+        key_at_hold = current_tracked_key_pose_robot(
+            runner, socket, dynamic_nominal.T_robot_key_preinsert)
+    else:
+        key_at_hold = original_targets.T_robot_key_preinsert.copy()
+        key_at_hold[:3, 3] += (
+            socket[:3, :2] @ residual +
+            socket[:3, 2] * current_axis_raise_socket_m)
+
     def unavailable(status: str) -> None:
         action = ("_tilt" if np.linalg.norm(tilt) else
                   "_yaw" if yaw_increment_socket_rad else
@@ -611,7 +683,8 @@ def plan_and_execute_shift(*, runner, planner, adapter, read_state,
         axis_increment_socket_m, yaw_increment_socket_rad, tilt)
     scene = build_held_scene_from_trial(
         trial_scene=runner._preflight.trial_scene,
-        calibration=runner.calibration)
+        calibration=runner.calibration,
+        socket_pose_robot=socket)
     pure_xy = (np.linalg.norm(increment) > 0 and
                axis_increment_socket_m == 0. and
                yaw_increment_socket_rad == 0. and
@@ -687,7 +760,8 @@ def plan_and_execute_shift(*, runner, planner, adapter, read_state,
         calibration=runner.calibration, wrist=wrist,
         T_key_hand=held_relation, held_hand_q=start.full_q[7:],
         minimum_hand_clearance_m=path_limits.minimum_hand_clearance_m,
-        stop_on_first_failure=True, collision_only_if_clear=True)
+        stop_on_first_failure=True, collision_only_if_clear=True,
+        socket_pose_robot=socket)
     if geometry_failures:
         unavailable("held_xy_path_intersects_frozen_world")
     folder = (Path(runner._attempt_dir) / "same_trial_xy" / "shifts" /
@@ -829,14 +903,43 @@ def plan_corrected_axial_handoff(*, runner, planner,
             None if alignment_observed else residual.tolist()),
         "residual_source": residual_source,
     }
-    socket = validated_frozen_socket_pose(
-        mode=runner.mode, shared_root=runner.shared_root,
-        calibration=runner.calibration)
+    socket = current_socket_pose_robot(runner)
     state = read_state()
     if not math.isfinite(axis_raise_m):
         raise ValueError("same-trial axial drift must be finite")
-    provisional = _shifted_targets(
-        original, socket, total, residual, axis_raise_m)
+    measured_wrist = validate_se3(planner.fk_wrist(state.full_q),
+                                  name="corrected measured wrist FK")
+    if isinstance(getattr(runner, "_online_alignment", None), Mapping):
+        dynamic_nominal = build_rigid_insertion_targets(
+            mode=runner.mode, shared_root=runner.shared_root,
+            calibration=runner.calibration, T_key_hand=original.T_key_hand,
+            xy_offset_socket_m=tuple(residual),
+            cylinder_yaw_gauge_socket_rad=(
+                original.cylinder_yaw_gauge_socket_rad),
+            target_depth_m=original.target_depth_m,
+            preinsert_clearance_m=(
+                original.preinsert_clearance_m + axis_raise_m),
+            T_robot_socket_override=socket)
+        tracked_key = current_tracked_key_pose_robot(
+            runner, socket, dynamic_nominal.T_robot_key_preinsert)
+        relation = np.linalg.inv(tracked_key) @ measured_wrist
+        provisional = build_rigid_insertion_targets(
+            mode=runner.mode, shared_root=runner.shared_root,
+            calibration=runner.calibration, T_key_hand=relation,
+            xy_offset_socket_m=tuple(residual),
+            cylinder_yaw_gauge_socket_rad=(
+                original.cylinder_yaw_gauge_socket_rad),
+            target_depth_m=original.target_depth_m,
+            preinsert_clearance_m=(
+                original.preinsert_clearance_m + axis_raise_m),
+            T_robot_socket_override=socket)
+        alignment_record["T_robot_socket"] = socket.tolist()
+        alignment_record["T_robot_key_tracked"] = tracked_key.tolist()
+    else:
+        provisional = _shifted_targets(
+            original, socket, total, residual, axis_raise_m)
+        relation = np.linalg.inv(
+            provisional.T_robot_key_preinsert) @ measured_wrist
     if provisional.preinsert_clearance_m <= 0:
         raise ValueError("corrected hold has crossed the socket entry plane")
     alignment_record.update({
@@ -844,9 +947,6 @@ def plan_corrected_axial_handoff(*, runner, planner,
         "effective_preinsert_clearance_m": float(
             provisional.preinsert_clearance_m),
     })
-    measured_wrist = validate_se3(planner.fk_wrist(state.full_q),
-                                  name="corrected measured wrist FK")
-    relation = np.linalg.inv(provisional.T_robot_key_preinsert) @ measured_wrist
     folder = (Path(runner._attempt_dir) / "guarded_axial_handoffs" /
               f"{runner._guarded_axial_index:03d}")
     folder.mkdir(parents=True, exist_ok=False)
@@ -862,7 +962,8 @@ def plan_corrected_axial_handoff(*, runner, planner,
             cylinder_yaw_gauge_socket_rad=(
                 original.cylinder_yaw_gauge_socket_rad),
             target_depth_m=depth_m,
-            preinsert_clearance_m=provisional.preinsert_clearance_m)
+            preinsert_clearance_m=provisional.preinsert_clearance_m,
+            T_robot_socket_override=socket)
         endpoint = screen_grasp_endpoint(
             shared_root=runner.shared_root, mode=runner.mode,
             candidate_dir=candidate_dir,
@@ -884,6 +985,7 @@ def plan_corrected_axial_handoff(*, runner, planner,
         planned = plan_held_transfer_and_axial(
             planner=planner, trial_scene=runner._preflight.trial_scene,
             shared_root=runner.shared_root, calibration=runner.calibration,
+            socket_pose_robot=socket,
             targets=targets, start_q=state.full_q,
             held_hand_q=state.full_q[7:], held_hand_source="measured",
             limits=path_limits, axial_waypoint_step_m=.005,

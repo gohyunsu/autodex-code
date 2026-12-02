@@ -86,16 +86,22 @@ def build_rigid_insertion_targets(
     cylinder_yaw_gauge_socket_rad: float = 0.0,
     target_depth_m: float | None = None,
     preinsert_clearance_m: float | None = None,
+    T_robot_socket_override: np.ndarray | None = None,
 ) -> InsertionTargets:
-    """Compose CAD key targets with the frozen socket and one fixed grasp.
+    """Compose CAD key targets with a measured socket and one fixed grasp.
 
     ``T_key_hand`` is the BODex/v8 candidate's object-frame ``wrist_se3``
     or a separately checked post-lift held relation. XY offsets are absolute
     coordinates in the socket frame, not incremental image pixels.
+    The optional socket override is used only by the explicit online tracking
+    mode; omission preserves the original frozen-session behavior.
+
     """
     root = Path(shared_root).expanduser().resolve()
-    socket = validated_frozen_socket_pose(
+    socket = (validated_frozen_socket_pose(
         mode=mode, shared_root=root, calibration=calibration)
+        if T_robot_socket_override is None else
+        validate_se3(T_robot_socket_override, name="online T_robot_socket"))
     hand_in_key = validate_se3(T_key_hand, name="fixed T_key_hand")
     offset = np.asarray(xy_offset_socket_m, dtype=np.float64)
     if offset.shape != (2,) or not np.all(np.isfinite(offset)):

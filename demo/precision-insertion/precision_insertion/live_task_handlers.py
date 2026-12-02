@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from itertools import count
+import math
 import json
 import numpy as np
 from pathlib import Path
@@ -37,7 +38,11 @@ from .same_trial_xy import (
 )
 from .same_trial_visual_feedback import update_held_key_xy
 from .assets import AssetPaths
+from .mvgotrack import socket_motion_exceeds_alignment
 from .capture_persistence import PendingCaptureWrite, begin_capture_write
+from .moving_socket_descent import (
+    MovingSocketDescentController, MovingSocketDescentPlan,
+)
 from .world import validated_frozen_socket_pose
 
 
@@ -85,6 +90,7 @@ class LiveTaskHandlers:
     same_trial_alignment_source: str = "endpoint"
     sam_segmentor: object | None = None
     mvgotrack: object | None = None
+    online_socket_tracking: bool = False
     same_trial_xy_tolerance_m: float | None = None
     same_trial_max_step_m: float = .003
     same_trial_axial_fallback_depth_m: float = .010
@@ -106,6 +112,7 @@ class LiveTaskHandlers:
     _withdrawn: tuple[str, LiveRobotState, Path] | None = field(
         default=None, init=False)
     _same_trial_handoff: Path | None = field(default=None, init=False)
+    _online_alignment_cycle: int = field(default=0, init=False)
 
     def withdrawn_for_return(self):
         return self._withdrawn
@@ -310,7 +317,11 @@ class LiveTaskHandlers:
             socket_robot = validated_frozen_socket_pose(
                 mode=runner.mode, shared_root=runner.shared_root,
                 calibration=runner.calibration)
-        for index in count():
+        cycle = self._online_alignment_cycle
+        if self.online_socket_tracking:
+            self._online_alignment_cycle += 1
+        for local_index in count():
+            index = cycle * 1000 + local_index
             with timed("trial.same_trial_xy_measure", phase="trial",
                        kind="vlm", attempt_id=attempt.attempt_id,
                        iteration=index):
@@ -1016,12 +1027,113 @@ class LiveTaskHandlers:
                                 self._preinsert_bundle / "manifest.json"),
                         })
 
+    def _refresh_online_socket_handoff(self, runner) -> None:
+        """Reobserve the pair immediately before descent and replan if needed."""
+        if not self.online_socket_tracking:
+            return
+        if (self.mvgotrack is None or self.same_trial_xy_tolerance_m is None or
+                self._same_trial_handoff is None):
+            raise ValueError(
+                "online socket mode needs MV-GoTrack and a corrected handoff")
+        prior_path = Path(self._same_trial_handoff)
+        prior = json.loads(prior_path.read_text(encoding="utf-8"))
+        reference_raw = prior.get("T_robot_socket")
+        if reference_raw is None:
+            raise ValueError("online axial handoff lacks its socket pose")
+        alignment = self.mvgotrack.measure(runner=runner)
+        current = np.asarray(alignment["T_robot_socket"], dtype=float)
+        axis_tolerance = (math.pi if self.same_trial_axis_tolerance_rad is None
+                          else self.same_trial_axis_tolerance_rad)
+        moved, motion = socket_motion_exceeds_alignment(
+            np.asarray(reference_raw, dtype=float), current,
+            translation_tolerance_m=self.same_trial_xy_tolerance_m,
+            axis_tolerance_rad=axis_tolerance)
+        xy = choose_xy_move(
+            alignment, tolerance_m=self.same_trial_xy_tolerance_m,
+            max_step_m=self.same_trial_max_step_m)
+        axis = (choose_key_axis_move(
+            alignment, tolerance_rad=self.same_trial_axis_tolerance_rad,
+            max_step_rad=self.same_trial_max_tilt_step_rad)
+            if self.same_trial_axis_tolerance_rad is not None else
+            {"status": "axis_disabled"})
+        aligned = (xy["status"] == "aligned" and
+                   axis["status"] in {"aligned", "axis_disabled"})
+        evidence = (Path(runner._attempt_dir) / "same_trial_xy" /
+                    f"pre_descent_recheck_{self._online_alignment_cycle:03d}.json")
+        evidence.parent.mkdir(parents=True, exist_ok=True)
+        with evidence.open("x", encoding="utf-8") as stream:
+            json.dump({
+                "schema": "precision_insertion_online_socket_recheck_v1",
+                "reference_handoff": str(prior_path),
+                "frame_seq": alignment.get("frame_seq"),
+                "socket_motion": motion,
+                "xy_choice": xy, "axis_choice": axis,
+                "relative_alignment_ready": aligned,
+                "action": ("recorrect" if moved or not aligned else
+                           "use_existing_handoff"),
+            }, stream, indent=2, sort_keys=True, allow_nan=False)
+            stream.write("\n")
+        if moved or not aligned:
+            self._refine_current_hold(runner)
+
+    def _moving_socket_descent_plan(self, handoff_path: Path) -> MovingSocketDescentPlan:
+        source = Path(handoff_path).expanduser().resolve()
+        report = json.loads(source.read_text(encoding="utf-8"))
+        socket = report.get("T_robot_socket")
+        archive_path = Path(report["trajectory_archive_path"])
+        with np.load(archive_path, allow_pickle=False) as archive:
+            axial = np.asarray(archive["axial"], dtype=float)
+        planning = report.get("planning") or {}
+        waypoint_count = int(planning.get("axial_waypoint_count", 1))
+        return MovingSocketDescentPlan(
+            axial=axial, socket_pose_robot=np.asarray(socket, dtype=float),
+            waypoint_count=waypoint_count, source=str(source)).validated()
+
+    def _moving_socket_descent_controller(
+        self, runner, decision: SessionDecision, handoff_path: Path,
+    ) -> MovingSocketDescentController | None:
+        if not self.online_socket_tracking:
+            return None
+
+        def observe_socket() -> np.ndarray:
+            alignment = self.mvgotrack.measure(runner=runner)
+            return np.asarray(alignment["T_robot_socket"], dtype=float)
+
+        def recorrect_and_replan() -> MovingSocketDescentPlan:
+            self._refine_current_hold(runner)
+            if self._same_trial_handoff is None:
+                raise RuntimeError("moving socket correction produced no axial handoff")
+            updated = self._moving_socket_descent_plan(self._same_trial_handoff)
+            prepare_release = getattr(self.release_and_clear, "prepare", None)
+            if callable(prepare_release):
+                prepare_release(
+                    self.live, runner, decision, self._same_trial_handoff,
+                    replace_same_attempt=True)
+            return updated
+
+        def baseline_force() -> np.ndarray:
+            state = self.read_state()
+            if not isinstance(state, LiveRobotState):
+                raise RuntimeError("moving socket descent lacks measured force")
+            return state.wrench[:3].copy()
+
+        axis_tolerance = (math.pi if self.same_trial_axis_tolerance_rad is None
+                          else self.same_trial_axis_tolerance_rad)
+        return MovingSocketDescentController(
+            initial_plan=self._moving_socket_descent_plan(handoff_path),
+            observe_socket=observe_socket,
+            recorrect_and_replan=recorrect_and_replan,
+            baseline_force=baseline_force,
+            translation_tolerance_m=self.same_trial_xy_tolerance_m,
+            axis_tolerance_rad=axis_tolerance)
+
     def insert_and_observe(self, runner, decision: SessionDecision) -> None:
         attempt = self._require(runner, decision,
                                 "await_guarded_insertion_and_observation")
         if (self._preinsert_attempt_id != attempt.attempt_id or
                 self._preinsert_bundle is None):
             raise ValueError("guarded insertion lacks this attempt's pre-insertion frames")
+        self._refresh_online_socket_handoff(runner)
         with timed("trial.insertion_handoff", phase="planning", kind="planning",
                    attempt_id=attempt.attempt_id):
             handoff = (self._same_trial_handoff or
@@ -1029,6 +1141,8 @@ class LiveTaskHandlers:
                            measured_start=self.read_state(),
                            decision_timestamp_s=self.decision_time(),
                            **dict(self.handoff_parameters)))
+        moving_socket_controller = self._moving_socket_descent_controller(
+            runner, decision, handoff)
         prepare_release = getattr(self.release_and_clear, "prepare", None)
         if callable(prepare_release):
             prepare_release(self.live, runner, decision, handoff)
@@ -1043,6 +1157,7 @@ class LiveTaskHandlers:
                 watchdog_commissioning_path=self.insertion_watchdog_path,
                 contact_commissioning_path=self.insertion_contact_path,
                 motion_interlock=self.motion_interlock,
+                moving_socket_controller=moving_socket_controller,
                 enable_robot_motion=self.enable_robot_motion,
                 **dict(self.insertion_parameters))
         if (execution.get("safety_abort") is True and

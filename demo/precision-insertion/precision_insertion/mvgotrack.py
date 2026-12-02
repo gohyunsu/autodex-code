@@ -34,6 +34,7 @@ from .world import validated_frozen_socket_pose
 
 
 TRACKED_POSE_SCHEMA = "forgehand.tracked_pose.v1"
+TRACKED_POSE_SCHEMA_MULTI = "forgehand.tracked_pose.v2"
 _JOURNAL_STOP = object()
 
 
@@ -49,10 +50,14 @@ class MVGoTrackPose:
     stamp_capture: float
     stamp_publish: float
     calibration_session: str | None
+    schema: str = TRACKED_POSE_SCHEMA
+    frame_seq: int | None = None
+    object_id: int | None = None
 
     @classmethod
     def from_message(cls, value: Mapping) -> "MVGoTrackPose":
-        if not isinstance(value, Mapping) or value.get("schema") != TRACKED_POSE_SCHEMA:
+        schema = value.get("schema") if isinstance(value, Mapping) else None
+        if schema not in {TRACKED_POSE_SCHEMA, TRACKED_POSE_SCHEMA_MULTI}:
             raise ValueError("MV-GoTrack message has the wrong schema")
         seq = value.get("seq")
         frame_ids = value.get("frame_ids")
@@ -74,6 +79,12 @@ class MVGoTrackPose:
         if score is not None and not math.isfinite(score):
             raise ValueError("MV-GoTrack score must be finite when present")
         pose = validate_se3(value.get("T"), name="MV-GoTrack T_world_key")
+        frame_seq = value.get("frame_seq")
+        object_id = value.get("object_id")
+        if schema == TRACKED_POSE_SCHEMA_MULTI and (
+                type(frame_seq) is not int or frame_seq < 0 or
+                type(object_id) is not int or object_id < 0):
+            raise ValueError("multi-object MV-GoTrack identity is incomplete")
         return cls(
             seq=seq, object_name=value["object"], pose_world=pose,
             valid=value["valid"], status=value["status"], score=score,
@@ -82,11 +93,12 @@ class MVGoTrackPose:
             stamp_capture=capture, stamp_publish=publish,
             calibration_session=(
                 None if value.get("calib_session") is None else
-                str(value["calib_session"])))
+                str(value["calib_session"])), schema=schema,
+            frame_seq=frame_seq, object_id=object_id)
 
     def to_record(self) -> dict:
-        return {
-            "schema": TRACKED_POSE_SCHEMA,
+        record = {
+            "schema": self.schema,
             "seq": self.seq,
             "object": self.object_name,
             "frame": "world",
@@ -99,7 +111,11 @@ class MVGoTrackPose:
             "stamp_publish": self.stamp_publish,
             "calib_session": self.calibration_session,
         }
-
+        if self.frame_seq is not None:
+            record["frame_seq"] = self.frame_seq
+        if self.object_id is not None:
+            record["object_id"] = self.object_id
+        return record
 
 class MVGoTrackPoseJournal:
     """Asynchronously preserve every received pose without gating control.
@@ -260,6 +276,132 @@ class MVGoTrackSubscriber:
         if self._journal is not None:
             self._journal.close()
 
+@dataclass(frozen=True)
+class MVGoTrackPosePair:
+    """Key and socket estimates produced from the same capture frame set."""
+
+    frame_seq: int
+    key: MVGoTrackPose
+    socket: MVGoTrackPose
+
+
+class MVGoTrackMultiSubscriber:
+    """Collect native multi-object publications into same-frame pose pairs.
+
+    MV-GoTrack v2 emits multipart messages on ``pose/<object>``.  The socket
+    and key must share ``frame_seq``; pairing merely enforces temporal
+    association and introduces no confidence, jump, or workspace gate.
+    """
+
+    def __init__(self, endpoint: str, *, key_object: str, socket_object: str,
+                 journal_path: Path | None = None):
+        if (not isinstance(endpoint, str) or not endpoint.startswith("tcp://") or
+                not key_object or not socket_object or key_object == socket_object):
+            raise ValueError("multi-object tracking needs one endpoint and two objects")
+        try:
+            import zmq
+        except ImportError as exc:  # pragma: no cover - deployment dependency
+            raise RuntimeError("pyzmq is required by MV-GoTrack mode") from exc
+        self.endpoint = endpoint
+        self.key_object = key_object
+        self.socket_object = socket_object
+        self._objects = {key_object, socket_object}
+        self._zmq = zmq
+        self._context = zmq.Context()
+        self._socket = self._context.socket(zmq.SUB)
+        self._socket.setsockopt_string(zmq.SUBSCRIBE, "pose/")
+        self._socket.setsockopt(zmq.RCVHWM, 16)
+        self._socket.connect(endpoint)
+        self._condition = threading.Condition()
+        self._frames: dict[int, dict[str, MVGoTrackPose]] = {}
+        self._latest_frame_seq = -1
+        self._error: BaseException | None = None
+        self._closed = False
+        self._journal = (None if journal_path is None else
+                         MVGoTrackPoseJournal(journal_path))
+        self._thread = threading.Thread(
+            target=self._receive, name="precision-mvgotrack-multi-sub",
+            daemon=True)
+        self._thread.start()
+
+    def _receive(self) -> None:
+        try:
+            while True:
+                with self._condition:
+                    if self._closed:
+                        return
+                if not self._socket.poll(100):
+                    continue
+                parts = self._socket.recv_multipart()
+                if len(parts) != 2:
+                    continue
+                pose = MVGoTrackPose.from_message(json.loads(parts[1]))
+                if (pose.schema != TRACKED_POSE_SCHEMA_MULTI or
+                        pose.object_name not in self._objects or
+                        pose.frame_seq is None):
+                    continue
+                topic = parts[0].decode("utf-8")
+                if topic != f"pose/{pose.object_name}":
+                    continue
+                if self._journal is not None:
+                    self._journal.append(pose)
+                with self._condition:
+                    self._frames.setdefault(pose.frame_seq, {})[
+                        pose.object_name] = pose
+                    self._latest_frame_seq = max(
+                        self._latest_frame_seq, pose.frame_seq)
+                    cutoff = self._latest_frame_seq - 16
+                    self._frames = {frame: values for frame, values in
+                                    self._frames.items() if frame >= cutoff}
+                    self._condition.notify_all()
+        except BaseException as exc:
+            with self._condition:
+                if not self._closed:
+                    self._error = exc
+                    self._condition.notify_all()
+
+    def newest_frame_seq(self) -> int:
+        with self._condition:
+            return self._latest_frame_seq
+
+    def wait_for_pair(self, *, after_frame_seq: int,
+                      timeout_s: float) -> MVGoTrackPosePair:
+        if (type(after_frame_seq) is not int or not math.isfinite(timeout_s) or
+                timeout_s <= 0):
+            raise ValueError("pose-pair wait needs an integer frame and timeout")
+        deadline = time.monotonic() + timeout_s
+        with self._condition:
+            while True:
+                if self._error is not None:
+                    raise RuntimeError("multi-object subscriber stopped") from self._error
+                for frame in sorted(self._frames):
+                    values = self._frames[frame]
+                    if (frame > after_frame_seq and self.key_object in values and
+                            self.socket_object in values and
+                            values[self.key_object].valid and
+                            values[self.socket_object].valid):
+                        return MVGoTrackPosePair(
+                            frame_seq=frame, key=values[self.key_object],
+                            socket=values[self.socket_object])
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(
+                        "no same-frame native-valid key/socket poses within "
+                        f"{timeout_s:g}s")
+                self._condition.wait(min(remaining, .1))
+    def close(self) -> None:
+
+        with self._condition:
+            if self._closed:
+                return
+            self._closed = True
+            self._condition.notify_all()
+        self._thread.join(timeout=2.)
+        self._socket.close(linger=0)
+        self._context.term()
+        if self._journal is not None:
+            self._journal.close()
+
 
 def symmetry_reduced_alignment(
     *, tracked_pose_world: np.ndarray, T_world_robot: np.ndarray,
@@ -336,6 +478,106 @@ def symmetry_reduced_alignment(
         },
     }
 
+def canonicalize_axisymmetric_socket_pose(
+    *, tracked_pose_world: np.ndarray, T_world_robot: np.ndarray,
+    nominal_socket_robot: np.ndarray,
+) -> np.ndarray:
+    """Reduce a cylindrical socket pose to tracked center and signed axis.
+
+    A round socket has no observable axial yaw.  Preserve the tracked center
+    and axis, anchor the opening direction to the initialized socket +Z, and
+    choose the remaining yaw gauge from the initialized +X direction.
+    """
+    world_robot = validate_se3(T_world_robot, name="T_world_robot")
+    nominal = validate_se3(nominal_socket_robot, name="nominal T_robot_socket")
+    tracked = validate_se3(
+        np.linalg.inv(world_robot) @ validate_se3(
+            tracked_pose_world, name="tracked T_world_socket"),
+        name="tracked T_robot_socket")
+    z_axis = tracked[:3, 2].copy()
+    z_axis /= np.linalg.norm(z_axis)
+    if float(z_axis @ nominal[:3, 2]) < 0.:
+        z_axis = -z_axis
+    x_axis = nominal[:3, 0] - z_axis * float(nominal[:3, 0] @ z_axis)
+    if np.linalg.norm(x_axis) <= 1e-9:
+        x_axis = nominal[:3, 1] - z_axis * float(nominal[:3, 1] @ z_axis)
+    x_axis /= np.linalg.norm(x_axis)
+    y_axis = np.cross(z_axis, x_axis)
+    y_axis /= np.linalg.norm(y_axis)
+    x_axis = np.cross(y_axis, z_axis)
+    result = np.eye(4)
+    result[:3, :3] = np.column_stack((x_axis, y_axis, z_axis))
+    result[:3, 3] = tracked[:3, 3]
+    return validate_se3(result, name="symmetry-reduced T_robot_socket")
+
+
+def socket_motion(
+    reference_socket_robot: np.ndarray, current_socket_robot: np.ndarray,
+) -> dict:
+    """Return translation and axis change; axial yaw is intentionally absent."""
+    reference = validate_se3(reference_socket_robot, name="reference socket")
+    current = validate_se3(current_socket_robot, name="current socket")
+    translation = current[:3, 3] - reference[:3, 3]
+    cosine = float(np.clip(reference[:3, 2] @ current[:3, 2], -1., 1.))
+    return {
+        "translation_robot_m": translation.tolist(),
+        "translation_norm_m": float(np.linalg.norm(translation)),
+        "axis_change_rad": float(math.acos(cosine)),
+    }
+
+
+def socket_motion_exceeds_alignment(
+    reference_socket_robot: np.ndarray, current_socket_robot: np.ndarray,
+    *, translation_tolerance_m: float, axis_tolerance_rad: float,
+) -> tuple[bool, dict]:
+    """Use the task's existing alignment tolerances as a re-correction rule."""
+    if (not math.isfinite(translation_tolerance_m) or
+            translation_tolerance_m < 0 or not math.isfinite(axis_tolerance_rad) or
+            axis_tolerance_rad < 0):
+        raise ValueError("socket motion tolerances must be finite and nonnegative")
+    motion = socket_motion(reference_socket_robot, current_socket_robot)
+    moved = bool(motion["translation_norm_m"] > translation_tolerance_m or
+                 motion["axis_change_rad"] > axis_tolerance_rad)
+    return moved, {**motion,
+                   "translation_tolerance_m": translation_tolerance_m,
+                   "axis_tolerance_rad": axis_tolerance_rad,
+                   "requires_recorrection": moved}
+
+
+def alignment_from_tracker_pair(
+    *, runner, pair: MVGoTrackPosePair,
+) -> dict:
+    """Build a key-to-current-socket alignment from one synchronized frame."""
+    paths = AssetPaths(Path(runner.shared_root), runner.mode)
+    geometry = json.loads(paths.task_geometry.read_text(encoding="utf-8"))
+    nominal_socket = validated_frozen_socket_pose(
+        mode=runner.mode, shared_root=runner.shared_root,
+        calibration=runner.calibration)
+    world_robot = np.asarray(runner.calibration.record["c2r"], dtype=float)
+    socket = canonicalize_axisymmetric_socket_pose(
+        tracked_pose_world=pair.socket.pose_world,
+        T_world_robot=world_robot, nominal_socket_robot=nominal_socket)
+    alignment = symmetry_reduced_alignment(
+        tracked_pose_world=pair.key.pose_world, T_world_robot=world_robot,
+        T_robot_socket=socket,
+        T_robot_key_nominal=(
+            runner._postlift_preflight.targets.T_robot_key_preinsert),
+        object_root=paths.object_root, key_object=runner.mode.key_object,
+        task_geometry=geometry)
+    alignment.update({
+        "reason": "mvgotrack_synchronized_key_socket_pose",
+        "frame_seq": pair.frame_seq,
+        "T_robot_socket": socket.tolist(),
+        "inlier_cameras": sorted(set(pair.key.frame_ids) &
+                                  set(pair.socket.frame_ids)),
+        "tracker_pose": pair.key.to_record(),
+        "socket_tracker_pose": pair.socket.to_record(),
+        "socket_symmetry_reduction": {
+            "type": "Cinf", "axial_yaw_used": False,
+            "opening_axis_sign": "anchored_to_initialized_socket_plus_z",
+        },
+    })
+    return alignment
 
 def alignment_from_tracker(*, runner, pose: MVGoTrackPose) -> dict:
     """Build the existing same-trial alignment record from MV-GoTrack."""

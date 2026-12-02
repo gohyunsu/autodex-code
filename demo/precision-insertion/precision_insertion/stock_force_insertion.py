@@ -69,6 +69,38 @@ class FrankaForceStopInsertionAdapter:
     def stop_and_acknowledge(self) -> dict:
         return self.executor.stop_and_acknowledge()
 
+    def follow_stock_force_segment(
+        self, axial: np.ndarray, *, baseline_force_robot_n: np.ndarray,
+        force_axis_robot: np.ndarray,
+        force_threshold_n: float = STOCK_PLACE_FORCE_N,
+    ) -> dict:
+        """Execute one stopped axial segment and hold if force is reached."""
+        return self.follow_stock_force_insertion(
+            axial, baseline_force_robot_n=baseline_force_robot_n,
+            force_axis_robot=force_axis_robot,
+            force_threshold_n=force_threshold_n,
+            force_limit_action="release_and_continue")
+
+    def retreat_stock_force_path(self, visited: np.ndarray) -> dict:
+        """Return from the measured stopped point over the path already visited."""
+        path = np.asarray(visited, dtype=np.float64)
+        spec = end_effector_spec(getattr(self.executor, "hand_name", "inspire"))
+        if (path.ndim != 2 or path.shape[1] != spec.full_dof or len(path) < 2 or
+                not np.isfinite(path).all()):
+            raise ValueError("moving-socket retreat needs a finite visited path")
+        state = self.executor.arm.get_data()
+        if not isinstance(state, dict):
+            raise RuntimeError("moving-socket retreat lacks FR3 feedback")
+        reverse = reverse_executed_path(
+            path[:, :7], np.asarray(state.get("qpos"), dtype=np.float64))
+        self.executor._follow(reverse, abort_on_contact=True)
+        return {
+            "schema": "precision_insertion_moving_socket_retreat_v1",
+            "visited_sample_count": len(path),
+            "reverse_sample_count": len(reverse),
+            "terminal_hold_acknowledged": True,
+        }
+
     def follow_stock_force_insertion(self, axial: np.ndarray, *,
                                      baseline_force_robot_n: np.ndarray,
                                      force_axis_robot: np.ndarray,

@@ -22,7 +22,7 @@ from .end_effector import end_effector_spec
 from .geometry import validate_se3
 from .guarded_axial_handoff import verify_guarded_axial_handoff
 from .path_audit import PathAuditLimits
-from .world import validated_frozen_socket_pose
+from .world import build_held_scene_from_trial, validated_frozen_socket_pose
 
 
 SCHEMA = "precision_insertion_socket_release_plan_v1"
@@ -30,6 +30,27 @@ SCHEMA = "precision_insertion_socket_release_plan_v1"
 
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def release_collision_scene(runner, handoff: dict) -> dict:
+    """Return the socket world bound to this exact axial handoff.
+
+    Historical/fixed-socket handoffs have no socket pose and therefore keep
+    the frozen session world byte-for-byte. Online-socket handoffs carry the
+    synchronized pose used to plan their axial path; only the socket fixture
+    pose is replaced in that case.
+    """
+    socket = handoff.get("T_robot_socket")
+    if socket is None:
+        validated_frozen_socket_pose(
+            mode=runner.mode, shared_root=runner.shared_root,
+            calibration=runner.calibration)
+        return copy.deepcopy(runner.calibration.collision_scene)
+    return build_held_scene_from_trial(
+        trial_scene=runner._preflight.trial_scene,
+        calibration=runner.calibration,
+        socket_pose_robot=validate_se3(
+            socket, name="release T_robot_socket"))
 
 
 def _check_path(planner, scene: dict, path: np.ndarray) -> dict:
@@ -104,9 +125,7 @@ def plan_socket_release_exit(
             handoff_path.parent.parent !=
             (Path(runner._attempt_dir) / "guarded_axial_handoffs").resolve()):
         raise ValueError("release path uses another insertion handoff")
-    validated_frozen_socket_pose(
-        mode=runner.mode, shared_root=runner.shared_root,
-        calibration=runner.calibration)
+    fixed_scene = release_collision_scene(runner, handoff)
     postlift_path = Path(handoff["postlift_report_path"])
     postlift = json.loads(postlift_path.read_text(encoding="utf-8"))
     pose = validate_se3(
@@ -130,7 +149,6 @@ def plan_socket_release_exit(
     axial_exit[:, 7:] = release_hand
     axial_exit = _path(axial_exit, "socket-axis exit", hand=release_hand,
                        limits=limits)
-    fixed_scene = copy.deepcopy(runner.calibration.collision_scene)
     opening, opening_check = check_socket_opening(
         planner, fixed_scene, axial[-1], limits)
     if not opening_check["all_feasible"]:
@@ -185,6 +203,8 @@ def plan_socket_release_exit(
         "inserted_key_pose_robot": pose.tolist(),
         "fixed_scene_sha256": hashlib.sha256(json.dumps(
             fixed_scene, sort_keys=True, allow_nan=False).encode()).hexdigest(),
+        "socket_tracking": ("online" if handoff.get("T_robot_socket") is not None
+                            else "fixed_session"),
         "paths": {"path": str(archive_out), "sha256": _sha(archive_out)},
         "sample_counts": {"opening": len(opening),
                           "axial_exit": len(axial_exit),

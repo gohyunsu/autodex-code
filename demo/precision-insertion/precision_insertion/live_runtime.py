@@ -275,6 +275,11 @@ def inspect_live_inputs(
 
         tracker = MVGoTrackRuntimeConfig.from_environment()
         tracker.validate()
+        socket_tracking_mode = os.environ.get(
+            "PRECISION_SOCKET_TRACKING_MODE", "fixed").strip().lower()
+        if socket_tracking_mode not in {"fixed", "online"}:
+            raise ValueError(
+                "PRECISION_SOCKET_TRACKING_MODE must be fixed or online")
         result["mvgotrack"] = {
             "endpoint": tracker.endpoint,
             "ssh_host": tracker.ssh_host,
@@ -284,6 +289,10 @@ def inspect_live_inputs(
             "timeout_s": tracker.timeout_s,
             "stop_on_close": tracker.stop_on_close,
             "reinitialize_at_checkpoint": tracker.reinitialize_at_checkpoint,
+            "socket_tracking_mode": socket_tracking_mode,
+            "tracker_protocol": (
+                "native_multi_object_v2" if socket_tracking_mode == "online"
+                else "v1"),
             "calibration_dir": (
                 None if tracker.calibration_dir is None else
                 str(tracker.calibration_dir)),

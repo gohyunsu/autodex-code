@@ -112,13 +112,19 @@ def _active_tracker() -> dict | None:
         row = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    required = {"object", "mesh", "mesh_sha256"}
-    return row if isinstance(row, dict) and required <= row.keys() else None
+    if not isinstance(row, dict):
+        return None
+    if row.get("mode", "single") == "single":
+        required = {"object", "mesh", "mesh_sha256"}
+        return row if required <= row.keys() else None
+    return row if row.get("mode") == "multi" and isinstance(
+        row.get("objects"), list) else None
 
 
 def _write_active_tracker(args) -> None:
     STATE.mkdir(parents=True, exist_ok=True)
     record = {
+        "mode": "single",
         "object": args.object,
         "mesh": str(Path(args.mesh).resolve()),
         "mesh_sha256": _file_sha256(args.mesh),
@@ -133,10 +139,78 @@ def _write_active_tracker(args) -> None:
     temporary.replace(path)
 
 
+def _multi_specs(objects_path: Path) -> list[dict]:
+    value = json.loads(Path(objects_path).resolve().read_text(encoding="utf-8"))
+    objects = value.get("objects") if isinstance(value, dict) else None
+    if not isinstance(objects, list) or not objects:
+        raise ValueError("multi-object spec has no objects")
+    result = []
+    for item in objects:
+        if (not isinstance(item, dict) or
+                not isinstance(item.get("name"), str) or
+                not item["name"]):
+            raise ValueError("multi-object entry lacks a name")
+        mesh = Path(item.get("mesh", "")).resolve()
+        pose = Path(item.get("init_pose", "")).resolve()
+        if not mesh.is_file() or not pose.is_file():
+            raise FileNotFoundError(
+                f"multi-object files missing for {item['name']}")
+        result.append({
+            "name": item["name"],
+            "mesh": str(mesh),
+            "mesh_sha256": _file_sha256(mesh),
+            "init_pose": str(pose),
+        })
+    if len({item["name"] for item in result}) != len(result):
+        raise ValueError("multi-object names must be unique")
+    return result
+
+
+def _write_active_multi(args, objects: list[dict]) -> None:
+    STATE.mkdir(parents=True, exist_ok=True)
+    record = {
+        "mode": "multi",
+        "objects": objects,
+        "session": str(Path(args.session).resolve()),
+        "started_at_s": time.time(),
+    }
+    path = STATE / ACTIVE_TRACKER
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(
+        json.dumps(record, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8")
+    temporary.replace(path)
+
+
+def _same_multi_geometry(active: dict | None, objects: list[dict]) -> bool:
+    if active is None or active.get("mode") != "multi":
+        return False
+    prior = active.get("objects")
+    if not isinstance(prior, list) or len(prior) != len(objects):
+        return False
+    return all(
+        before.get("name") == after["name"] and
+        before.get("mesh_sha256") == after["mesh_sha256"]
+        for before, after in zip(prior, objects))
+
+
+def _reinitialize_multi(objects: list[dict]) -> None:
+    for item in objects:
+        result = subprocess.run([
+            str(PYTHON), str(SOURCE / "deploy/live_tracker.py"),
+            "--reinit", item["init_pose"],
+            "--control-file", str(STATE / "tracker.control.json"),
+            "--object", item["name"],
+        ], check=True, text=True, capture_output=True)
+        print(result.stdout.strip(), flush=True)
+
+
+
 def _reinit_mesh(args) -> Path | None:
     """Return the active mesh when a new session carries identical geometry."""
     active = _active_tracker()
-    if (active is None or active["object"] != args.object or
+    if (active is None or active.get("mode", "single") != "single" or
+            active["object"] != args.object or
             active["mesh_sha256"] != _file_sha256(args.mesh)):
         return None
     path = Path(active["mesh"])
@@ -168,6 +242,37 @@ def _tracker_command(args) -> list[str]:
     ]
 
 
+def _multi_tracker_command(args) -> list[str]:
+    endpoint = args.endpoint.replace("147.46.219.136", "0.0.0.0")
+    return [
+        str(PYTHON), str(SOURCE / "deploy/live_tracker.py"),
+        "--source", "stream", "--endpoint", endpoint,
+        "--objects", str(args.objects),
+        "--cameras", *CAMERAS,
+        "--cam-param", str(ROOT / "cam_param"),
+        "--calib-session", calibration_identity(),
+        "--pc-json", str(ROOT / "pc.json"),
+        "--control-file", str(STATE / "tracker.control.json"),
+        "--output", str(Path(args.session) / "tracker_output"),
+        "--engine", "off", "--min-score", "0",
+        "--max-workspace-m", "0", "--max-jump-m", "0",
+    ]
+
+
+def start_multi(args) -> None:
+    _ensure_stream()
+    objects = _multi_specs(args.objects)
+    active = _active_tracker()
+    if _pid("tracker") is not None and _same_multi_geometry(active, objects):
+        _reinitialize_multi(objects)
+        _write_active_multi(args, objects)
+        return
+    if _pid("tracker") is not None:
+        _stop("tracker")
+    _spawn("tracker", _multi_tracker_command(args))
+    _write_active_multi(args, objects)
+
+
 def start_or_reinit(args) -> None:
     _ensure_stream()
     if _pid("tracker") is not None:
@@ -197,11 +302,17 @@ def main() -> int:
     start.add_argument("--mesh", type=Path, required=True)
     start.add_argument("--init-pose", type=Path, required=True)
     start.add_argument("--endpoint", required=True)
+    multi = sub.add_parser("start-multi")
+    multi.add_argument("--session", type=Path, required=True)
+    multi.add_argument("--objects", type=Path, required=True)
+    multi.add_argument("--endpoint", required=True)
     sub.add_parser("stop")
     sub.add_parser("status")
     args = parser.parse_args()
     if args.action == "start-or-reinit":
         start_or_reinit(args)
+    elif args.action == "start-multi":
+        start_multi(args)
     elif args.action == "stop":
         _stop("tracker")
         _stop("stream")
