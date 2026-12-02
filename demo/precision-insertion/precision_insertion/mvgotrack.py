@@ -457,16 +457,28 @@ def symmetry_reduced_alignment(
     tip_socket = socket_robot[:3, :3] @ tip_robot + socket_robot[:3, 3]
     axis_socket = socket_robot[:3, :3] @ measured_axis
     axis_socket /= np.linalg.norm(axis_socket)
-    correction = -tip_socket[:2]
+    preinsert = validate_se3(
+        task_geometry.get("T_socket_key_preinsert"),
+        name="T_socket_key_preinsert")
+    target_tip_socket = (preinsert @ np.r_[tip_local, 1.])[:3]
+    target_axis_socket = preinsert[:3, :3] @ key_axis
+    target_axis_socket /= np.linalg.norm(target_axis_socket)
+    translation_correction = target_tip_socket - tip_socket
+    correction = translation_correction[:2]
     return {
         "status": "diagnostic_metric_xy_correction",
-        "reason": "mvgotrack_pose_symmetry_reduced",
-        "xy_source": "mvgotrack_6d_pose",
+        "reason": "mvgotrack_relative_pose_symmetry_reduced",
+        "xy_source": "mvgotrack_relative_6d_pose",
         "estimator": "mvgotrack_symmetry_reduced_6d",
         "tip_socket_m": tip_socket.tolist(),
         "insertion_axis_socket": axis_socket.tolist(),
+        "target_tip_socket_m": target_tip_socket.tolist(),
+        "target_insertion_axis_socket": target_axis_socket.tolist(),
+        "translation_correction_socket_m": translation_correction.tolist(),
         "xy_correction_socket_m": correction.tolist(),
         "xy_correction_norm_m": float(np.linalg.norm(correction)),
+        "axis_translation_correction_socket_m": float(
+            translation_correction[2]),
         "symmetry_reduction": {
             "type": "Dinf",
             "axial_yaw_used": False,

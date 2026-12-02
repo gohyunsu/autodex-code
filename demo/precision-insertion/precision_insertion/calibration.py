@@ -22,7 +22,11 @@ import numpy as np
 
 from .config import TaskMode
 from .geometry import freeze_fixture_pose, validate_se3
-from .symmetry import load_axial_symmetry
+from .symmetry import (
+    load_axial_symmetry,
+    load_object_symmetry,
+    symmetry_aware_pose_residual,
+)
 from .world import add_fixed_mesh_fixtures
 
 
@@ -471,17 +475,19 @@ def _verify_saved_socket_refinements(
         refined_robot.append(refined_pose)
     if seen_captures != set(raw_by_capture):
         raise ValueError("saved socket refinements do not cover all captures")
-    axis = None
-    if mode.family == "cylinder":
-        axis = load_axial_symmetry(
-            Path(shared_root).expanduser().resolve() / "object_processing",
-            mode.socket_object).axis_local
+    object_root = (Path(shared_root).expanduser().resolve() /
+                   "object_processing")
+    symmetry = load_object_symmetry(object_root, mode.socket_object)
+    axis = (None if symmetry is None else
+            symmetry.continuous_axis_local)
     try:
         replayed, replay_diagnostics = freeze_fixture_pose(
             refined_robot,
             translation_limit_mm=float(diagnostics["translation_limit_mm"]),
             angle_limit_deg=float(diagnostics["angle_limit_deg"]),
-            continuous_axis_local=axis)
+            continuous_axis_local=axis,
+            pose_residual_fn=lambda first, second: symmetry_aware_pose_residual(
+                first, second, symmetry))
     except (KeyError, TypeError) as exc:
         raise ValueError("saved socket repeatability limits are invalid") from exc
     if (not np.allclose(replayed, socket_pose, atol=1e-8) or
@@ -708,12 +714,15 @@ def calibrate_session(
         raise TypeError("base_scene cuboid must be a dictionary")
     if "target" in base_scene.get("mesh", {}):
         raise ValueError("session fixed collision world must not contain a key target")
-    axis = None
+    object_symmetry = load_object_symmetry(
+        Path(object_root), mode.socket_object)
+    axis = (None if object_symmetry is None else
+            object_symmetry.continuous_axis_local)
     if mode.family == "cylinder":
-        symmetry = load_axial_symmetry(Path(object_root), mode.socket_object)
-        if symmetry.end_exchange:
+        axial_symmetry = load_axial_symmetry(
+            Path(object_root), mode.socket_object)
+        if axial_symmetry.end_exchange:
             raise ValueError("cylindrical socket may not exchange open and closed ends")
-        axis = symmetry.axis_local
     elif mode.family != "square":
         raise ValueError(f"unsupported insertion family: {mode.family}")
 
@@ -793,6 +802,8 @@ def calibrate_session(
         translation_limit_mm=translation_limit,
         angle_limit_deg=angle_limit,
         continuous_axis_local=axis,
+        pose_residual_fn=lambda first, second: symmetry_aware_pose_residual(
+            first, second, object_symmetry),
     )
     scene = add_fixed_mesh_fixtures(measured_base_scene, {
         "fixture_socket": {

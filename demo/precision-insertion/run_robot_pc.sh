@@ -135,6 +135,7 @@ if [[ "$MODE" == --check ]]; then
     "$TABLE_SURFACE_Z_M" "$TABLE_PLANE_CONFIG" "$CAMERA_IDS" "$BOARD_FIT_CAMERA_IDS" \
     "$CALIB_DIR" "$C2R_NPY" <<'PY'
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -154,8 +155,8 @@ if calib_dir:
 if c2r_npy:
     record["c2r_npy"] = c2r_npy
 record["scene_mode"] = scene_mode
-record["socket_perception_mode"] = ("table_constrained_body" if scene_mode == "board_free"
-                                    else "board_constrained_body")
+record["socket_perception_mode"] = os.environ.get(
+    "PRECISION_SOCKET_PERCEPTION_MODE", "iou")
 if scene_mode == "board_free":
     record["table_surface_z_m"] = float(table_z)
     plane = (json.loads(Path(table_config).read_text(encoding="utf-8"))
@@ -203,6 +204,7 @@ LAUNCH="$LAUNCH_DIR/launch_$RUN_TAG.json"
   "$TABLE_PLANE_CONFIG" "$CAPTURE_ROOT" "$CAMERA_IDS" "$BOARD_FIT_CAMERA_IDS" \
   "$CALIB_DIR" "$C2R_NPY" <<'PY'
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -225,8 +227,8 @@ if c2r_npy:
     record["c2r_npy"] = c2r_npy
 record["capture_root"] = capture_root
 record["scene_mode"] = scene_mode
-record["socket_perception_mode"] = ("table_constrained_body" if scene_mode == "board_free"
-                                    else "board_constrained_body")
+record["socket_perception_mode"] = os.environ.get(
+    "PRECISION_SOCKET_PERCEPTION_MODE", "iou")
 if scene_mode == "board_free":
     record["table_surface_z_m"] = float(table_z)
     plane = (json.loads(Path(table_config).read_text(encoding="utf-8"))

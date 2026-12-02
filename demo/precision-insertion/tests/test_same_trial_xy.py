@@ -21,7 +21,8 @@ from precision_insertion.guarded_axial_handoff import (  # noqa: E402
 from precision_insertion.same_trial_xy import (  # noqa: E402
     CorrectedAxialPlanUnavailable, HeldXYPlanUnavailable,
     _alignment_frame_inputs, _held_wrist_goal, _shifted_targets,
-    choose_key_axis_move, choose_xy_move, select_same_trial_alignment,
+    choose_key_axis_move, choose_socket_frame_translation_move,
+    choose_xy_move, select_same_trial_alignment,
 )
 from precision_insertion.live_robot_state import LiveRobotState  # noqa: E402
 from precision_insertion.raw_camera_capture import RawCameraCapture  # noqa: E402
@@ -41,6 +42,7 @@ def test_same_trial_move_requires_metric_multiview_and_caps_one_motion():
     }
     move = choose_xy_move(metric, tolerance_m=.0025)
     assert move["status"] == "shift"
+    assert move["includes_axis"] is False
     np.testing.assert_allclose(
         np.linalg.norm(move["increment_socket_m"]), .010)
     assert choose_xy_move({**metric, "inlier_cameras": ["cam1"]},
@@ -69,6 +71,54 @@ def test_same_trial_move_requires_metric_multiview_and_caps_one_motion():
     assert choose_xy_move({**metric,
                            "xy_correction_socket_m": [.001, -.001]},
                           tolerance_m=.0025)["status"] == "aligned"
+
+
+def test_socket_frame_translation_uses_xyz_and_one_shared_step_cap():
+    alignment = {
+        "status": "diagnostic_metric_xy_correction",
+        "inlier_cameras": ["cam1", "cam2", "cam3"],
+        "xy_source": "mvgotrack_relative_6d_pose",
+        "xy_correction_socket_m": [.006, -.008],
+        "translation_correction_socket_m": [.006, -.008, .024],
+    }
+    move = choose_socket_frame_translation_move(
+        alignment, tolerance_m=.001, max_step_m=.013, include_axis=True)
+    assert move["status"] == "shift"
+    assert move["includes_axis"] is True
+    step = np.r_[move["increment_socket_m"],
+                 move["axis_increment_socket_m"]]
+    np.testing.assert_allclose(np.linalg.norm(step), .013)
+    np.testing.assert_allclose(
+        step / np.linalg.norm(step),
+        np.array([.006, -.008, .024]) /
+        np.linalg.norm([.006, -.008, .024]))
+    assert move["xy_error_m"] == pytest.approx(.010)
+    assert move["axis_error_m"] == pytest.approx(.024)
+
+    aligned = choose_socket_frame_translation_move({
+        **alignment,
+        "xy_correction_socket_m": [.0002, -.0001],
+        "translation_correction_socket_m": [.0002, -.0001, .0003],
+    }, tolerance_m=.001, max_step_m=.013, include_axis=True)
+    assert aligned["status"] == "aligned"
+    assert aligned["axis_increment_socket_m"] == 0.
+
+
+def test_tilted_socket_maps_xyz_correction_through_full_socket_rotation():
+    angle = np.deg2rad(35.)
+    socket = np.eye(4)
+    socket[:3, :3] = Rotation.from_euler(
+        "xyz", [angle, -.4, .7]).as_matrix()
+    wrist = np.eye(4)
+    wrist[:3, 3] = [.3, -.2, .5]
+    tip = wrist[:3, 3].copy()
+    lateral = np.array([.004, -.003])
+    axial = .012
+    goal = _held_wrist_goal(
+        wrist, tip, socket, lateral, axial, 0.)
+    expected = socket[:3, :3] @ np.r_[lateral, axial]
+    np.testing.assert_allclose(goal[:3, 3] - wrist[:3, 3], expected)
+    assert np.count_nonzero(np.abs(expected) > 1e-6) == 3
 
 
 def test_partial_shape_control_preserves_endpoint_and_falls_back_without_stop():

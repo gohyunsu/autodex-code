@@ -27,7 +27,7 @@ from .frame_provenance import (
     exceeds_static_capture_skew_limit, verify_frame_metadata,
     verify_frame_provenance,
 )
-from .geometry import pose_angle_deg, validate_se3
+from .geometry import validate_se3
 from .live_capture import KeyCaptureInput
 from .perception_evidence import SocketViewLimits, admit_socket_capture
 from .runtime_evidence_cache import recalled, remember
@@ -37,7 +37,11 @@ from .timing_profile import timed
 from .socket_exclusion import (
     key_mask_socket_overlap_fraction, project_frozen_socket_exclusion,
 )
-from .symmetry import load_axial_symmetry
+from .symmetry import (
+    load_axial_symmetry,
+    load_object_symmetry,
+    symmetry_aware_pose_residual,
+)
 from .table_surface import session_support_plane_robot, support_frame_from_plane
 
 
@@ -215,12 +219,54 @@ def _requested_tabletop_layout(inferred: str) -> tuple[str, str]:
     """
     override = os.environ.get("PRECISION_KEY_TABLETOP_OVERRIDE", "").strip()
     if not override:
-        return inferred, "foundpose_axis_class"
+        return inferred, "multiview_support_body_fit"
     layouts = {"end_down": "upright", "side_down": "side_down"}
     if override not in layouts:
         raise ValueError(
             "PRECISION_KEY_TABLETOP_OVERRIDE must be end_down or side_down")
     return layouts[override], "explicit_tabletop_override"
+
+
+def _fit_tabletop_layout_hypotheses(
+    pose_world: np.ndarray, *, inferred_layout: str,
+    masks: dict[str, np.ndarray], intrinsics_undist: dict[str, np.ndarray],
+    extrinsics_camera_world: dict[str, np.ndarray], calibration,
+    shared_root: Path, mode: TaskMode,
+) -> tuple[np.ndarray, dict, str, str, dict]:
+    """Select the tabletop class by fitting both metric bodies to all views.
+
+    A D-infinity cylinder can produce unstable FoundPose axes even when its
+    masks are accurate. The raw-axis class is retained as evidence, while the
+    actual class is the hypothesis whose support-constrained metric mesh has
+    the larger mean IoU over the same admitted camera set. This is an argmax
+    estimator, not an additional acceptance threshold.
+
+    An explicit operator override remains authoritative and evaluates only
+       the requested class.
+    """
+    requested, source = _requested_tabletop_layout(inferred_layout)
+    layouts = ((requested,) if source == "explicit_tabletop_override" else
+               ("upright", "side_down"))
+    hypotheses = {}
+    fitted = {}
+    for layout in layouts:
+        fitted_pose, diagnostics = _support_constrained_tabletop_key(
+            pose_world, tabletop_layout=layout, masks=masks,
+            intrinsics_undist=intrinsics_undist,
+            extrinsics_camera_world=extrinsics_camera_world,
+            calibration=calibration, shared_root=shared_root, mode=mode)
+        score = float(diagnostics["mean_body_iou"])
+        hypotheses[layout] = {
+            "mean_body_iou": score,
+            "per_view_iou": diagnostics["per_view_iou"],
+            "tabletop_stem": diagnostics["tabletop_stem"],
+        }
+        fitted[layout] = (fitted_pose, diagnostics)
+    selected = max(layouts, key=lambda layout: hypotheses[layout][
+        "mean_body_iou"])
+    selected_pose, selected_diagnostics = fitted[selected]
+    return (selected_pose, selected_diagnostics, selected, source,
+            hypotheses)
 
 
 def _support_constrained_tabletop_key(
@@ -256,7 +302,13 @@ def _support_constrained_tabletop_key(
         desired = desired - float(np.dot(desired, up)) * up
         norm = float(np.linalg.norm(desired))
         if norm <= 1e-12:
-            raise ValueError("side-down key has no observed support-plane axis")
+            # The competing side-down hypothesis still needs a deterministic
+            # in-plane direction when the raw FoundPose axis is vertical.
+            # Use the tabletop template direction; class selection remains a
+            # multiview silhouette argmax rather than a new failure gate.
+            desired = orientation @ symmetry.axis_local
+            desired -= float(np.dot(desired, up)) * up
+            norm = float(np.linalg.norm(desired))
         desired /= norm
         base = orientation @ symmetry.axis_local
         base -= float(np.dot(base, up)) * up
@@ -294,21 +346,9 @@ def _support_constrained_tabletop_key(
 
 def _pose_residual(
     first: np.ndarray, second: np.ndarray,
-    *, cylinder_center: np.ndarray | None,
-    cylinder_axis: np.ndarray | None,
+    *, object_symmetry,
 ) -> tuple[float, float]:
-    if cylinder_center is None:
-        distance = np.linalg.norm(first[:3, 3] - second[:3, 3])
-        angle = pose_angle_deg(first, second)
-    else:
-        first_center = first[:3, :3] @ cylinder_center + first[:3, 3]
-        second_center = second[:3, :3] @ cylinder_center + second[:3, 3]
-        distance = np.linalg.norm(first_center - second_center)
-        first_axis = first[:3, :3] @ cylinder_axis
-        second_axis = second[:3, :3] @ cylinder_axis
-        cosine = abs(float(np.dot(first_axis, second_axis)))
-        angle = float(np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0))))
-    return float(distance * 1000.0), float(angle)
+    return symmetry_aware_pose_residual(first, second, object_symmetry)
 
 
 def _admit_key_capture_common(
@@ -332,9 +372,11 @@ def _admit_key_capture_common(
 ) -> KeyPoseObservation:
     """Shared per-view FoundPose gate for tabletop and held-key captures.
 
-    Square poses use full rotation. The D-infinity cylinder compares physical
-    centers and *unoriented* axes, so a yaw or identical-end frame flip is not
-    mistaken for a new tabletop state. Limits are commissioning inputs.
+    Every object uses the same AutoDex CAD estimator. Pose consistency is
+    evaluated modulo the optional symmetry declared by that object's v8
+    ``symmetry.json``: no declaration means full SE(3), C-infinity ignores
+    axial yaw but preserves the directed axis, and D-infinity also identifies
+    an end exchange. Limits are commissioning inputs.
     """
     held_phase = held_pose_prior_world is not None
     if not held_phase and any(value is not None for value in (
@@ -440,12 +482,16 @@ def _admit_key_capture_common(
         poses=capture.poses, frame_timestamps_s=capture.frame_timestamps_s,
         frame_timestamp_source=capture.frame_timestamp_source,
         calibrated_camera_ids=calibrated_camera_ids, limits=view_limits)
+    object_root = (Path(shared_root).expanduser().resolve() /
+                   "object_processing")
+    object_symmetry = load_object_symmetry(object_root, mode.key_object)
+    center = None
+    axis = None
     if mode.family == "cylinder":
+        # The current cylindrical task additionally needs its axis to select
+        # an optional legacy tabletop support-fit hypothesis. The common pose
+        # estimator and residual below do not otherwise depend on family.
         center, axis = _cylinder_symmetry(mode, shared_root)
-    elif mode.family == "square":
-        center, axis = None, None
-    else:
-        raise ValueError("unknown precision key family")
     per_view = {serial: dict(row) for serial, row in admitted.per_view.items()}
     admitted_ids = []
     exclusion = None
@@ -464,7 +510,7 @@ def _admit_key_capture_common(
             serial = row.camera_id
             distance, angle = _pose_residual(
                 prior, validate_se3(row.pose_world),
-                cylinder_center=center, cylinder_axis=axis)
+                object_symmetry=object_symmetry)
             per_view[serial]["held_prior_center_residual_mm"] = distance
             per_view[serial]["held_prior_angle_residual_deg"] = angle
             if (distance > maximum_held_prior_center_error_mm or
@@ -511,16 +557,27 @@ def _admit_key_capture_common(
     for index, camera in enumerate(admitted_ids):
         for other in admitted_ids[index + 1:]:
             distance, angle = _pose_residual(
-                poses[camera], poses[other], cylinder_center=center,
-                cylinder_axis=axis)
+                poses[camera], poses[other],
+                object_symmetry=object_symmetry)
             max_center = max(max_center, distance)
             max_angle = max(max_angle, angle)
-    # Stock AutoDex chooses one FoundPose candidate by rendered IoU and then
-    # refines it against the accepted masks. In the live cylinder tabletop
-    # scene, other raw candidates can disagree widely even when that stock
-    # refinement converges. Retain their spread as evidence, not a veto.
-    stock_tabletop_cylinder = mode.family == "cylinder" and not held_phase
-    if (not stock_tabletop_cylinder and
+    # The default tabletop route is the object-generic AutoDex estimator:
+    # rank each per-view FoundPose SE(3) hypothesis by rendering the same CAD
+    # mesh into every admitted view, then refine the winner jointly against
+    # all masks. Raw per-view spread is evidence, not a tabletop veto.
+    # Symmetry changes only pose comparison, not how the pose is estimated.
+    stock_tabletop_cylinder = (
+        mode.family == "cylinder" and not held_phase and
+        os.environ.get("PRECISION_KEY_POSE_MODE", "autodex_multiview") ==
+        "support_constrained_body")
+    # Continuous axial symmetry makes independent FoundPose frames arbitrary
+    # about that axis, so their spread is evidence rather than a tabletop
+    # veto. Finite symmetries are enumerated exactly by the residual and keep
+    # the ordinary multiview consistency gate.
+    tabletop_symmetry_quotient = (
+        not held_phase and object_symmetry is not None and
+        object_symmetry.continuous_axis_local is not None)
+    if (not tabletop_symmetry_quotient and
             (max_center > maximum_multiview_center_error_mm or
              max_angle > maximum_multiview_angle_error_deg)):
         raise ValueError("key multiview FoundPose estimates disagree")
@@ -534,8 +591,6 @@ def _admit_key_capture_common(
             raise ValueError("tabletop cylinder needs the frozen support plane")
         stock_tabletop_layout = _tabletop_cylinder_axis_layout(
             poses, calibration=calibration, axis_local=axis)
-        tabletop_layout, tabletop_layout_source = _requested_tabletop_layout(
-            stock_tabletop_layout)
     pose, diagnostics = init_orchestrator.refine_from_payloads(
         capture.masks, capture.poses, subset_serials=admitted_ids,
         sil_iters=silhouette_iterations,
@@ -546,17 +601,18 @@ def _admit_key_capture_common(
     if stock_tabletop_cylinder:
         raw_pose = validate_se3(pose, name="raw refined key pose_world")
         raw_diagnostics = dict(diagnostics)
-        pose, support_fit = _support_constrained_tabletop_key(
-            raw_pose, tabletop_layout=tabletop_layout,
-            masks={serial: capture.masks[serial]["mask"]
-                   for serial in admitted_ids},
-            intrinsics_undist={
-                serial: init_orchestrator.intrinsics_undist[serial]
-                for serial in admitted_ids},
-            extrinsics_camera_world={
-                serial: init_orchestrator.extrinsics[serial]
-                for serial in admitted_ids},
-            calibration=calibration, shared_root=shared_root, mode=mode)
+        pose, support_fit, tabletop_layout, tabletop_layout_source, hypotheses = (
+            _fit_tabletop_layout_hypotheses(
+                raw_pose, inferred_layout=stock_tabletop_layout,
+                masks={serial: capture.masks[serial]["mask"]
+                       for serial in admitted_ids},
+                intrinsics_undist={
+                    serial: init_orchestrator.intrinsics_undist[serial]
+                    for serial in admitted_ids},
+                extrinsics_camera_world={
+                    serial: init_orchestrator.extrinsics[serial]
+                    for serial in admitted_ids},
+                calibration=calibration, shared_root=shared_root, mode=mode))
         per_view_iou = support_fit["per_view_iou"]
         selected = max(per_view_iou, key=per_view_iou.__getitem__)
         diagnostics = {
@@ -564,6 +620,7 @@ def _admit_key_capture_common(
             "best_serial": selected,
             "best_iou": float(per_view_iou[selected]),
             "support_body_fit": support_fit,
+            "support_body_fit_hypotheses": hypotheses,
             "stock_initial_iou": raw_diagnostics.get("best_iou"),
             "stock_axis_layout": stock_tabletop_layout,
             "support_surface_offset_m": support_fit[
@@ -591,9 +648,8 @@ def _admit_key_capture_common(
     refined = validate_se3(pose, name="refined key pose_world")
     for camera in admitted_ids:
         distance, angle = _pose_residual(
-            refined, poses[camera], cylinder_center=center,
-            cylinder_axis=axis)
-        if not stock_tabletop_cylinder:
+            refined, poses[camera], object_symmetry=object_symmetry)
+        if not tabletop_symmetry_quotient:
             max_center = max(max_center, distance)
             max_angle = max(max_angle, angle)
             if (distance > maximum_multiview_center_error_mm or
@@ -601,7 +657,7 @@ def _admit_key_capture_common(
                 raise ValueError("refined key pose conflicts with admitted views")
     if held_phase:
         distance, angle = _pose_residual(
-            prior, refined, cylinder_center=center, cylinder_axis=axis)
+            prior, refined, object_symmetry=object_symmetry)
         max_prior_center = max(max_prior_center, distance)
         max_prior_angle = max(max_prior_angle, angle)
         if (distance > maximum_held_prior_center_error_mm or
@@ -623,7 +679,10 @@ def _admit_key_capture_common(
         "sil_skipped": diagnostics.get("sil_skipped", False),
         "board_body_fit": diagnostics.get("board_body_fit"),
         "support_body_fit": diagnostics.get("support_body_fit"),
-        "stock_initial_iou": diagnostics.get("stock_initial_iou"),
+        "support_body_fit_hypotheses": diagnostics.get(
+            "support_body_fit_hypotheses"),
+        "stock_initial_iou": diagnostics.get(
+            "stock_initial_iou", diagnostics.get("best_iou")),
         "stock_axis_layout": diagnostics.get("stock_axis_layout"),
         "tabletop_axis_layout": diagnostics.get("tabletop_axis_layout"),
         "tabletop_axis_layout_source": diagnostics.get(
@@ -640,9 +699,12 @@ def _admit_key_capture_common(
         {"accepted_views": admitted_ids,
          "max_center_residual_mm": max_center,
          "max_angle_residual_deg": max_angle,
-         "raw_foundpose_gate_applied": not stock_tabletop_cylinder,
+         "raw_foundpose_gate_applied": not tabletop_symmetry_quotient,
          "center_limit_mm": float(maximum_multiview_center_error_mm),
          "angle_limit_deg": float(maximum_multiview_angle_error_deg),
+         "object_symmetry_quotient": (
+             None if object_symmetry is None else
+             object_symmetry.symmetry_type),
          "cylinder_symmetry_quotient": mode.family == "cylinder",
          "maximum_socket_mask_overlap_fraction": (
              None if held_phase else float(maximum_socket_mask_overlap_fraction)),

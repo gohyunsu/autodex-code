@@ -42,6 +42,23 @@ existing alignment tolerances; it does not introduce a new failure condition.
 The unobservable axial yaw is never averaged. The history length is configured
 with `PRECISION_MOVING_SOCKET_FILTER_FRAMES`.
 
+## Shared AutoDex-style pose perception
+
+Both key and socket initialization use the same object-generic path:
+
+1. SAM supplies one mask per admitted calibrated view.
+2. FoundPose supplies SE(3) candidates from those views.
+3. Each CAD candidate is projected into every admitted view.
+4. Mean cross-view silhouette IoU selects the seed.
+5. All admitted views jointly refine that seed.
+6. `symmetry.json` is used only when comparing physical poses.
+
+No symmetry means full SE(3); C-infinity removes only axial yaw; D-infinity
+also identifies an end exchange; finite Cn symmetries enumerate their
+equivalent rotations.  A declared symmetry centre is transformed before
+translation errors are compared.  The old support-normal constrained body fit
+remains an explicit compatibility mode, not the default path.
+
 ## Symmetry
 
 The cylindrical key is reduced under D-infinity symmetry:
@@ -68,14 +85,15 @@ session frozen socket frame.
 3. One capture4 tracker runs continuously before pickup and through lift,
    transfer, pre-insertion correction, and descent.
 4. At each correction observation, one same-frame key/socket pair produces
-   key-tip XY and key-axis error in the current socket frame.
+   the full key-tip translation `[du, dv, dw]` and symmetry-reduced key-axis
+   error in the current socket frame.
 5. Planning rebuilds the target and socket collision pose from that pair.
 6. Immediately before descent, a fresh pair is compared with the socket pose
    bound into the planned handoff. If the socket moved or relative alignment
    is no longer ready, correction and axial planning run again.
 7. The planned axial path is executed in its existing planning-waypoint
    segments. After every stopped segment, a fresh socket pose is read.
-8. If the socket moved beyond the existing XY/axis alignment tolerances, the
+8. If the socket moved beyond the existing translation/axis alignment tolerances, the
    robot reverses only the already visited axial path, repeats correction,
    replans against the new socket pose, and restarts descent.
 9. If it did not move, the next segment continues. There is no newly imposed
@@ -83,9 +101,12 @@ session frozen socket frame.
 10. The existing stock force-stop behavior and final release/clear-view label
     remain separate and unchanged.
 
-Socket movement deliberately reuses
-PRECISION_SAME_TRIAL_XY_TOLERANCE_MM and
-PRECISION_SAME_TRIAL_AXIS_TOLERANCE_DEG. The online mode introduces no
+Socket movement and full socket-frame translation correction deliberately reuse
+the legacy-named PRECISION_SAME_TRIAL_XY_TOLERANCE_MM and
+PRECISION_SAME_TRIAL_AXIS_TOLERANCE_DEG. The same configured maximum step is applied to the norm of the full
+three-dimensional correction, not independently to each component.  Mapping
+`R_robot_socket [du, dv, dw]` to the robot frame means a tilted socket naturally
+produces robot-frame X, Y, and Z motion. The online mode introduces no
 additional arbitrary movement threshold.
 
 ## Capture4 deployment

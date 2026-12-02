@@ -130,35 +130,83 @@ class HeldXYPlanUnavailable(RuntimeError):
         super().__init__(f"held XY plan failed: {status}")
 
 
-def choose_xy_move(alignment: dict, *, tolerance_m: float,
-                   max_step_m: float = .010) -> dict:
-    """Use multiview XY or a calibrated ray on the known tip-height plane.
+def choose_socket_frame_translation_move(
+    alignment: dict, *, tolerance_m: float, max_step_m: float = .010,
+    include_axis: bool = True,
+) -> dict:
+    """Choose a bounded translation toward the socket-frame preinsert tip.
 
-    A cylinder's radial CAD gap is the default tolerance. An operator may
-    choose a smaller target, but no extra confidence or key-hand error limit
-    is introduced here. The step cap is the existing 10 mm motion policy.
+    The first two components are lateral to the socket axis.  When
+    include_axis is true, the third component also restores the nominal
+    pre-insertion clearance.  Multiplication by the measured socket rotation
+    happens in plan_and_execute_shift, so a tilted socket naturally produces
+    a world-frame XYZ motion rather than a world-Z assumption.
     """
     if not (math.isfinite(tolerance_m) and tolerance_m > 0 and
             math.isfinite(max_step_m) and max_step_m > 0):
-        raise ValueError("XY target and step must be positive metres")
+        raise ValueError("translation target and step must be positive metres")
     inliers = alignment.get("inlier_cameras")
     status = alignment.get("status")
     n_views = (len(set(inliers)) if isinstance(inliers, list) else 0)
-    if not ((status == "diagnostic_metric_xy_correction" and n_views >= 2) or
-            (status == "diagnostic_planar_xy_hypothesis" and n_views >= 1)):
-        return {"status": "not_metric_multiview", "xy_error_m": None,
-                "increment_socket_m": None}
-    correction = np.asarray(alignment.get("xy_correction_socket_m"), dtype=float)
-    if correction.shape != (2,) or not np.all(np.isfinite(correction)):
+    metric = status == "diagnostic_metric_xy_correction" and n_views >= 2
+    planar = status == "diagnostic_planar_xy_hypothesis" and n_views >= 1
+    if not (metric or planar):
+        return {
+            "status": "not_metric_multiview",
+            "xy_error_m": None,
+            "axis_error_m": None,
+            "translation_error_m": None,
+            "increment_socket_m": None,
+            "axis_increment_socket_m": None,
+            "includes_axis": bool(include_axis),
+        }
+    xy = np.asarray(alignment.get("xy_correction_socket_m"), dtype=float)
+    if xy.shape != (2,) or not np.all(np.isfinite(xy)):
         raise ValueError("calibrated alignment lacks finite socket XY")
-    error = float(np.linalg.norm(correction))
+    if include_axis:
+        full = np.asarray(
+            alignment.get("translation_correction_socket_m"), dtype=float)
+        if not metric or full.shape != (3,) or not np.all(np.isfinite(full)):
+            raise ValueError(
+                "3D alignment lacks a finite socket-frame tip correction")
+        if not np.allclose(full[:2], xy, atol=1e-9, rtol=0.):
+            raise ValueError("3D and lateral socket corrections disagree")
+    else:
+        full = np.r_[xy, 0.]
+    xy_error = float(np.linalg.norm(full[:2]))
+    axis_error = abs(float(full[2]))
+    error = float(np.linalg.norm(full))
     source = alignment.get("xy_source", "current_metric_multiview")
     if error <= tolerance_m:
-        return {"status": "aligned", "xy_error_m": error,
-                "increment_socket_m": [0., 0.], "source": source}
-    step = correction * min(1., max_step_m / error)
-    return {"status": "shift", "xy_error_m": error,
-            "increment_socket_m": step.tolist(), "source": source}
+        return {
+            "status": "aligned",
+            "xy_error_m": xy_error,
+            "axis_error_m": axis_error,
+            "translation_error_m": error,
+            "increment_socket_m": [0., 0.],
+            "axis_increment_socket_m": 0.,
+            "includes_axis": bool(include_axis),
+            "source": source,
+        }
+    step = full * min(1., max_step_m / error)
+    return {
+        "status": "shift",
+        "xy_error_m": xy_error,
+        "axis_error_m": axis_error,
+        "translation_error_m": error,
+        "increment_socket_m": step[:2].tolist(),
+        "axis_increment_socket_m": float(step[2]),
+        "includes_axis": bool(include_axis),
+        "source": source,
+    }
+
+
+def choose_xy_move(alignment: dict, *, tolerance_m: float,
+                   max_step_m: float = .010) -> dict:
+    """Backward-compatible socket-plane-only correction selector."""
+    return choose_socket_frame_translation_move(
+        alignment, tolerance_m=tolerance_m, max_step_m=max_step_m,
+        include_axis=False)
 
 
 def select_same_trial_alignment(
@@ -287,7 +335,13 @@ def choose_key_axis_move(alignment: dict, *, tolerance_rad: float,
         return {"status": "axis_unobserved", "axis_error_rad": None,
                 "tilt_rotvec_socket_rad": None, "tip_socket_m": None}
     axis /= np.linalg.norm(axis)
-    target = np.array([0., 0., -1.])
+    target = np.asarray(
+        alignment.get("target_insertion_axis_socket", [0., 0., -1.]),
+        dtype=float)
+    if (target.shape != (3,) or not np.all(np.isfinite(target)) or
+            np.linalg.norm(target) <= 1e-9):
+        raise ValueError("alignment target axis must be a finite 3-vector")
+    target /= np.linalg.norm(target)
     cross = np.cross(axis, target)
     sine = float(np.linalg.norm(cross))
     cosine = float(np.clip(axis @ target, -1., 1.))

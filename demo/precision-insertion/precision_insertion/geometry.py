@@ -55,6 +55,7 @@ def freeze_fixture_pose(
     translation_limit_mm: float,
     angle_limit_deg: float,
     continuous_axis_local=None,
+    pose_residual_fn=None,
 ) -> tuple[np.ndarray, dict]:
     """Choose an observed pose and reject non-repeatable measurements when repeated.
 
@@ -76,9 +77,17 @@ def freeze_fixture_pose(
     angle_deg = np.zeros((count, count), dtype=np.float64)
     for i in range(count):
         for j in range(i + 1, count):
-            distance = float(np.linalg.norm(
-                samples[i][:3, 3] - samples[j][:3, 3]) * 1000.0)
-            angle = pose_angle_deg(samples[i], samples[j], local_axis=axis)
+            if pose_residual_fn is None:
+                distance = float(np.linalg.norm(
+                    samples[i][:3, 3] - samples[j][:3, 3]) * 1000.0)
+                angle = pose_angle_deg(samples[i], samples[j], local_axis=axis)
+            else:
+                distance, angle = pose_residual_fn(samples[i], samples[j])
+                distance, angle = float(distance), float(angle)
+                if (not np.isfinite(distance) or distance < 0.0 or
+                        not np.isfinite(angle) or angle < 0.0):
+                    raise ValueError(
+                        "pose residual must be finite and nonnegative")
             translation_mm[i, j] = translation_mm[j, i] = distance
             angle_deg[i, j] = angle_deg[j, i] = angle
 

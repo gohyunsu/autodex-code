@@ -40,12 +40,17 @@ def _alignment(root: Path, tracked: np.ndarray):
     nominal = np.eye(4)
     nominal[:3, :3] = np.diag([1., -1., -1.])
     nominal[:3, 3] = [.003, -.004, .1]
+    preinsert = nominal.copy()
+    preinsert[:2, 3] = 0.
     return symmetry_reduced_alignment(
         tracked_pose_world=tracked, T_world_robot=np.eye(4),
         T_robot_socket=np.eye(4), T_robot_key_nominal=nominal,
         object_root=root, key_object="key",
-        task_geometry={"key_frame": {
-            "tip_z_m": .08, "insertion_axis": [0., 0., 1.]}})
+        task_geometry={
+            "key_frame": {
+                "tip_z_m": .08, "insertion_axis": [0., 0., 1.]},
+            "T_socket_key_preinsert": preinsert.tolist(),
+        })
 
 
 def test_dinf_reduction_discards_axial_yaw(tmp_path):
@@ -59,6 +64,9 @@ def test_dinf_reduction_discards_axial_yaw(tmp_path):
     second = _alignment(tmp_path, tracked @ yaw)
     np.testing.assert_allclose(first["tip_socket_m"], [.003, -.004, .02])
     np.testing.assert_allclose(first["xy_correction_socket_m"], [-.003, .004])
+    np.testing.assert_allclose(first["target_tip_socket_m"], [0., 0., .02])
+    np.testing.assert_allclose(
+        first["translation_correction_socket_m"], [-.003, .004, 0.])
     np.testing.assert_allclose(second["tip_socket_m"], first["tip_socket_m"])
     np.testing.assert_allclose(
         second["insertion_axis_socket"], first["insertion_axis_socket"])
@@ -105,13 +113,22 @@ def test_tracker_world_pose_uses_saved_world_from_robot_direction(tmp_path):
         T_robot_socket=robot_socket,
         T_robot_key_nominal=robot_key,
         object_root=tmp_path, key_object="key",
-        task_geometry={"key_frame": {
-            "tip_z_m": .08, "insertion_axis": [0., 0., 1.]}})
+        task_geometry={
+            "key_frame": {
+                "tip_z_m": .08, "insertion_axis": [0., 0., 1.]},
+            "T_socket_key_preinsert": [
+                [1., 0., 0., 0.], [0., 1., 0., 0.],
+                [0., 0., 1., .05], [0., 0., 0., 1.]],
+        })
 
     # Robot-frame tip [0.10, 0.20, 0.38] expressed in the socket frame.
     np.testing.assert_allclose(result["tip_socket_m"], [.05, .10, .13])
     np.testing.assert_allclose(
         result["xy_correction_socket_m"], [-.05, -.10])
+    np.testing.assert_allclose(
+        result["translation_correction_socket_m"], [-.05, -.10, 0.],
+        atol=1e-12)
+    np.testing.assert_allclose(result["target_tip_socket_m"], [0., 0., .13])
     np.testing.assert_allclose(result["insertion_axis_socket"], [0., 0., 1.])
 
 

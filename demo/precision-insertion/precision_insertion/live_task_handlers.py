@@ -31,7 +31,8 @@ from .transfer_execution import execute_bound_held_transfer
 from .timing_profile import timed
 from .same_trial_xy import (
     CorrectedAxialPlanUnavailable, HeldXYPlanUnavailable,
-    choose_key_axis_move, choose_xy_move, measure_preinsert_xy,
+    choose_key_axis_move, choose_socket_frame_translation_move,
+    measure_preinsert_xy,
     plan_and_execute_shift,
     plan_corrected_axial_handoff, rank_lateral_observation_offsets,
     select_same_trial_alignment,
@@ -422,10 +423,14 @@ class LiveTaskHandlers:
             return_unverified_planar = (
                 unverified_planar_origin is not None and
                 not planar_probe_confirmed)
-            choice = choose_xy_move(
+            has_metric_xyz = (
+                observed["alignment"].get(
+                    "translation_correction_socket_m") is not None)
+            choice = choose_socket_frame_translation_move(
                 observed["alignment"],
                 tolerance_m=self.same_trial_xy_tolerance_m,
-                max_step_m=self.same_trial_max_step_m)
+                max_step_m=self.same_trial_max_step_m,
+                include_axis=has_metric_xyz)
             if return_unverified_planar:
                 origin_xy, origin_axis = unverified_planar_origin
                 choice = {
@@ -435,6 +440,7 @@ class LiveTaskHandlers:
                         np.asarray(origin_xy, dtype=float) -
                         np.asarray(total, dtype=float)).tolist(),
                     "axis_increment_socket_m": float(origin_axis-axis_raise),
+                    "includes_axis": False,
                     "source": "single_view_probe_not_reobserved",
                 }
             axis_choice = (
@@ -551,13 +557,18 @@ class LiveTaskHandlers:
                 # same observation. Correct both with one tip-pivot Jacobian
                 # motion, then recapture once. This avoids alternating XY and
                 # tilt commands that accumulate unnecessary axial drift.
-                current_residual = np.asarray(
-                    axis_choice["tip_socket_m"][:2], dtype=float)
+                current_residual = -np.asarray(
+                    observed["alignment"]["xy_correction_socket_m"],
+                    dtype=float)
                 combined_xy = np.asarray(
                     choice["increment_socket_m"]
                     if choice["status"] == "shift" else (0., 0.),
                     dtype=float)
-                combined = bool(np.linalg.norm(combined_xy) > 1e-9)
+                combined_axis = float(
+                    choice.get("axis_increment_socket_m") or 0.)
+                combined = bool(
+                    np.linalg.norm(combined_xy) > 1e-9 or
+                    abs(combined_axis) > 1e-9)
                 try:
                     with timed("trial.same_trial_axis_motion", phase="trial",
                                kind="motion", attempt_id=attempt.attempt_id):
@@ -571,6 +582,7 @@ class LiveTaskHandlers:
                             increment_socket_m=combined_xy,
                             residual_socket_m=current_residual,
                             residual_source="current_metric_tip_and_axis",
+                            axis_increment_socket_m=combined_axis,
                             current_axis_raise_socket_m=axis_raise,
                             tilt_rotvec_socket_rad=axis_choice[
                                 "tilt_rotvec_socket_rad"],
@@ -829,6 +841,8 @@ class LiveTaskHandlers:
                 raise RuntimeError(
                     "same-trial XY did not reach its configured target")
             step = choice["increment_socket_m"]
+            target_axis_step = float(
+                choice.get("axis_increment_socket_m") or 0.)
             planar_probe_origin = (
                 (np.asarray(total, dtype=float).copy(), float(axis_raise))
                 if observed["alignment"]["status"] ==
@@ -848,13 +862,16 @@ class LiveTaskHandlers:
                 # temporary observation height in the same planned motion.
                 # This shortens the episode and avoids the independently
                 # planned full-height return that failed in saved-state replay.
-                combined_return = (axis_raise > 0. and
-                                   np.linalg.norm(step) >=
-                                   choice["xy_error_m"] - 1e-9)
+                combined_return = (
+                    not choice.get("includes_axis", False) and
+                    observation_raise_attempted and axis_raise > 0. and
+                    np.linalg.norm(step) >= choice["xy_error_m"] - 1e-9)
                 routes = (
-                    [(-axis_raise, f"{action}_xy_and_axis_return".strip("_")),
-                     (0., f"{action}_xy_only".strip("_"))]
-                    if combined_return else [(0., action)])
+                    [(target_axis_step - axis_raise,
+                      f"{action}_xy_and_axis_return".strip("_")),
+                     (target_axis_step,
+                      f"{action}_xy_only".strip("_"))]
+                    if combined_return else [(target_axis_step, action)])
                 failure = None
                 shift = None
                 for axis_step, route_tag in routes:
@@ -1048,9 +1065,9 @@ class LiveTaskHandlers:
             np.asarray(reference_raw, dtype=float), current,
             translation_tolerance_m=self.same_trial_xy_tolerance_m,
             axis_tolerance_rad=axis_tolerance)
-        xy = choose_xy_move(
+        xy = choose_socket_frame_translation_move(
             alignment, tolerance_m=self.same_trial_xy_tolerance_m,
-            max_step_m=self.same_trial_max_step_m)
+            max_step_m=self.same_trial_max_step_m, include_axis=True)
         axis = (choose_key_axis_move(
             alignment, tolerance_rad=self.same_trial_axis_tolerance_rad,
             max_step_rad=self.same_trial_max_tilt_step_rad)
