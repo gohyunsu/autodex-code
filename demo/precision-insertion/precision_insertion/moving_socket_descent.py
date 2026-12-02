@@ -123,8 +123,24 @@ class MovingSocketDescentController:
                     "plan_source": plan.source, "socket_motion": motion,
                 })
                 if moved:
+                    confirmed = validate_se3(
+                        self.observe_socket(),
+                        name="confirmed observed descent socket")
+                    confirmed_moved, confirmed_motion = (
+                        socket_motion_exceeds_alignment(
+                            reference, confirmed,
+                            translation_tolerance_m=(
+                                self.translation_tolerance_m),
+                            axis_tolerance_rad=self.axis_tolerance_rad))
+                    events[-1]["confirmation_socket_motion"] = (
+                        confirmed_motion)
+                    events[-1]["confirmed_moved"] = confirmed_moved
+                    if not confirmed_moved:
+                        events[-1]["action"] = "ignore_transient_tracker_motion"
+                        continue
                     retreat = adapter.retreat_stock_force_path(visited)
                     events[-1]["retreat"] = retreat
+                    events[-1]["action"] = "retreat_recorrect_replan"
                     self.plan = self.recorrect_and_replan().validated()
                     cycle += 1
                     restart = True

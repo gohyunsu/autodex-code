@@ -52,7 +52,8 @@ def _source_archive(report_path: Path, name: str, attempt_id: str
 
 def _executed_xy(folder: Path, attempt_id: str) -> tuple[list[np.ndarray], list[dict]]:
     root = folder / "same_trial_xy" / "shifts"
-    paths = sorted(root.glob("*/report.json")) if root.is_dir() else []
+    paths = list(root.glob("*/report.json")) if root.is_dir() else []
+    paths.sort(key=lambda path: int(path.parent.name.split("_", 1)[0]))
     shifts, sources = [], []
     previous_index = -1
     for path in paths:
@@ -62,7 +63,7 @@ def _executed_xy(folder: Path, attempt_id: str) -> tuple[list[np.ndarray], list[
         # chronological motion history instead of silently omitting the probe
         # return or requiring a digits-only directory name.
         prefix = path.parent.name.split("_", 1)[0]
-        if (len(prefix) != 3 or not prefix.isdecimal() or
+        if (not prefix.isdecimal() or
                 int(prefix) <= previous_index):
             raise ValueError("executed XY shifts are not sequential")
         previous_index = int(prefix)

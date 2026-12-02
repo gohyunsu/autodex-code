@@ -1057,7 +1057,7 @@ class LiveTaskHandlers:
             if self.same_trial_axis_tolerance_rad is not None else
             {"status": "axis_disabled"})
         aligned = (xy["status"] == "aligned" and
-                   axis["status"] in {"aligned", "axis_disabled"})
+                   axis["status"] in {"axis_aligned", "axis_disabled"})
         evidence = (Path(runner._attempt_dir) / "same_trial_xy" /
                     f"pre_descent_recheck_{self._online_alignment_cycle:03d}.json")
         evidence.parent.mkdir(parents=True, exist_ok=True)

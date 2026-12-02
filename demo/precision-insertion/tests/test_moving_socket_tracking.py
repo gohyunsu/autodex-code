@@ -343,7 +343,7 @@ def test_socket_motion_retreats_visited_path_then_uses_replanned_descent():
     moved[0, 3] = .002
     updated = np.eye(4)
     updated[0, 3] = .002
-    observations = iter([moved, updated, updated])
+    observations = iter([moved, moved, updated, updated])
     replans = []
 
     def replan():
@@ -367,3 +367,25 @@ def test_socket_motion_retreats_visited_path_then_uses_replanned_descent():
         adapter.retreats[0], adapter.segments[0])
     assert len(adapter.segments) == 3
     assert result["moving_socket_final_handoff_path"] == "replanned"
+
+
+def test_transient_socket_motion_is_confirmed_before_retreat():
+    adapter = _Adapter()
+    moved = np.eye(4)
+    moved[0, 3] = .002
+    observations = iter([moved, np.eye(4), np.eye(4)])
+    controller = MovingSocketDescentController(
+        initial_plan=_plan(x=0., source="initial"),
+        observe_socket=lambda: next(observations),
+        recorrect_and_replan=lambda: pytest.fail("unexpected replan"),
+        baseline_force=lambda: np.zeros(3),
+        translation_tolerance_m=.001,
+        axis_tolerance_rad=np.deg2rad(1.))
+
+    result = controller.run(
+        adapter, force_limit_action="release_and_continue")
+
+    assert adapter.retreats == []
+    assert result["moving_socket_cycles"][0]["confirmed_moved"] is False
+    assert result["moving_socket_cycles"][0]["action"] == (
+        "ignore_transient_tracker_motion")
