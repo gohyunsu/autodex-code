@@ -581,6 +581,7 @@ def socket_motion_exceeds_alignment(
 def alignment_from_tracker_pair(
     *, runner, pair: MVGoTrackPosePair,
     socket_pose_robot: np.ndarray | None = None,
+    key_pose_robot: np.ndarray | None = None,
 ) -> dict:
     """Build a key-to-current-socket alignment from one synchronized frame."""
     paths = AssetPaths(Path(runner.shared_root), runner.mode)
@@ -594,8 +595,12 @@ def alignment_from_tracker_pair(
         T_world_robot=world_robot, nominal_socket_robot=nominal_socket)
         if socket_pose_robot is None else
         validate_se3(socket_pose_robot, name="current T_robot_socket"))
+    tracked_key_world = (
+        pair.key.pose_world if key_pose_robot is None else
+        validate_se3(world_robot, name="T_world_robot") @ validate_se3(
+            key_pose_robot, name="FK-derived T_robot_key"))
     alignment = symmetry_reduced_alignment(
-        tracked_pose_world=pair.key.pose_world, T_world_robot=world_robot,
+        tracked_pose_world=tracked_key_world, T_world_robot=world_robot,
         T_robot_socket=socket,
         T_robot_key_nominal=(
             runner._postlift_preflight.targets.T_robot_key_preinsert),
@@ -608,6 +613,9 @@ def alignment_from_tracker_pair(
         "inlier_cameras": sorted(set(pair.key.frame_ids) &
                                   set(pair.socket.frame_ids)),
         "tracker_pose": pair.key.to_record(),
+        "key_pose_source": (
+            "mvgotrack_raw" if key_pose_robot is None else
+            "measured_wrist_fk_plus_selected_grasp_relation"),
         "socket_tracker_pose": pair.socket.to_record(),
         "socket_symmetry_reduction": {
             "type": "Cinf", "axial_yaw_used": False,

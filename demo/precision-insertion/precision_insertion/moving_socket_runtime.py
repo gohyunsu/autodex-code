@@ -30,6 +30,7 @@ from .mvgotrack_runtime import (
     MVGoTrackRuntime, MVGoTrackRuntimeConfig, lift_retention_from_motion,
     require_matching_camera_world,
 )
+from .geometry import validate_se3
 from .timing_profile import timed
 from .world import validated_frozen_socket_pose
 
@@ -50,6 +51,33 @@ class MovingSocketMVGoTrackRuntime(MVGoTrackRuntime):
     _socket_pose_history: deque = field(
         default_factory=deque, init=False, repr=False)
     _socket_filter_frames: int = field(default=3, init=False, repr=False)
+
+    def _held_key_pose_from_wrist(self) -> tuple[np.ndarray, dict]:
+        """Return held key pose from live wrist FK and the selected grasp.
+
+        MV-GoTrack continues to publish the key for diagnostics, but the key is
+        substantially occluded after squeeze.  The rigid grasp relation already
+        used by the transfer/insertion planner is therefore the control source;
+        the synchronized tracker remains the control source for the socket.
+        """
+        state = self.read_state()
+        wrist = validate_se3(
+            self.planner.fk_wrist(np.asarray(state.full_q, dtype=float)),
+            name="measured wrist FK")
+        relation = validate_se3(
+            self.runner._postlift_preflight.relation.T_key_hand,
+            name="selected T_key_hand")
+        key = validate_se3(
+            wrist @ np.linalg.inv(relation), name="FK-derived T_robot_key")
+        return key, {
+            "schema": "precision_insertion_held_key_control_pose_v1",
+            "source": "measured_wrist_fk_plus_selected_grasp_relation",
+            "robot_state_sample_timestamp_s": float(
+                state.sample_timestamp_s),
+            "T_robot_wrist": wrist.tolist(),
+            "T_key_hand": relation.tolist(),
+            "T_robot_key": key.tolist(),
+        }
 
     def _accept_pair(self, pair: MVGoTrackPosePair) -> dict:
         expected = self.config.expected_calibration_session
@@ -88,8 +116,11 @@ class MovingSocketMVGoTrackRuntime(MVGoTrackRuntime):
                 "tracker_pose": pair.key.to_record(),
                 "socket_tracker_pose": pair.socket.to_record(),
             }
+        key_pose_robot, held_key_record = self._held_key_pose_from_wrist()
         alignment = alignment_from_tracker_pair(
-            runner=self.runner, pair=pair, socket_pose_robot=socket)
+            runner=self.runner, pair=pair, socket_pose_robot=socket,
+            key_pose_robot=key_pose_robot)
+        alignment["held_key_control_pose"] = held_key_record
         alignment["T_robot_socket_raw"] = socket_raw.tolist()
         alignment["socket_pose_filter_frames"] = len(history)
         self.runner._online_alignment = alignment

@@ -149,7 +149,7 @@ def test_initial_pair_defers_relative_alignment_until_planning(monkeypatch):
     alignment_calls = []
     monkeypatch.setattr(
         runtime_module, "alignment_from_tracker_pair",
-        lambda **_kwargs: alignment_calls.append(True) or {
+        lambda **kwargs: alignment_calls.append(kwargs) or {
             "T_robot_socket": np.eye(4).tolist(), "frame_seq": 4})
 
     initial = runtime._accept_pair(pair)
@@ -158,12 +158,38 @@ def test_initial_pair_defers_relative_alignment_until_planning(monkeypatch):
     assert alignment_calls == []
     assert not hasattr(runtime.runner, "_online_alignment")
 
-    runtime.runner._postlift_preflight = object()
+    runtime.runner._postlift_preflight = SimpleNamespace(
+        relation=SimpleNamespace(T_key_hand=np.eye(4)))
+    runtime.planner = SimpleNamespace(fk_wrist=lambda _q: np.eye(4))
+    runtime.read_state = lambda: SimpleNamespace(
+        full_q=np.zeros(8), sample_timestamp_s=2.0)
     aligned = runtime._accept_pair(pair)
 
-    assert alignment_calls == [True]
+    assert len(alignment_calls) == 1
+    np.testing.assert_allclose(alignment_calls[0]["key_pose_robot"], np.eye(4))
     assert aligned["frame_seq"] == 4
     assert runtime.runner._online_alignment == aligned
+
+
+def test_held_key_control_pose_uses_wrist_fk_and_selected_relation():
+    runtime = object.__new__(MovingSocketMVGoTrackRuntime)
+    wrist = np.eye(4)
+    wrist[:3, 3] = [.4, -.2, .7]
+    key_hand = np.eye(4)
+    key_hand[2, 3] = .08
+    runtime.runner = SimpleNamespace(
+        _postlift_preflight=SimpleNamespace(
+            relation=SimpleNamespace(T_key_hand=key_hand)))
+    runtime.planner = SimpleNamespace(fk_wrist=lambda _q: wrist)
+    runtime.read_state = lambda: SimpleNamespace(
+        full_q=np.zeros(8), sample_timestamp_s=3.0)
+
+    key, record = runtime._held_key_pose_from_wrist()
+
+    np.testing.assert_allclose(key, wrist @ np.linalg.inv(key_hand))
+    assert record["source"] == (
+        "measured_wrist_fk_plus_selected_grasp_relation")
+    np.testing.assert_allclose(record["T_robot_key"], key)
 
 
 def test_cinf_socket_reduction_ignores_axial_yaw_and_axis_sign():
