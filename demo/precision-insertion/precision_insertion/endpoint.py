@@ -273,6 +273,7 @@ def screen_grasp_endpoint(
     override_source: str | None = None,
     cylinder_yaw_gauge_socket_rad: float = 0.0,
     verification_depth_m: float | None = None,
+    T_socket_key_override: np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Screen CAD key/socket fit and Inspire links at one aligned depth pose.
 
@@ -334,12 +335,21 @@ def screen_grasp_endpoint(
     if math.isclose(depth, mode.target_depth_m, rel_tol=0, abs_tol=1e-9):
         if not np.allclose(T_socket_key_nominal, canonical, atol=1e-8, rtol=0):
             raise ValueError("canonical endpoint target changed")
-    T_socket_key = T_socket_key_nominal.copy()
-    if yaw != 0.0:
-        c, s = math.cos(yaw), math.sin(yaw)
-        Rz = np.array([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]])
-        T_socket_key[:3, :3] = Rz @ T_socket_key[:3, :3]
-    T_socket_key[:2, 3] += offset
+    if T_socket_key_override is None:
+        T_socket_key = T_socket_key_nominal.copy()
+        if yaw != 0.0:
+            c, s = math.cos(yaw), math.sin(yaw)
+            Rz = np.array([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]])
+            T_socket_key[:3, :3] = Rz @ T_socket_key[:3, :3]
+        T_socket_key[:2, 3] += offset
+        endpoint_pose_source = "cad_xy_yaw_target"
+    else:
+        # Closed-loop insertion starts from the measured held pose. Screen
+        # the pose reached by translating that exact pose along the socket
+        # axis rather than silently snapping it back to the ideal CAD frame.
+        T_socket_key = validate_se3(
+            T_socket_key_override, name="observed T_socket_key endpoint")
+        endpoint_pose_source = "explicit_observed_held_pose"
     # On this host, a fresh process must load Coal before trimesh/yourdfpy
     # to avoid binding the older system libstdc++. The CLI starts fresh.
     import coal  # noqa: F401
@@ -431,6 +441,7 @@ def screen_grasp_endpoint(
         "candidate_T_key_hand": candidate_T_key_hand.tolist(),
         "T_socket_key_verification": T_socket_key_nominal.tolist(),
         "T_socket_key_tested": T_socket_key.tolist(),
+        "endpoint_pose_source": endpoint_pose_source,
         "input_sha256": {name: _sha256(path) for name, path in files.items()},
         "not_validated": [
             "simulated or physical grasp stability",

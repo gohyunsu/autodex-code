@@ -747,9 +747,10 @@ def test_corrected_axial_screens_measured_hand_endpoint_before_planning(
     monkeypatch.setattr(same_trial, "build_rigid_insertion_targets",
                         lambda **_kwargs: original)
     monkeypatch.setattr(same_trial, "screen_grasp_endpoint",
-                        lambda **_kwargs: {
+                        lambda **kwargs: {
                             "endpoint_pass": False,
-                            "T_socket_key_tested": pose.tolist(),
+                            "T_socket_key_tested": kwargs[
+                                "T_socket_key_override"].tolist(),
                             "hand_socket_clear_at_20mm": False,
                         })
     monkeypatch.setattr(same_trial, "plan_held_transfer_and_axial",
@@ -837,8 +838,10 @@ def test_corrected_axial_falls_back_from_20mm_collision_to_10mm(
             "sampled_planning_pass": True,
             "sampled_held_path_audit": {"sampled_clear": True}},
     )
-    monkeypatch.setattr(same_trial, "plan_held_transfer_and_axial",
-                        lambda **_kwargs: planned)
+    planning_calls = []
+    monkeypatch.setattr(
+        same_trial, "plan_held_transfer_and_axial",
+        lambda **kwargs: planning_calls.append(kwargs) or planned)
     report_path = same_trial.plan_corrected_axial_handoff(
         runner=runner, planner=SimpleNamespace(fk_wrist=lambda _q: pose),
         path_limits=SimpleNamespace(minimum_hand_clearance_m=0.),
@@ -853,4 +856,6 @@ def test_corrected_axial_falls_back_from_20mm_collision_to_10mm(
     assert report["depth_fallback"]["trigger"] == "endpoint_rejected"
     assert [row["status"] for row in report["depth_fallback"]["attempts"]] == [
         "endpoint_rejected", "sampled_planning_pass"]
+    assert len(planning_calls) == 1
+    np.testing.assert_allclose(planning_calls[0]["socket_pose_robot"], pose)
     assert verify_guarded_axial_handoff(report_path)["target_depth_m"] == .010

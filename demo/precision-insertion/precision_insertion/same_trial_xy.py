@@ -923,7 +923,7 @@ def plan_corrected_axial_handoff(*, runner, planner,
         tracked_key = current_tracked_key_pose_robot(
             runner, socket, dynamic_nominal.T_robot_key_preinsert)
         relation = np.linalg.inv(tracked_key) @ measured_wrist
-        provisional = build_rigid_insertion_targets(
+        nominal_provisional = build_rigid_insertion_targets(
             mode=runner.mode, shared_root=runner.shared_root,
             calibration=runner.calibration, T_key_hand=relation,
             xy_offset_socket_m=tuple(residual),
@@ -933,8 +933,46 @@ def plan_corrected_axial_handoff(*, runner, planner,
             preinsert_clearance_m=(
                 original.preinsert_clearance_m + axis_raise_m),
             T_robot_socket_override=socket)
+        geometry = json.loads(AssetPaths(
+            runner.shared_root, runner.mode).task_geometry.read_text(
+                encoding="utf-8"))
+        entry = validate_se3(
+            geometry["T_socket_key_entry"], name="T_socket_key_entry")
+        local_axis = np.asarray(
+            geometry["key_frame"]["insertion_axis"], dtype=float)
+        local_axis /= np.linalg.norm(local_axis)
+        tip_local = local_axis * float(geometry["key_frame"]["tip_z_m"])
+        entry_tip_socket = (entry @ np.r_[tip_local, 1.])[:3]
+        tracked_tip_socket = (
+            np.linalg.inv(socket) @ tracked_key @ np.r_[tip_local, 1.])[:3]
+        direction_socket = np.asarray(
+            geometry["insertion_direction_socket"], dtype=float)
+        effective_clearance = -float(
+            np.dot(tracked_tip_socket - entry_tip_socket, direction_socket))
+        if effective_clearance <= 0:
+            raise ValueError("corrected hold has crossed the socket entry plane")
+        insertion_axis = nominal_provisional.insertion_axis_robot
+        key_entry = tracked_key.copy()
+        key_entry[:3, 3] += effective_clearance * insertion_axis
+        key_verification = key_entry.copy()
+        key_verification[:3, 3] += (
+            original.target_depth_m * insertion_axis)
+        provisional = replace(
+            nominal_provisional,
+            T_key_hand=relation,
+            T_robot_key_preinsert=tracked_key,
+            T_robot_key_entry=key_entry,
+            T_robot_key_verification=key_verification,
+            T_robot_hand_preinsert=measured_wrist,
+            T_robot_hand_entry=key_entry @ relation,
+            T_robot_hand_verification=key_verification @ relation,
+            xy_offset_socket_m=(float(tracked_tip_socket[0]),
+                                float(tracked_tip_socket[1])),
+            preinsert_clearance_m=effective_clearance,
+        )
         alignment_record["T_robot_socket"] = socket.tolist()
         alignment_record["T_robot_key_tracked"] = tracked_key.tolist()
+        alignment_record["tracked_tip_socket_m"] = tracked_tip_socket.tolist()
     else:
         provisional = _shifted_targets(
             original, socket, total, residual, axis_raise_m)
@@ -955,15 +993,13 @@ def plan_corrected_axial_handoff(*, runner, planner,
     depth_attempts = []
 
     def attempt_depth(depth_m: float):
-        targets = build_rigid_insertion_targets(
-            mode=runner.mode, shared_root=runner.shared_root,
-            calibration=runner.calibration, T_key_hand=relation,
-            xy_offset_socket_m=provisional.xy_offset_socket_m,
-            cylinder_yaw_gauge_socket_rad=(
-                original.cylinder_yaw_gauge_socket_rad),
-            target_depth_m=depth_m,
-            preinsert_clearance_m=provisional.preinsert_clearance_m,
-            T_robot_socket_override=socket)
+        key_verification = provisional.T_robot_key_entry.copy()
+        key_verification[:3, 3] += depth_m * provisional.insertion_axis_robot
+        targets = replace(
+            provisional,
+            T_robot_key_verification=key_verification,
+            T_robot_hand_verification=key_verification @ relation,
+        )
         endpoint = screen_grasp_endpoint(
             shared_root=runner.shared_root, mode=runner.mode,
             candidate_dir=candidate_dir,
@@ -974,7 +1010,9 @@ def plan_corrected_axial_handoff(*, runner, planner,
             override_source="same_trial_corrected_XY_measured_wrist",
             cylinder_yaw_gauge_socket_rad=(
                 targets.cylinder_yaw_gauge_socket_rad),
-            verification_depth_m=depth_m)
+            verification_depth_m=depth_m,
+            T_socket_key_override=(
+                np.linalg.inv(socket) @ targets.T_robot_key_verification))
         if not np.allclose(
                 endpoint["T_socket_key_tested"],
                 np.linalg.inv(socket) @ targets.T_robot_key_verification,
