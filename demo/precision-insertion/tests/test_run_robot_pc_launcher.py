@@ -384,3 +384,24 @@ def test_mvgotrack_profile_keeps_robotiq_candidate_selection_pose_aware():
     assert ("catalog=/test/stage/"
             "recipient_gap5_endpoint_catalog_robotiq_2f85.json\n"
             in completed.stdout)
+
+
+def test_moving_socket_profile_reuses_repeat_campaign_grasp():
+    demo = Path(__file__).resolve().parents[1]
+    profile = (demo / "config/experiments" /
+               "mvgotrack_moving_socket_capture4.env.sh")
+    command = (
+        "unset PRECISION_INITIAL_CANDIDATE PRECISION_FIXED_CANDIDATE "
+        "PRECISION_CYLINDER_YAW_GAUGES_DEG; "
+        "export PRECISION_END_EFFECTOR=robotiq_2f85; "
+        "export PRECISION_STAGE_ROOT=/test/stage; "
+        f"source {profile}; "
+        "printf 'initial=%s\\nfixed=%s\\nyaw=%s\\n' "
+        '"$PRECISION_INITIAL_CANDIDATE" "$PRECISION_FIXED_CANDIDATE" '
+        '"$PRECISION_CYLINDER_YAW_GAUGES_DEG"')
+    completed = subprocess.run(
+        ["bash", "-c", command], capture_output=True, text=True, check=True)
+
+    assert "initial=table/0/000\n" in completed.stdout
+    assert "fixed=1\n" in completed.stdout
+    assert "yaw=0\n" in completed.stdout

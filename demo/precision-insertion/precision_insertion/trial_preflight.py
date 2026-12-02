@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,29 @@ from .world import build_trial_scene_from_session
 PARALLEL_GRIPPER_CYLINDER_YAW_GAUGES_RAD = tuple(
     math.radians(value)
     for value in (0.0, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0))
+
+
+def parallel_gripper_cylinder_yaw_gauges_rad() -> tuple[float, ...]:
+    """Return the profile-selected symmetry gauges for cylinder preflight.
+
+    The default remains the pose-aware search used by the general Robotiq
+    runtime. A repeatability profile may supply an explicit comma-separated
+    degree list to preserve one physically exercised hand--key relation.
+    """
+    value = os.environ.get("PRECISION_CYLINDER_YAW_GAUGES_DEG", "").strip()
+    if not value:
+        return PARALLEL_GRIPPER_CYLINDER_YAW_GAUGES_RAD
+    try:
+        degrees = tuple(float(part.strip()) for part in value.split(","))
+    except ValueError as exc:
+        raise ValueError(
+            "PRECISION_CYLINDER_YAW_GAUGES_DEG must contain finite degrees"
+        ) from exc
+    if (not degrees or any(not math.isfinite(angle) for angle in degrees) or
+            len(set(degrees)) != len(degrees)):
+        raise ValueError(
+            "PRECISION_CYLINDER_YAW_GAUGES_DEG must contain unique finite degrees")
+    return tuple(math.radians(angle) for angle in degrees)
 
 
 def _canonical_sha256(value: dict) -> str:
@@ -532,7 +556,7 @@ def plan_fresh_key_trial(
                 pickup.pregrasp_pose, pickup.grasp_pose)
             hold = next(iter(hold_options.values()))
             yaw_gauges = (
-                PARALLEL_GRIPPER_CYLINDER_YAW_GAUGES_RAD
+                parallel_gripper_cylinder_yaw_gauges_rad()
                 if spec.is_parallel_gripper and mode.family == "cylinder"
                 else (0.0,))
             yaw_attempts = []

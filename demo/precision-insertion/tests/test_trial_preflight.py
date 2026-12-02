@@ -21,6 +21,8 @@ from precision_insertion.path_audit import PathAuditLimits  # noqa: E402
 from precision_insertion.key_perception import KeyPoseObservation  # noqa: E402
 from precision_insertion.preflight import InsertionPreflight  # noqa: E402
 from precision_insertion.trial_preflight import (  # noqa: E402
+    PARALLEL_GRIPPER_CYLINDER_YAW_GAUGES_RAD,
+    parallel_gripper_cylinder_yaw_gauges_rad,
     plan_admitted_key_trial, plan_fresh_key_trial,
     write_trial_preflight_artifacts,
 )
@@ -48,6 +50,20 @@ class _Planner:
             success=True, scene_info=key,
             pregrasp_pose=np.zeros(6), grasp_pose=np.ones(6) * 0.2,
         )
+
+
+def test_parallel_gripper_cylinder_yaw_gauges_default_and_profile_override(
+    monkeypatch,
+):
+    monkeypatch.delenv("PRECISION_CYLINDER_YAW_GAUGES_DEG", raising=False)
+    assert (parallel_gripper_cylinder_yaw_gauges_rad() ==
+            PARALLEL_GRIPPER_CYLINDER_YAW_GAUGES_RAD)
+    monkeypatch.setenv("PRECISION_CYLINDER_YAW_GAUGES_DEG", "0,-45")
+    assert parallel_gripper_cylinder_yaw_gauges_rad() == (
+        0.0, math.radians(-45.0))
+    monkeypatch.setenv("PRECISION_CYLINDER_YAW_GAUGES_DEG", "0,0")
+    with pytest.raises(ValueError, match="unique finite degrees"):
+        parallel_gripper_cylinder_yaw_gauges_rad()
 
 
 def _fixture(tmp_path, monkeypatch):
