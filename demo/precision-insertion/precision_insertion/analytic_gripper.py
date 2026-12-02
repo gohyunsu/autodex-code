@@ -13,6 +13,7 @@ collision, approach and lift before execution.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -96,6 +97,128 @@ class AnalyticGripperGrasp:
             [tuple(identifier)],
             [self.pregrasp_q.copy()],
         )
+
+
+def _grasp_from_saved_key_relation(
+    T_robot_key: np.ndarray,
+    *,
+    table_normal_robot: np.ndarray,
+    relation_path: Path,
+    identifier: tuple[str, str, str],
+    end_effector: str,
+) -> AnalyticGripperGrasp:
+    """Apply one physically verified key-to-gripper relation to a new pose."""
+    if end_effector != "robotiq_2f85":
+        raise ValueError(
+            "saved key/gripper relation is currently a Robotiq 2F-85 asset")
+    key = validate_se3(T_robot_key, name="measured T_robot_key")
+    normal = _unit(table_normal_robot, name="table normal")
+    path = Path(relation_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"saved grasp relation does not exist: {path}")
+    with np.load(path, allow_pickle=False) as saved:
+        key_hand = validate_se3(saved["T_key_hand"], name="saved T_key_hand")
+        key_pregrasp = validate_se3(
+            saved["T_key_pregrasp"], name="saved T_key_pregrasp")
+        insertion_key_hand = validate_se3(
+            saved["T_key_hand_insertion_gauge"],
+            name="saved insertion-gauge T_key_hand")
+        pregrasp_q = np.asarray(saved["pregrasp_q"], dtype=np.float64)
+        grasp_q = np.asarray(saved["grasp_q"], dtype=np.float64)
+
+    tabletop_class = classify_cylinder_tabletop(
+        key, table_normal_robot=normal)
+    axial_gauge = np.eye(4, dtype=np.float64)
+    if tabletop_class == "end_down":
+        offset_deg = float(os.environ.get(
+            "PRECISION_ANALYTIC_GRASP_AXIAL_OFFSET_DEG", "0"))
+        angle = (
+            2.0 * np.pi *
+            (int(identifier[2]) % UPRIGHT_APPROACH_VARIANTS) /
+            UPRIGHT_APPROACH_VARIANTS + np.deg2rad(offset_deg)
+        )
+        axial_gauge[:3, :3] = np.asarray([
+            [np.cos(angle), -np.sin(angle), 0.0],
+            [np.sin(angle), np.cos(angle), 0.0],
+            [0.0, 0.0, 1.0],
+        ])
+    if (tabletop_class == "end_down" and
+            os.environ.get(
+                "PRECISION_SAVED_GRASP_UPRIGHT_ADAPTATION", "") ==
+            "top_down_pad"):
+        key_center = key[:3, :3] @ KEY_CENTER_LOCAL_M + key[:3, 3]
+        source_hand_position = key_hand[:3, 3]
+        source_axial_offset = float(
+            source_hand_position[2] - KEY_CENTER_LOCAL_M[2])
+        source_pad_reach = float(np.linalg.norm(source_hand_position[:2]))
+        reference = np.asarray([1.0, 0.0, 0.0], dtype=np.float64)
+        reference -= normal * float(np.dot(reference, normal))
+        if np.linalg.norm(reference) <= 1e-8:
+            reference = np.asarray([0.0, 1.0, 0.0], dtype=np.float64)
+            reference -= normal * float(np.dot(reference, normal))
+        reference = _unit(reference, name="top-down pad closing axis")
+        angle = (
+            2.0 * np.pi *
+            (int(identifier[2]) % UPRIGHT_APPROACH_VARIANTS) /
+            UPRIGHT_APPROACH_VARIANTS
+        )
+        closing = _unit(
+            np.cos(angle) * reference +
+            np.sin(angle) * np.cross(normal, reference),
+            name="rotated top-down pad closing axis")
+        tool_z = -normal
+        tool_y = _unit(np.cross(tool_z, closing), name="top-down tool y")
+        hand = np.eye(4, dtype=np.float64)
+        hand[:3, :3] = np.column_stack((closing, tool_y, tool_z))
+        contact_center = (
+            key_center + normal * abs(source_axial_offset))
+        hand[:3, 3] = contact_center - tool_z * source_pad_reach
+        clearance = float(np.linalg.norm(
+            key_pregrasp[:3, 3] - key_hand[:3, 3]))
+        pregrasp = hand.copy()
+        pregrasp[:3, 3] -= tool_z * clearance
+        measured_key_hand = np.linalg.inv(key) @ hand
+        observed_axis = _unit(
+            key[:3, :3] @ KEY_AXIS_LOCAL, name="upright key axis")
+        canonical_key = (
+            key if float(np.dot(observed_axis, -normal)) >= 0.0
+            else key @ KEY_END_EXCHANGE)
+        return AnalyticGripperGrasp(
+            tabletop_class=tabletop_class,
+            T_robot_hand=hand,
+            T_robot_pregrasp=pregrasp,
+            T_key_hand=measured_key_hand,
+            T_key_hand_insertion_gauge=np.linalg.inv(canonical_key) @ hand,
+            key_axis_robot=observed_axis,
+            table_normal_robot=normal,
+            pregrasp_q=pregrasp_q,
+            grasp_q=grasp_q,
+        )
+
+    representatives = (
+        key @ axial_gauge,
+        key @ KEY_END_EXCHANGE @ axial_gauge,
+    )
+    representative, hand = max(
+        ((candidate, candidate @ key_hand) for candidate in representatives),
+        key=lambda item: float(np.dot(normal, item[1][:3, 3])),
+    )
+    pregrasp = representative @ key_pregrasp
+    measured_key_hand = np.linalg.inv(key) @ hand
+    key_axis = _unit(
+        representative[:3, :3] @ KEY_AXIS_LOCAL,
+        name="saved-relation key axis")
+    return AnalyticGripperGrasp(
+        tabletop_class=tabletop_class,
+        T_robot_hand=hand,
+        T_robot_pregrasp=pregrasp,
+        T_key_hand=measured_key_hand,
+        T_key_hand_insertion_gauge=insertion_key_hand,
+        key_axis_robot=key_axis,
+        table_normal_robot=normal,
+        pregrasp_q=pregrasp_q,
+        grasp_q=grasp_q,
+    )
 
 
 def classify_cylinder_tabletop(
@@ -334,6 +457,16 @@ def analytic_franka_gripper_grasp_for_candidate(
             identifier[0] != "table" or
             not identifier[1].isdigit() or not identifier[2].isdigit()):
         raise ValueError("analytic gripper candidate needs table/scene/grasp ID")
+    saved_relation = os.environ.get(
+        "PRECISION_ANALYTIC_GRASP_RELATION", "").strip()
+    if saved_relation:
+        return _grasp_from_saved_key_relation(
+            T_robot_key,
+            table_normal_robot=table_normal_robot,
+            relation_path=Path(saved_relation),
+            identifier=identifier,
+            end_effector=end_effector,
+        )
     scene_id = int(identifier[1])
     variant = int(identifier[2])
     grasp_class = classify_cylinder_tabletop(

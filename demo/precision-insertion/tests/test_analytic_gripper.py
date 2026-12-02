@@ -132,6 +132,36 @@ def test_face_pad_candidate_is_not_available_for_stock_franka_gripper():
             end_effector="franka_gripper")
 
 
+def test_saved_repeat_relation_adapts_upright_key_to_top_down_pad(
+        tmp_path, monkeypatch):
+    relation = tmp_path / "physical_relation.npz"
+    key_hand = np.eye(4)
+    key_hand[:3, 3] = [0.04, 0.0, 0.055]
+    key_pregrasp = key_hand.copy()
+    key_pregrasp[0, 3] += 0.10
+    np.savez_compressed(
+        relation, T_key_hand=key_hand, T_key_pregrasp=key_pregrasp,
+        T_key_hand_insertion_gauge=key_hand,
+        pregrasp_q=np.asarray([0.0]), grasp_q=np.asarray([0.48]))
+    monkeypatch.setenv("PRECISION_ANALYTIC_GRASP_RELATION", str(relation))
+    monkeypatch.setenv(
+        "PRECISION_SAVED_GRASP_UPRIGHT_ADAPTATION", "top_down_pad")
+
+    key = _pose(np.eye(3))
+    result = analytic_franka_gripper_grasp_for_candidate(
+        key, table_normal_robot=np.asarray([0.0, 0.0, 1.0]),
+        identifier=("table", "0", "000"), end_effector="robotiq_2f85")
+
+    assert result.tabletop_class == "end_down"
+    np.testing.assert_allclose(result.T_robot_hand[:3, 2], [0.0, 0.0, -1.0])
+    np.testing.assert_allclose(result.T_robot_hand[:3, 0], [1.0, 0.0, 0.0])
+    assert result.T_robot_hand[2, 3] == pytest.approx(0.095)
+    assert result.T_robot_pregrasp[2, 3] == pytest.approx(0.195)
+    np.testing.assert_allclose(result.pregrasp_q, [0.0])
+    np.testing.assert_allclose(result.grasp_q, [0.48])
+    np.testing.assert_allclose(key @ result.T_key_hand, result.T_robot_hand)
+
+
 def test_side_down_candidate_ids_are_top_down_wrist_flips():
     rotation = np.asarray([[0.0, 0.0, 1.0],
                            [1.0, 0.0, 0.0],

@@ -753,6 +753,65 @@ def test_guarded_v2_record_binds_exact_observed_hold_and_axial_handoff(
         assess_insertion_checkpoint(**args)
 
 
+def test_stock_metric_accepts_final_moving_socket_replan_handoff(
+        tmp_path, monkeypatch):
+    final_handoff = tmp_path / "guarded_axial_handoffs/001/report.json"
+    final_handoff.parent.mkdir(parents=True)
+    final_handoff.write_text(json.dumps({
+        "schema": "precision_insertion_same_trial_axial_handoff_v1",
+    }), encoding="utf-8")
+    initial_handoff = tmp_path / "guarded_axial_handoffs/000/report.json"
+    initial_handoff.parent.mkdir(parents=True)
+    initial_handoff.write_text("{}", encoding="utf-8")
+    final_reference = {
+        "path": str(final_handoff),
+        "sha256": hashlib.sha256(final_handoff.read_bytes()).hexdigest(),
+    }
+    monkeypatch.setattr(
+        checkpoint_module, "verify_guarded_axial_handoff", lambda _path: {
+            "attempt_id": "trial_1", "candidate_id": "table/0/000",
+            "session_calibration_sha256": "0" * 64,
+            "decision_timestamp_s": 11.0,
+        })
+    metric = {
+        "schema": "precision_insertion_stock_force_execution_v1",
+        "attempt_id": "trial_1", "candidate_id": "table/0/000",
+        "session_calibration_sha256": "0" * 64,
+        "started_at_s": 10.0, "completed_at_s": 12.0,
+        "axial_handoff": final_reference,
+        "moving_socket_initial_axial_handoff": {
+            "path": str(initial_handoff),
+            "sha256": hashlib.sha256(initial_handoff.read_bytes()).hexdigest(),
+        },
+        "measurement": {
+            "key_depth_interval_m": None, "key_depth_source": None,
+            "alignment_within_limits": None, "safety_abort": False,
+            "grasp_held": True,
+        },
+        "stock_result": {
+            "schema": "precision_insertion_stock_force_result_v1",
+            "started_at_s": 10.0, "completed_at_s": 12.0,
+            "safety_abort": False, "terminal_hold_acknowledged": True,
+            "moving_socket_final_handoff_path": str(final_handoff),
+            "moving_socket_cycles": [{"plan_source": str(final_handoff)}],
+        },
+    }
+    metric_path = tmp_path / "stock_force_metric.json"
+    metric_path.write_text(json.dumps(metric), encoding="utf-8")
+    replayed, started, completed = checkpoint_module._metric_record(
+        metric_path, attempt_id="trial_1", candidate_id="table/0/000",
+        session_calibration_sha256="0" * 64)
+    assert replayed["axial_handoff"] == final_reference
+    assert (started, completed) == (10.0, 12.0)
+    metric["stock_result"]["moving_socket_final_handoff_path"] = (
+        str(initial_handoff))
+    metric_path.write_text(json.dumps(metric), encoding="utf-8")
+    with pytest.raises(ValueError, match="not bound to this axial handoff"):
+        checkpoint_module._metric_record(
+            metric_path, attempt_id="trial_1", candidate_id="table/0/000",
+            session_calibration_sha256="0" * 64)
+
+
 def test_guarded_v2_record_requires_handoff_and_v1_cannot_claim_one(tmp_path):
     args, backend = _setup(tmp_path)
     metric_path = args["metric_record_path"]

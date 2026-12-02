@@ -10,6 +10,11 @@ source "$precision_experiment_dir/mvgotrack_axis_alignment_capture4.env.sh"
 # correction rather than grasp choice.
 export PRECISION_INITIAL_CANDIDATE=table/0/000
 export PRECISION_FIXED_CANDIDATE=1
+precision_repeat_relation_root=${PRECISION_LOCAL_PROJECT_ROOT:-$HOME/precision_insertion_project}
+export PRECISION_ANALYTIC_GRASP_RELATION=${PRECISION_ANALYTIC_GRASP_RELATION:-$precision_repeat_relation_root/runtime/grasp_relations/robotiq_2f85/precision_key_cylinder_r15_h80/table_1_000_physical_20261201.npz}
+export PRECISION_SAVED_GRASP_UPRIGHT_ADAPTATION=top_down_pad
+unset precision_repeat_relation_root
+
 # The upright repeat campaign used the zero-degree symmetry gauge. Keep that
 # exact face-pad relation instead of searching a new wrist gauge at each key
 # position; moving-target trials study tracking/correction, not grasp choice.

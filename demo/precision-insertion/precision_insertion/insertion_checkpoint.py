@@ -161,11 +161,32 @@ def _metric_record(
             handoff = verify_observed_retry_axial_handoff(handoff_path)
         else:
             raise ValueError("guarded stroke has an unknown axial handoff")
+        decision_timestamp = handoff["decision_timestamp_s"]
+        stock_result = metric.get("stock_result")
+        initial_reference = metric.get(
+            "moving_socket_initial_axial_handoff")
+        cycles = (stock_result.get("moving_socket_cycles")
+                  if isinstance(stock_result, dict) else None)
+        replanned_moving_socket_handoff = (
+            metric["schema"] ==
+            "precision_insertion_stock_force_execution_v1" and
+            isinstance(initial_reference, dict) and
+            set(initial_reference) == {"path", "sha256"} and
+            initial_reference != reference and
+            isinstance(stock_result, dict) and
+            stock_result.get("moving_socket_final_handoff_path") ==
+            reference["path"] and
+            isinstance(cycles, list) and
+            any(isinstance(row, dict) and
+                row.get("plan_source") == reference["path"]
+                for row in cycles) and
+            started <= decision_timestamp < completed)
         if (handoff["attempt_id"] != attempt_id or
                 handoff["candidate_id"] != candidate_id or
                 handoff["session_calibration_sha256"] !=
                 session_calibration_sha256 or
-                handoff["decision_timestamp_s"] >= started):
+                (decision_timestamp >= started and
+                 not replanned_moving_socket_handoff)):
             raise ValueError("guarded stroke is not bound to this axial handoff")
     elif "axial_handoff" in metric:
         raise ValueError("guarded v1 record cannot claim an axial handoff")

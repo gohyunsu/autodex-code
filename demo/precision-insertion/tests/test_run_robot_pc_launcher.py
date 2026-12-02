@@ -392,16 +392,24 @@ def test_moving_socket_profile_reuses_repeat_campaign_grasp():
                "mvgotrack_moving_socket_capture4.env.sh")
     command = (
         "unset PRECISION_INITIAL_CANDIDATE PRECISION_FIXED_CANDIDATE "
-        "PRECISION_CYLINDER_YAW_GAUGES_DEG; "
+        "PRECISION_CYLINDER_YAW_GAUGES_DEG PRECISION_ANALYTIC_GRASP_RELATION "
+        "PRECISION_SAVED_GRASP_UPRIGHT_ADAPTATION; "
         "export PRECISION_END_EFFECTOR=robotiq_2f85; "
         "export PRECISION_STAGE_ROOT=/test/stage; "
+        "export PRECISION_LOCAL_PROJECT_ROOT=/test/local; "
         f"source {profile}; "
-        "printf 'initial=%s\\nfixed=%s\\nyaw=%s\\n' "
+        "printf 'initial=%s\\nfixed=%s\\nyaw=%s\\nrelation=%s\\nadaptation=%s\\n' "
         '"$PRECISION_INITIAL_CANDIDATE" "$PRECISION_FIXED_CANDIDATE" '
-        '"$PRECISION_CYLINDER_YAW_GAUGES_DEG"')
+        '"$PRECISION_CYLINDER_YAW_GAUGES_DEG" '
+        '"$PRECISION_ANALYTIC_GRASP_RELATION" '
+        '"$PRECISION_SAVED_GRASP_UPRIGHT_ADAPTATION"')
     completed = subprocess.run(
         ["bash", "-c", command], capture_output=True, text=True, check=True)
 
     assert "initial=table/0/000\n" in completed.stdout
     assert "fixed=1\n" in completed.stdout
     assert "yaw=0\n" in completed.stdout
+    assert ("relation=/test/local/runtime/grasp_relations/robotiq_2f85/"
+            "precision_key_cylinder_r15_h80/"
+            "table_1_000_physical_20261201.npz\n" in completed.stdout)
+    assert "adaptation=top_down_pad\n" in completed.stdout
