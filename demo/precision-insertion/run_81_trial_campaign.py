@@ -28,10 +28,10 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 LEGACY_SCHEMA = "precision_insertion_zerodex_81_campaign_v1"
 SCHEMA = "precision_insertion_zerodex_campaign_v2"
-POSES = (("upright", "table/0/001"),
+POSES = (("upright", "table/0/008"),
          ("lying_x", "table/1/000"),
          ("lying_y", "table/1/000"))
-UPRIGHT_POSES = (("upright", "table/0/001"),)
+UPRIGHT_POSES = (("upright", "table/0/008"),)
 POSE_CANDIDATES = dict(POSES)
 ARCHIVE_SUCCESS = "archived_verified_source_deleted"
 
@@ -407,7 +407,10 @@ def reconcile_completed_launches(manifest: dict) -> bool:
     return changed
 
 
-def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
+def run_slot(
+    slot: dict, campaign_root: Path, *, system_profile: Path,
+    endpoint_catalog: Path | None = None,
+) -> dict:
     stamp = time.strftime("%Y%m%d_%H%M%S")
     campaign_tag = slot.get("campaign_tag", "campaign81")
     tag = (f"{campaign_tag}_s{slot['slot_index']:03d}_{slot['position_id']}_"
@@ -446,6 +449,9 @@ def run_slot(slot: dict, campaign_root: Path, *, system_profile: Path) -> dict:
         "PRECISION_CAMPAIGN_ORIENTATION_TOLERANCE_DEG": "30",
         "PRECISION_RUN_TAG": tag,
     })
+    if endpoint_catalog is not None:
+        env["PRECISION_ENDPOINT_CATALOG"] = str(
+            endpoint_catalog.expanduser().resolve())
     log_dir = campaign_root / "logs"
     log_dir.mkdir(exist_ok=True)
     log_path = log_dir / f"{tag}.log"
@@ -769,6 +775,9 @@ def main(argv=None) -> int:
         "/home/hyunsu/precision_insertion_project/runtime/"
         "gap5_robotiq_rtx3090.env.sh"))
     parser.add_argument(
+        "--endpoint-catalog", type=Path,
+        help="explicit screened catalog used by every campaign slot")
+    parser.add_argument(
         "--max-launch-retries", type=int, default=3,
         help=("maximum launch failures for one slot in this invocation; "
               "historical failures never prevent resume"))
@@ -861,7 +870,9 @@ def main(argv=None) -> int:
                 slot["status"] = "running"
                 manifest["updated_at_s"] = time.time()
                 _atomic_json(manifest_path, manifest)
-                result = run_slot(slot, root, system_profile=args.system_profile)
+                result = run_slot(
+                    slot, root, system_profile=args.system_profile,
+                    endpoint_catalog=args.endpoint_catalog)
                 launches_this_invocation += 1
                 result.setdefault("execution_contract", {})[
                     "post_trial_archive_required"] = args.archive_between_trials

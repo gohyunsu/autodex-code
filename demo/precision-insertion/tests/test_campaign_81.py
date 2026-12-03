@@ -46,7 +46,7 @@ def test_campaign_finishes_position_before_advancing():
     assert [row["repeat"] for row in slots[:9]] == [1, 2, 3] * 3
     assert slots[9]["position_id"] == "r0c1"
     assert [row["candidate_id"] for row in slots[:9]] == (
-        ["table/0/001"] * 3 + ["table/1/000"] * 6)
+        ["table/0/008"] * 3 + ["table/1/000"] * 6)
     assert len({(row["slot_index"], row["position_id"], row["pose_name"],
                 row["repeat"]) for row in slots}) == 81
 
@@ -61,7 +61,7 @@ def test_upright_campaign_has_27_position_major_slots():
     assert [row["pose_name"] for row in slots] == ["upright"] * 27
     assert [row["repeat"] for row in slots[:6]] == [1, 2, 3, 1, 2, 3]
     assert slots[3]["position_id"] == "r0c1"
-    assert all(row["candidate_id"] == "table/0/001" for row in slots)
+    assert all(row["candidate_id"] == "table/0/008" for row in slots)
     assert all(row["campaign_tag"] == "campaign27" for row in slots)
 
 
@@ -135,10 +135,10 @@ def test_upright_grid_preflight_excludes_every_other_candidate():
     module = _grid_preflight_module()
     catalog = {"candidates": [
         {"key": ["table", "0", "000"], "eligible": True},
-        {"key": ["table", "0", "001"], "eligible": True},
+        {"key": ["table", "0", "008"], "eligible": True},
         {"key": ["table", "1", "000"], "eligible": False},
     ]}
-    assert module._fixed_candidate_attempted(catalog, "table/0/001") == (
+    assert module._fixed_candidate_attempted(catalog, "table/0/008") == (
         ("table", "0", "000"),)
 
 
@@ -152,8 +152,8 @@ def test_candidate_policy_migration_preserves_completed_evidence(tmp_path):
     manifest["candidate_policy"]["upright"] = "provisional/unreachable"
     assert module.reconcile_pending_candidate_policy(manifest)
     assert manifest["slots"][0]["candidate_id"] == "historical/completed"
-    assert manifest["slots"][1]["candidate_id"] == "table/0/001"
-    assert manifest["candidate_policy"]["upright"] == "table/0/001"
+    assert manifest["slots"][1]["candidate_id"] == "table/0/008"
+    assert manifest["candidate_policy"]["upright"] == "table/0/008"
 
 
 def test_cylinder_axis_error_is_end_exchange_symmetric():
@@ -280,7 +280,8 @@ def test_historical_launch_failures_do_not_exhaust_new_resume(tmp_path,
     calls = []
     cleanups = []
 
-    def fake_run(slot, campaign_root, *, system_profile):
+    def fake_run(slot, campaign_root, *, system_profile,
+                     endpoint_catalog=None):
         calls.append(slot["slot_index"])
         return {"completed_physical_trial": False,
                 "evidence": {"recording_receipt": str(

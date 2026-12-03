@@ -191,6 +191,15 @@ def test_supported_descent_uses_stock_force_stop_and_keeps_hand_closed_if_early(
     guard.follow_supported_descent(path, planner=planner)
     assert events[-1] == ("descent", 12.0)
 
+    def contact(_arm, **kwargs):
+        events.append(("descent", kwargs["stop_wrench_z"]))
+        guard.executor._last_stop_on_contact = True
+
+    actual["arm"] = start[:7].copy()
+    guard.executor._follow = contact
+    measured = guard.follow_supported_descent(path, planner=planner)
+    assert np.array_equal(measured.full_q[:7], start[:7])
+
 
 def test_failed_trial_release_opens_ascends_then_retracts_before_recapture():
     guard, actual, events = _fixture()
@@ -217,6 +226,37 @@ def test_failed_trial_release_opens_ascends_then_retracts_before_recapture():
         release_plan=plan, open_hand=open_hand,
         follow_joint_trajectory=follow)
     assert events == ["open", "ascend", "retract"]
+    guard.before_key_capture()
+
+
+def test_contact_stopped_release_opens_on_audited_lift_suffix():
+    guard, actual, events = _fixture()
+    low = np.r_[actual["arm"] - .02, INSPIRE_INIT]
+    contact = np.r_[actual["arm"], INSPIRE_INIT]
+    high = np.r_[actual["arm"] + .02, INSPIRE_INIT]
+    parked = np.r_[FR3_CLEAR_VIEW, INSPIRE_INIT]
+    plan = ReposeReleasePreflight(
+        "nominal_release_exit_path_pass_drop_unobserved",
+        np.vstack([low, contact, high]), np.vstack([high, parked]),
+        {"sampled_clear": True}, (), INSPIRE_INIT.copy(),
+        np.asarray(FR3_CLEAR_VIEW).copy())
+
+    def release(_plan, *, open_to_init):
+        assert open_to_init is True
+        events.append("open")
+        actual["raw"][:] = 1000.
+
+    def follow(path, *, hand_traj):
+        assert np.allclose(hand_traj, 1000.)
+        events.append(("follow", len(path)))
+        actual["arm"] = path[-1, :7].copy()
+
+    guard.executor.release = release
+    guard.executor._convert = lambda _q: np.full(6, 1000.)
+    guard.executor.follow_joint_trajectory = follow
+    guard.finish_contact_stopped_release_exit_with_autodex(
+        release_plan=plan)
+    assert events == ["open", ("follow", 2), ("follow", 2)]
     guard.before_key_capture()
 
 

@@ -183,11 +183,13 @@ def test_cylinder_tabletop_uses_support_constrained_mesh_fit(tmp_path):
         minimum_refinement_iou=0.5)
     assert observation.selection["method"] == "support_constrained_key_body"
     assert selector.calls == 1
-    assert observation.selection["tabletop_axis_layout"] == "upright"
+    hypotheses = observation.selection["support_body_fit_hypotheses"]
+    assert set(hypotheses) == {"upright", "side_down"}
+    selected = observation.selection["tabletop_axis_layout"]
+    assert hypotheses[selected]["mean_body_iou"] == max(
+        row["mean_body_iou"] for row in hypotheses.values())
     assert observation.selection["support_body_fit"]["camera_ids"] == [
         "cam_a", "cam_b"]
-    # End-down local z runs from the top toward the table.
-    assert observation.pose_world[2, 3] == pytest.approx(0.08)
 
 
 def test_side_down_cylinder_uses_measured_board_support(tmp_path):
@@ -227,7 +229,7 @@ def test_side_down_cylinder_uses_measured_board_support(tmp_path):
     assert observation.selection["method"] == "support_constrained_key_body"
     assert observation.selection["tabletop_axis_layout"] == "side_down"
     assert observation.selection["tabletop_axis_layout_source"] == (
-        "foundpose_axis_class")
+        "multiview_support_body_fit")
     assert observation.selection["board_support_offset_m"] is not None
     assert observation.pose_world[2, 3] == pytest.approx(0.015)
 

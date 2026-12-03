@@ -215,12 +215,54 @@ def _requested_tabletop_layout(inferred: str) -> tuple[str, str]:
     """
     override = os.environ.get("PRECISION_KEY_TABLETOP_OVERRIDE", "").strip()
     if not override:
-        return inferred, "foundpose_axis_class"
+        return inferred, "multiview_support_body_fit"
     layouts = {"end_down": "upright", "side_down": "side_down"}
     if override not in layouts:
         raise ValueError(
             "PRECISION_KEY_TABLETOP_OVERRIDE must be end_down or side_down")
     return layouts[override], "explicit_tabletop_override"
+
+
+def _fit_tabletop_layout_hypotheses(
+    pose_world: np.ndarray, *, inferred_layout: str,
+    masks: dict[str, np.ndarray], intrinsics_undist: dict[str, np.ndarray],
+    extrinsics_camera_world: dict[str, np.ndarray], calibration,
+    shared_root: Path, mode: TaskMode,
+) -> tuple[np.ndarray, dict, str, str, dict]:
+    """Select the tabletop class by fitting both metric bodies to all views.
+
+    A D-infinity cylinder can produce unstable FoundPose axes even when its
+    masks are accurate. The raw-axis class is retained as evidence, while the
+    actual class is the hypothesis whose support-constrained metric mesh has
+    the larger mean IoU over the same admitted camera set. This is an argmax
+    estimator, not an additional acceptance threshold.
+
+    An explicit operator override remains authoritative and evaluates only
+       the requested class.
+    """
+    requested, source = _requested_tabletop_layout(inferred_layout)
+    layouts = ((requested,) if source == "explicit_tabletop_override" else
+               ("upright", "side_down"))
+    hypotheses = {}
+    fitted = {}
+    for layout in layouts:
+        fitted_pose, diagnostics = _support_constrained_tabletop_key(
+            pose_world, tabletop_layout=layout, masks=masks,
+            intrinsics_undist=intrinsics_undist,
+            extrinsics_camera_world=extrinsics_camera_world,
+            calibration=calibration, shared_root=shared_root, mode=mode)
+        score = float(diagnostics["mean_body_iou"])
+        hypotheses[layout] = {
+            "mean_body_iou": score,
+            "per_view_iou": diagnostics["per_view_iou"],
+            "tabletop_stem": diagnostics["tabletop_stem"],
+        }
+        fitted[layout] = (fitted_pose, diagnostics)
+    selected = max(layouts, key=lambda layout: hypotheses[layout][
+        "mean_body_iou"])
+    selected_pose, selected_diagnostics = fitted[selected]
+    return (selected_pose, selected_diagnostics, selected, source,
+            hypotheses)
 
 
 def _support_constrained_tabletop_key(
@@ -256,7 +298,13 @@ def _support_constrained_tabletop_key(
         desired = desired - float(np.dot(desired, up)) * up
         norm = float(np.linalg.norm(desired))
         if norm <= 1e-12:
-            raise ValueError("side-down key has no observed support-plane axis")
+            # The competing side-down hypothesis still needs a deterministic
+            # in-plane direction when the raw FoundPose axis is vertical.
+            # Use the tabletop template direction; class selection remains a
+            # multiview silhouette argmax rather than a new failure gate.
+            desired = orientation @ symmetry.axis_local
+            desired -= float(np.dot(desired, up)) * up
+            norm = float(np.linalg.norm(desired))
         desired /= norm
         base = orientation @ symmetry.axis_local
         base -= float(np.dot(base, up)) * up
@@ -534,8 +582,6 @@ def _admit_key_capture_common(
             raise ValueError("tabletop cylinder needs the frozen support plane")
         stock_tabletop_layout = _tabletop_cylinder_axis_layout(
             poses, calibration=calibration, axis_local=axis)
-        tabletop_layout, tabletop_layout_source = _requested_tabletop_layout(
-            stock_tabletop_layout)
     pose, diagnostics = init_orchestrator.refine_from_payloads(
         capture.masks, capture.poses, subset_serials=admitted_ids,
         sil_iters=silhouette_iterations,
@@ -546,17 +592,18 @@ def _admit_key_capture_common(
     if stock_tabletop_cylinder:
         raw_pose = validate_se3(pose, name="raw refined key pose_world")
         raw_diagnostics = dict(diagnostics)
-        pose, support_fit = _support_constrained_tabletop_key(
-            raw_pose, tabletop_layout=tabletop_layout,
-            masks={serial: capture.masks[serial]["mask"]
-                   for serial in admitted_ids},
-            intrinsics_undist={
-                serial: init_orchestrator.intrinsics_undist[serial]
-                for serial in admitted_ids},
-            extrinsics_camera_world={
-                serial: init_orchestrator.extrinsics[serial]
-                for serial in admitted_ids},
-            calibration=calibration, shared_root=shared_root, mode=mode)
+        pose, support_fit, tabletop_layout, tabletop_layout_source, hypotheses = (
+            _fit_tabletop_layout_hypotheses(
+                raw_pose, inferred_layout=stock_tabletop_layout,
+                masks={serial: capture.masks[serial]["mask"]
+                       for serial in admitted_ids},
+                intrinsics_undist={
+                    serial: init_orchestrator.intrinsics_undist[serial]
+                    for serial in admitted_ids},
+                extrinsics_camera_world={
+                    serial: init_orchestrator.extrinsics[serial]
+                    for serial in admitted_ids},
+                calibration=calibration, shared_root=shared_root, mode=mode))
         per_view_iou = support_fit["per_view_iou"]
         selected = max(per_view_iou, key=per_view_iou.__getitem__)
         diagnostics = {
@@ -564,6 +611,7 @@ def _admit_key_capture_common(
             "best_serial": selected,
             "best_iou": float(per_view_iou[selected]),
             "support_body_fit": support_fit,
+            "support_body_fit_hypotheses": hypotheses,
             "stock_initial_iou": raw_diagnostics.get("best_iou"),
             "stock_axis_layout": stock_tabletop_layout,
             "support_surface_offset_m": support_fit[
@@ -623,6 +671,8 @@ def _admit_key_capture_common(
         "sil_skipped": diagnostics.get("sil_skipped", False),
         "board_body_fit": diagnostics.get("board_body_fit"),
         "support_body_fit": diagnostics.get("support_body_fit"),
+        "support_body_fit_hypotheses": diagnostics.get(
+            "support_body_fit_hypotheses"),
         "stock_initial_iou": diagnostics.get("stock_initial_iou"),
         "stock_axis_layout": diagnostics.get("stock_axis_layout"),
         "tabletop_axis_layout": diagnostics.get("tabletop_axis_layout"),

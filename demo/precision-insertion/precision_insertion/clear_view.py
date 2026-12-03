@@ -270,6 +270,61 @@ class ClearViewForPerception:
             follow_joint_trajectory=self._follow_autodex,
             evidence_sink=evidence_sink)
 
+    def finish_contact_stopped_release_exit_with_autodex(
+        self, *, release_plan: ReposeReleasePreflight,
+        evidence_sink: list[dict] | None = None,
+    ) -> LiveRobotState:
+        """Release at a measured support stop, then resume the audited exit.
+
+        A force-aware tabletop descent may stop at any sampled point on the
+        preplanned vertical release lift. Requiring the nominal bottom
+        waypoint in that case keeps a landed key clamped for no physical
+        reason. Match measured feedback to that already-audited lift, open
+        there, and execute only the remaining suffix plus the original
+        clear-view retract.
+        """
+        if (not isinstance(release_plan, ReposeReleasePreflight) or
+                release_plan.status !=
+                "nominal_release_exit_path_pass_drop_unobserved" or
+                not isinstance(release_plan.release_geometry_audit, dict) or
+                release_plan.release_geometry_audit.get("sampled_clear") is not True or
+                release_plan.post_release_lift_trajectory is None or
+                release_plan.retract_trajectory is None):
+            raise ValueError("contact release needs a passed release/exit plan")
+        up = np.asarray(release_plan.post_release_lift_trajectory, dtype=float)
+        retract = np.asarray(release_plan.retract_trajectory, dtype=float)
+        state = self.read_state()
+        self._validate_feedback(state, phase="contact_release_start")
+        errors = np.max(np.abs(up[:, :7] - state.full_q[:7]), axis=1)
+        start_index = int(np.argmin(errors))
+        if float(errors[start_index]) > self.max_arm_error_rad:
+            raise ValueError(
+                "contact stop is not on the audited release-lift path")
+        self.executor.release(None, open_to_init=True)
+        opened = self.wait_for_open_hand(
+            np.r_[state.full_q[:7], self._open_hand_q],
+            phase="after_contact_release_open")
+        if evidence_sink is not None:
+            evidence_sink.append({
+                "name": "contact_release_open",
+                "release_lift_start_index": start_index,
+                "release_lift_start_error_rad": float(errors[start_index]),
+                "state": opened.to_record(),
+            })
+        self._follow_autodex(up[start_index:].copy())
+        lifted = self._verify_release_waypoint(
+            up[-1], phase="after_contact_release_lift", require_open=True)
+        if evidence_sink is not None:
+            evidence_sink.append({"name": "post_release_lift",
+                                  "state": lifted.to_record()})
+        self._follow_autodex(retract.copy())
+        final = self.verify_state(
+            self.read_state(), phase="after_contact_release_exit")
+        if evidence_sink is not None:
+            evidence_sink.append({"name": "post_release_retract",
+                                  "state": final.to_record()})
+        return final
+
     def _follow_autodex(self, path: np.ndarray) -> None:
         hand_actions = np.asarray([
             self.executor._convert(row[7:]) for row in path],
@@ -315,9 +370,17 @@ class ClearViewForPerception:
             descent[:, :7], stop_wrench_z=stop_wrench_z,
             slowdown_wrist_target=target)
         actual = np.asarray(self.executor.get_wrist_pose(), dtype=float)
-        if (actual.shape != (4, 4) or not np.all(np.isfinite(actual)) or
-                np.linalg.norm(actual[:3, 3] - target[:3, 3]) > 0.005):
+        if actual.shape != (4, 4) or not np.all(np.isfinite(actual)):
+            raise RuntimeError("support descent returned no finite wrist pose")
+        stopped_on_support = bool(getattr(
+            self.executor, "_last_stop_on_contact", False))
+        if (np.linalg.norm(actual[:3, 3] - target[:3, 3]) > 0.005 and
+                not stopped_on_support):
             raise RuntimeError("support descent stopped before the placement pose")
+        if stopped_on_support:
+            state = self.read_state()
+            self._validate_feedback(state, phase="supported_descent_contact")
+            return state
         return self._verify_held_endpoint(
             descent[-1], phase="supported_descent_end")
 
@@ -390,6 +453,9 @@ class ClearViewForPerception:
         if evidence_sink is not None:
             evidence_sink.append({"name": "held_descent",
                                   "state": descended.to_record()})
+        if bool(getattr(self.executor, "_last_stop_on_contact", False)):
+            return self.finish_contact_stopped_release_exit_with_autodex(
+                release_plan=release_plan, evidence_sink=evidence_sink)
         return self.finish_planned_release_exit_with_autodex(
             release_plan=release_plan, evidence_sink=evidence_sink)
 
