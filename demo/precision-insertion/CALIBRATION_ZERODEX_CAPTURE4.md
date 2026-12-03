@@ -4,6 +4,50 @@ This calibration path belongs to the precision-insertion ZeroDex profile. It
 uses only cameras `26053248`, `25322639`, `25305462`, and `25322642`. It does
 not edit ParaDex `system/current` or the shared capture4 checkout.
 
+## Optional fifth calibration view on capturenew
+
+Camera `25305465` is connected to `capturenew` and may be included while
+collecting a new calibration.  It is deliberately not added to the active
+four-camera runtime until a matching five-camera extrinsic and hand-eye pair
+has been reviewed and commissioned.
+
+Start its isolated camera/snapshot stack and managed SSH tunnel from the main
+PC.  This does not start perception or a robot process:
+
+```bash
+cd /home/hyunsu/autodex-code
+source demo/precision-insertion/config/zerodex_capture4.env.sh
+export PYTHONPATH="$PRECISION_REPO_ROOT/demo/precision-insertion:$PRECISION_REPO_ROOT:$PRECISION_PARADEX_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+
+"$PRECISION_PLANNER_PY" \
+  demo/precision-insertion/manage_zerodex_capturenew_calibration_services.py \
+  start
+```
+
+Add these two arguments to an extrinsic, manual hand-eye, or hand-eye replay
+capture command:
+
+```bash
+  --extra-capture capturenew=127.30.1.2 \
+  --extra-camera-id 25305465
+```
+
+The tunnel is necessary because `capturenew` accepts its camera control ports
+from the main PC but filters the stock snapshot ports `5009` and `6894`.  It
+binds a separate loopback address, so it does not collide with local services.
+Stop the calibration-only service and tunnel when finished:
+
+```bash
+"$PRECISION_PLANNER_PY" \
+  demo/precision-insertion/manage_zerodex_capturenew_calibration_services.py \
+  stop
+```
+
+Do not solve or activate a five-camera result until `25305465` has a verified
+intrinsic for its currently installed lens and focus. Historical NAS captures
+contain intrinsic values for that serial, but they are not automatically
+reused because lens or focus changes invalidate them.
+
 ## Active runtime binding
 
 The ZeroDex precision-insertion profile selects its commissioned calibration
@@ -18,6 +62,18 @@ The session then freezes both matrices and a canonical calibration SHA256 in
 commissioning a later result means changing only this system calibration
 profile rather than copying files into ParaDex or embedding paths in control
 logic.
+
+The five-camera results completed on 2026-11-06 are stored as two independent
+cross-project calibrations:
+
+- extrinsic: `/mnt/paradex2/hyunsu/calibration/zerodex_capture4/extrinsic/20261106_015834`
+- hand-eye: `/mnt/paradex2/hyunsu/calibration/zerodex_capture4/handeye/20261106_031007`
+
+Each timestamp directory contains its own raw session, solution, exact board
+definition, reprojection diagnostics, and provenance manifest. The hand-eye
+manifest records the extrinsic solution it consumed as a dependency; the two
+calibrations are not represented as one simultaneous operation. Original
+project paths remain as hardlinked compatibility paths.
 
 ## Board
 
@@ -168,17 +224,21 @@ HE_SOLUTION=/mnt/paradex2/hyunsu/precision_insertion/calibration/zerodex_capture
 solver also writes the estimated rigid board mounting transform to
 `T_ee_board.npy` and pixel residuals to `report.json`.
 
-To repeat the same learned waypoint sequence and automatically recapture it,
-start the daemon and run:
+To repeat the reviewed waypoint sequence and automatically recapture it,
+start the daemon and run. The profile points to the 16 stationary,
+non-duplicate poses manually taught after the board was fixed in its current
+mount. The canonical session lives inside the shared hand-eye timestamp
+directory rather than below the precision-insertion project tree.
 
 ```bash
 REPLAY_SESSION=/mnt/paradex2/hyunsu/precision_insertion/calibration/zerodex_capture4/handeye_sessions/20261103_board2_ee_fr3_replay_v1
+TRAJECTORY_SESSION="$PRECISION_HANDEYE_TRAJECTORY_SESSION"
 
 "$PRECISION_PLANNER_PY" demo/precision-insertion/replay_zerodex_handeye.py \
   --launch-config "$PRECISION_STAGE_ROOT/launch.json" \
   --board-config demo/precision-insertion/config/zerodex_charuco_handeye_board2_60mm.json \
   --camera-calibration-dir "$CAM_CAL" \
-  --trajectory-session "$HE_SESSION" \
+  --trajectory-session "$TRAJECTORY_SESSION" \
   --session-dir "$REPLAY_SESSION" \
   --speed-scale 0.1 \
   --settle-s 0.5 \
@@ -208,9 +268,9 @@ gate into calibration or runtime execution.
 - yellow line: pixel reprojection residual
 
 Each numbered pose directory contains the full-resolution camera overlays and
-a four-view `grid.png`. `reprojection_4view.gif` steps through every captured
-pose, while `report.json` records global, per-camera, and per-pose pixel-error
-statistics.
+an all-camera `grid.png`. `reprojection_<N>view.gif` steps through every
+captured pose, where `N` is the camera count, while `report.json` records
+global, per-camera, and per-pose pixel-error statistics.
 Pass `--grid-only` to the standalone renderer when only the grids, GIF, and
 report are needed and duplicate full-resolution per-camera overlays should not
 be stored.

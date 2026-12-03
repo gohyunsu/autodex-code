@@ -9,7 +9,9 @@ import pytest
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from precision_insertion.action_loop import run_session_actions  # noqa: E402
+from precision_insertion.action_loop import (  # noqa: E402
+    ActionLoopStop, run_session_actions,
+)
 from precision_insertion.live_orchestration import (  # noqa: E402
     compose_live_handlers, run_live_precision_session,
 )
@@ -139,6 +141,26 @@ def test_unchanged_decision_and_handler_errors_do_not_repeat_actions():
         run_session_actions(runner, handlers={
             "continue_candidate_preflight": lambda *_: (
                 _ for _ in ()).throw(RuntimeError("camera lost"))})
+
+
+def test_handler_can_transfer_control_without_fabricating_next_decision():
+    decision = _decision(
+        "await_guarded_insertion_and_observation", "table/0/1")
+    runner = Runner([decision])
+    result = run_session_actions(runner, handlers={
+        decision.action: lambda *_: ActionLoopStop("policy_handoff_ready"),
+    })
+    assert result.status == "policy_handoff_ready"
+    assert result.decision is decision
+    assert result.visited == (decision,)
+    assert runner.index == 0
+
+
+def test_handler_rejects_ambiguous_non_none_return_value():
+    runner = Runner([_decision("capture_fresh_key")])
+    with pytest.raises(TypeError, match="None or ActionLoopStop"):
+        run_session_actions(
+            runner, handlers={"capture_fresh_key": lambda *_: "stop"})
 
 
 def test_step_budget_reports_nonterminal_decision():

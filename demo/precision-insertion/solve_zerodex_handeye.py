@@ -95,7 +95,9 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             pixels = np.load(corner_path).reshape(-1, 2).astype(np.float64)
             ids = np.load(id_path).reshape(-1).astype(np.int32)
-            if len(ids) < 4:
+            # OpenCV's ITERATIVE initializer uses DLT without an extrinsic
+            # guess and therefore needs at least six correspondences.
+            if len(ids) < 6:
                 continue
             points = board_points[ids]
             K, dist = _intrinsic(intrinsics[camera])

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from precision_insertion.live_capture import (  # noqa: E402
     _load_saved_frames, collect_board_snapshot, collect_key_capture,
-    collect_socket_capture,
+    collect_socket_capture, IncompleteBoardSnapshotError,
 )
 from precision_insertion.frame_provenance import image_sha256  # noqa: E402
 
@@ -129,6 +129,23 @@ def test_board_uses_original_distorted_jpegs_and_independent_times():
     assert result.frame_timestamps_s == TIMES
     assert result.frame_timestamp_source == "camera_acquisition"
     assert result.frame_evidence["cam_a"]["frame_id"] == 7
+
+
+def test_board_distinguishes_transient_incomplete_camera_payload():
+    class IncompleteSnapshot(SnapshotStub):
+        def snap(self, **kwargs):
+            payload, timing = super().snap(**kwargs)
+            del payload["cam_b"]
+            return payload, timing
+
+    with pytest.raises(
+            IncompleteBoardSnapshotError,
+            match="missing or uncalibrated cameras"):
+        collect_board_snapshot(
+            snapshot_orchestrator=IncompleteSnapshot(),
+            calibrated_camera_ids=CAMERAS,
+            acquisition_metadata_for_request=_provider,
+            timeout_s=2.0, request_id_factory=lambda: 42)
 
 
 def test_board_rejects_publication_time_even_with_matching_request():

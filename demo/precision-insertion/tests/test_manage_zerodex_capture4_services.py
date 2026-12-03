@@ -5,7 +5,10 @@ from types import SimpleNamespace
 import pytest
 
 import manage_zerodex_capture4_services as services
-from capture4_exposure_daemon import apply_exposure_override
+from capture4_exposure_daemon import (
+    _interface_camera_ip,
+    apply_exposure_override,
+)
 
 
 def test_listening_ports_reads_ss_local_address(monkeypatch):
@@ -22,6 +25,12 @@ def test_check_reports_missing_port(monkeypatch):
                         lambda: services.READY_PORTS - {15007})
     with pytest.raises(RuntimeError, match="15007"):
         services.check()
+
+
+def test_capture4_camera_ip_follows_the_physical_interface_subnet():
+    assert _interface_camera_ip(0x0B010000, 0xFFFFFF00) == 0x0B010001
+    assert _interface_camera_ip(0x0B030000, 0xFFFFFF00) == 0x0B030001
+    assert _interface_camera_ip(0x0B030000, 0xFFFFFF00, 1) == 0x0B030002
 
 
 def test_foundpose_attention_fallback_is_capture4_only():

@@ -54,9 +54,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--board-config", type=Path, required=True)
     parser.add_argument("--camera-ids", default=(
         "26053248,25322639,25305462,25322642"))
+    parser.add_argument(
+        "--exclude-captures", default="",
+        help="comma-separated zero-padded capture directory names to exclude")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     cameras = tuple(x.strip() for x in args.camera_ids.split(",") if x.strip())
+    excluded = {
+        value.strip() for value in args.exclude_captures.split(",")
+        if value.strip()
+    }
     intrinsics_all = json.loads(args.intrinsics.read_text(encoding="utf-8"))
     intrinsics = {camera: intrinsics_all[camera] for camera in cameras}
     _, board, _ = load_board(args.board_config)
@@ -65,7 +72,8 @@ def main(argv: list[str] | None = None) -> int:
     observations = []
     pnp: dict[tuple[str, str], np.ndarray] = {}
     pose_dirs = sorted(path for path in args.session_dir.iterdir()
-                       if path.is_dir() and path.name.isdigit())
+                       if path.is_dir() and path.name.isdigit()
+                       and path.name not in excluded)
     for pose_dir in pose_dirs:
         for camera in cameras:
             marker_dir = pose_dir / "markers_2d"
@@ -75,7 +83,9 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             pixels = np.load(corner_file).reshape(-1, 2).astype(np.float64)
             ids = np.load(id_file).reshape(-1).astype(np.int32)
-            if len(ids) < 4:
+            # OpenCV's ITERATIVE initializer uses DLT without an extrinsic
+            # guess and therefore needs at least six correspondences.
+            if len(ids) < 6:
                 continue
             points = board_points[ids]
             K, dist = _intrinsic(intrinsics[camera])
@@ -188,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
         "world_frame": f"camera_{reference}",
         "reference_camera": reference,
         "camera_ids": list(cameras),
+        "excluded_captures": sorted(excluded),
         "capture_count": len(poses),
         "view_observation_count": len(observations),
         "optimizer": {

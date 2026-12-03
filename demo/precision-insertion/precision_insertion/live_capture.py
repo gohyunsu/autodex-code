@@ -36,6 +36,10 @@ RequestIdFactory = Callable[[], int]
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
+class IncompleteBoardSnapshotError(ValueError):
+    """A same-request board snapshot did not contain every required camera."""
+
+
 @dataclass(frozen=True)
 class BoardSnapshotInput:
     request_id: int
@@ -99,7 +103,8 @@ def collect_board_snapshot(
             timing.get("request_id") != request_id):
         raise ValueError("board snapshot request ID mismatch")
     if not isinstance(payload, Mapping) or set(payload) != calibrated_camera_ids:
-        raise ValueError("board snapshot has missing or uncalibrated cameras")
+        raise IncompleteBoardSnapshotError(
+            "board snapshot has missing or uncalibrated cameras")
     images = {}
     frame_ids = {}
     for serial, entry in payload.items():

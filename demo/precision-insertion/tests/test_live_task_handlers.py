@@ -12,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from precision_insertion import live_task_handlers  # noqa: E402
+from precision_insertion.action_loop import ActionLoopStop  # noqa: E402
 from precision_insertion.live_robot_state import LiveRobotState  # noqa: E402
 from precision_insertion.raw_camera_capture import RawCameraCapture  # noqa: E402
 from precision_insertion.session_policy import SessionDecision  # noqa: E402
@@ -1025,3 +1026,47 @@ def test_motion_disabled_before_transfer_or_insertion(tmp_path):
     with pytest.raises(PermissionError, match="not enabled"):
         bound.transfer_and_observe(runner, runner.current_decision())
     assert runner.events == []
+
+
+def test_insertion_can_transfer_control_at_contact_boundary(tmp_path):
+    decision = SessionDecision(
+        "await_guarded_insertion_and_observation", "ready", "table/0/3")
+    attempt = SimpleNamespace(
+        attempt_id="attempt_001", candidate_id="table/0/3")
+
+    class HandoffRunner:
+        active_attempt = attempt
+
+        def current_decision(self):
+            return decision
+
+        def prepare_guarded_axial_handoff(self, **kwargs):
+            assert isinstance(kwargs["measured_start"], LiveRobotState)
+            path = tmp_path / "guarded" / "report.json"
+            path.parent.mkdir()
+            path.write_text("{}", encoding="utf-8")
+            return path
+
+    runner = HandoffRunner()
+    handler = live_task_handlers.LiveTaskHandlers.__new__(
+        live_task_handlers.LiveTaskHandlers)
+    handler.live = SimpleNamespace(opened=SimpleNamespace(runner=runner))
+    handler.enable_robot_motion = True
+    handler._preinsert_attempt_id = attempt.attempt_id
+    handler._preinsert_bundle = tmp_path / "preinsert"
+    handler._same_trial_handoff = None
+    handler.read_state = _state
+    handler.decision_time = lambda: 20.
+    handler.handoff_parameters = {}
+    calls = []
+
+    def handoff(task, received_runner, received_decision, report):
+        calls.append((task, received_runner, received_decision, report))
+        return ActionLoopStop("policy_handoff_ready")
+
+    handler.contact_policy_handoff = handoff
+    result = handler.insert_and_observe(runner, decision)
+    assert result == ActionLoopStop("policy_handoff_ready")
+    assert calls[0][0] is handler
+    assert calls[0][1:3] == (runner, decision)
+    assert calls[0][3].name == "report.json"

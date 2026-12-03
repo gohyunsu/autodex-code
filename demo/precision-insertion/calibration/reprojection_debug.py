@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import cv2
@@ -19,6 +20,21 @@ _OBSERVED = (0, 255, 0)
 _PREDICTED = (255, 0, 255)
 _RESIDUAL = (0, 255, 255)
 _OUTLINE = (0, 0, 0)
+
+
+def _grid(tiles: list[np.ndarray]) -> np.ndarray:
+    """Lay out any camera count while retaining the legacy 2x2 four-view."""
+    if not tiles:
+        raise ValueError("cannot build an empty reprojection grid")
+    columns = 2 if len(tiles) <= 4 else int(math.ceil(math.sqrt(len(tiles))))
+    rows = int(math.ceil(len(tiles) / columns))
+    padded = list(tiles)
+    padded.extend(np.zeros_like(tiles[0])
+                  for _ in range(rows * columns - len(tiles)))
+    return np.vstack([
+        np.hstack(padded[row * columns:(row + 1) * columns])
+        for row in range(rows)
+    ])
 
 
 def _full_transform(value) -> np.ndarray:
@@ -141,8 +157,8 @@ def _save_debug(
             tile_height = int(round(tile_width * image.shape[0] / image.shape[1]))
             tiles.append(cv2.resize(
                 overlay, (tile_width, tile_height), interpolation=cv2.INTER_AREA))
-        if len(tiles) == 4:
-            grid = np.vstack((np.hstack(tiles[:2]), np.hstack(tiles[2:])))
+        if tiles:
+            grid = _grid(tiles)
             grid_path = capture_output / "grid.png"
             cv2.imwrite(str(grid_path), grid)
             grids.append(grid_path)
@@ -161,7 +177,7 @@ def _save_debug(
                 frames.append(image.convert("RGB").quantize(
                     colors=256, method=Image.Quantize.FASTOCTREE))
         frames[0].save(
-            output_dir / "reprojection_4view.gif", save_all=True,
+            output_dir / f"reprojection_{len(ordered)}view.gif", save_all=True,
             append_images=frames[1:], duration=900, loop=0,
             optimize=False)
         for frame in frames:
@@ -213,7 +229,9 @@ def render_extrinsic_debug(
         observations = []
         for camera in cameras:
             pixels, ids = _observation(capture_dir, camera)
-            if len(ids) < 4:
+            # OpenCV's ITERATIVE initializer uses DLT without an extrinsic
+            # guess and therefore needs at least six correspondences.
+            if len(ids) < 6:
                 continue
             K, dist = _intrinsic(intrinsics[camera])
             ok, rvec, tvec = cv2.solvePnP(

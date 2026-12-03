@@ -15,7 +15,7 @@ from pathlib import Path
 import time
 from typing import Callable, Mapping
 
-from .action_loop import ActionHandler
+from .action_loop import ActionHandler, ActionLoopStop
 from .guarded_insertion_execution import execute_bound_guarded_insertion
 from .live_robot_state import LiveRobotState
 from .labeling import request_annotation
@@ -97,6 +97,7 @@ class LiveTaskHandlers:
     same_trial_observation_yaw_rad: float = 0.
     on_preinsert_confirmed: Callable[[str, str], None] | None = None
     on_release_and_clear_completed: Callable[[str, str], None] | None = None
+    contact_policy_handoff: Callable | None = None
     after_lift_capture_provider: (
         Callable[[], tuple[str, RawCameraCapture] | None] | None) = None
     decision_time: Callable[[], float] = time.time
@@ -992,7 +993,9 @@ class LiveTaskHandlers:
                                 self._preinsert_bundle / "manifest.json"),
                         })
 
-    def insert_and_observe(self, runner, decision: SessionDecision) -> None:
+    def insert_and_observe(
+        self, runner, decision: SessionDecision,
+    ) -> ActionLoopStop | None:
         attempt = self._require(runner, decision,
                                 "await_guarded_insertion_and_observation")
         if (self._preinsert_attempt_id != attempt.attempt_id or
@@ -1005,6 +1008,17 @@ class LiveTaskHandlers:
                            measured_start=self.read_state(),
                            decision_timestamp_s=self.decision_time(),
                            **dict(self.handoff_parameters)))
+        if self.contact_policy_handoff is not None:
+            if not callable(self.contact_policy_handoff):
+                raise TypeError("contact_policy_handoff must be callable")
+            with timed("trial.contact_policy_handoff", phase="trial",
+                       kind="motion", attempt_id=attempt.attempt_id):
+                result = self.contact_policy_handoff(
+                    self, runner, decision, Path(handoff).resolve())
+            if not isinstance(result, ActionLoopStop):
+                raise TypeError(
+                    "contact policy handoff must return ActionLoopStop")
+            return result
         prepare_release = getattr(self.release_and_clear, "prepare", None)
         if callable(prepare_release):
             prepare_release(self.live, runner, decision, handoff)

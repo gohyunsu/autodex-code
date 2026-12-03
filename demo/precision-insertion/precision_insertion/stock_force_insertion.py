@@ -117,3 +117,61 @@ class FrankaForceStopInsertionAdapter:
             "terminal_hold_acknowledged": True,
             "speed_source": "stock_franka_traj_speed",
         }
+
+    def follow_contact_start(self, axial: np.ndarray, *,
+                             baseline_force_robot_n: np.ndarray,
+                             force_axis_robot: np.ndarray,
+                             force_threshold_n: float = STOCK_PLACE_FORCE_N) -> dict:
+        """Follow the audited axial path until first contact, then hold.
+
+        Unlike :meth:`follow_stock_force_insertion`, this method never
+        withdraws.  It is exclusively the controller boundary used before a
+        contact-start policy.  Reaching the end of the path without a force
+        event is *not* accepted as contact and must not start the policy.
+        """
+        path = np.asarray(axial, dtype=np.float64)
+        spec = end_effector_spec(getattr(self.executor, "hand_name", "inspire"))
+        baseline = np.asarray(baseline_force_robot_n, dtype=np.float64)
+        axis = np.asarray(force_axis_robot, dtype=np.float64)
+        axis_norm = float(np.linalg.norm(axis))
+        if (path.ndim != 2 or path.shape[1] != spec.full_dof or len(path) < 2 or
+                not np.isfinite(path).all() or
+                baseline.shape != (3,) or not np.isfinite(baseline).all() or
+                axis.shape != (3,) or not np.isfinite(axis).all() or
+                axis_norm <= 0 or
+                not math.isfinite(force_threshold_n) or force_threshold_n <= 0):
+            raise ValueError("contact start needs a finite full-joint axial path")
+        axis = axis / axis_norm
+        started = time.time()
+        self.executor._follow(
+            path[:, :7],
+            stop_wrench_delta_axis_n=force_threshold_n,
+            stop_wrench_reference_force=baseline,
+            stop_wrench_axis=axis,
+            abort_on_contact=True)
+        contact = bool(self.executor._last_stop_on_contact)
+        terminal = self.executor.arm.get_data()
+        if not isinstance(terminal, dict):
+            raise RuntimeError("contact-start motion lacks terminal FR3 feedback")
+        wrench = np.asarray(terminal.get("wrench"), dtype=np.float64)
+        qpos = np.asarray(terminal.get("qpos"), dtype=np.float64)
+        if (wrench.shape != (6,) or qpos.shape != (7,) or
+                not np.isfinite(wrench).all() or not np.isfinite(qpos).all()):
+            raise RuntimeError("contact-start terminal FR3 feedback is malformed")
+        return {
+            "schema": "precision_insertion_contact_start_motion_v1",
+            "started_at_s": started,
+            "completed_at_s": time.time(),
+            "contact_detected": contact,
+            "retreat_commanded": False,
+            "force_threshold_n": force_threshold_n,
+            "force_metric": "increment_from_preinsert_along_socket_axis",
+            "baseline_force_robot_n": baseline.tolist(),
+            "force_axis_robot": axis.tolist(),
+            "contact_force_increment_axis_n": float(np.dot(
+                wrench[:3] - baseline, axis)),
+            "terminal_wrench": wrench.tolist(),
+            "terminal_arm_q": qpos.tolist(),
+            "terminal_hold_acknowledged": True,
+            "speed_source": "stock_franka_traj_speed",
+        }

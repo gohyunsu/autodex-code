@@ -29,7 +29,7 @@ while true; do
         fi
 
         mkdir -p "$NAS/$obj/"
-        if rsync -rt --no-perms --no-owner --no-group \
+        if rsync -rtp --no-owner --no-group --chmod=Da+rwx,Fa+rw \
                 "$LOCAL/$obj/object_repre" "$NAS/$obj/"; then
             SYNCED[$obj]=1
             n=${#SYNCED[@]}

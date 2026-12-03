@@ -152,6 +152,7 @@ def assemble_live_components(
         if held_return.read_state is None:
             held_return.read_state = task.read_state
     if (enable_robot_motion and isinstance(task, LiveTaskHandlers) and
+            task.contact_policy_handoff is None and
             not callable(task.release_and_clear)):
         raise ValueError(
             "live insertion needs task.release_and_clear before any pickup")

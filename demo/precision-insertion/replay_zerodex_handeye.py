@@ -25,6 +25,11 @@ from calibration.monitor import (
     preview_grid,
     TkMonitor,
 )
+from calibration.multihost import (
+    add_multihost_arguments,
+    extend_launch_from_args,
+)
+from capture_zerodex_extrinsic import _direct_calibration_launch
 from capture_zerodex_handeye import _json, _next, _save, _state
 from paradex.io.robot_controller.franka_controller import FrankaController
 from precision_insertion.camera_stream import open_autodex_camera_stream
@@ -89,7 +94,7 @@ def _move_joint_velocity_stream(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--launch-config", type=Path, required=True)
+    parser.add_argument("--launch-config", type=Path)
     parser.add_argument("--board-config", type=Path, required=True)
     parser.add_argument("--camera-calibration-dir", type=Path, required=True)
     parser.add_argument("--trajectory-session", type=Path, required=True)
@@ -109,7 +114,23 @@ def main(argv: list[str] | None = None) -> int:
                         help="source trajectory index to replay first")
     parser.add_argument("--monitor", action="store_true")
     parser.add_argument("--preview-tile-width", type=int, default=640)
+    add_multihost_arguments(parser)
+    parser.add_argument(
+        "--direct-capture", action="append", default=[], metavar="NAME=IP",
+        help="camera-only endpoint; bypasses runtime/NAS task-asset preflight")
+    parser.add_argument(
+        "--direct-camera-id", action="append", default=[], metavar="SERIAL",
+        help="camera serial used with --direct-capture")
     args = parser.parse_args(argv)
+
+    direct = bool(args.direct_capture or args.direct_camera_id)
+    if direct and (not args.direct_capture or not args.direct_camera_id):
+        parser.error("--direct-capture and --direct-camera-id are both required")
+    if direct and (args.launch_config is not None or
+                   args.extra_capture or args.extra_camera_id):
+        parser.error("direct mode cannot be combined with launch/extra capture options")
+    if not direct and args.launch_config is None:
+        parser.error("--launch-config is required unless direct mode is used")
 
     trajectory_path = args.trajectory_session.expanduser().resolve() / "trajectory_qpos.npy"
     qposes = np.load(trajectory_path).astype(np.float64)
@@ -132,7 +153,10 @@ def main(argv: list[str] | None = None) -> int:
             "capture_mode": "automatic_taught_trajectory_replay",
             "source_trajectory_session": str(
                 args.trajectory_session.expanduser().resolve()),
-            "launch_config": str(args.launch_config.expanduser().resolve()),
+            "launch_config": (None if args.launch_config is None else
+                              str(args.launch_config.expanduser().resolve())),
+            "direct_capture": args.direct_capture,
+            "direct_camera_ids": args.direct_camera_id,
             "board_config": str(args.board_config.expanduser().resolve()),
             "camera_calibration_dir": str(
                 args.camera_calibration_dir.expanduser().resolve()),
@@ -157,9 +181,13 @@ def main(argv: list[str] | None = None) -> int:
     })
     _json(manifest, manifest_record)
 
-    launch = load_session_launch(
-        args.launch_config,
-        evidence_dir_override=session / ("_connection_" + uuid4().hex))
+    evidence_token = session / ("_connection_" + uuid4().hex)
+    if direct:
+        launch = _direct_calibration_launch(args, evidence_token)
+    else:
+        launch = load_session_launch(
+            args.launch_config, evidence_dir_override=evidence_token)
+        launch = extend_launch_from_args(launch, args)
     history = load_capture_points(session, launch.camera_ids)
     robot = FrankaController(
         args.daemon_host, command_port=args.command_port,
@@ -221,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
                         grid, _ = preview_grid(
                             snapshot, detector,
                             tile_width=args.preview_tile_width,
-                            history=history)
+                            history=history, camera_ids=launch.camera_ids)
                         if monitor.show(grid) == "quit":
                             break
     finally:

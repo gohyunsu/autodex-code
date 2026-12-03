@@ -46,13 +46,15 @@ def upload(receipt_path: Path, nas_root: Path, *, ssh_port: int = 77) -> Path:
     source = (f"{receipt['remote_host']}:"
               f"{receipt['remote_directory'].rstrip('/')}/")
     subprocess.run(
-        ["rsync", "-a", "--no-owner", "--no-group", "--no-perms",
+        ["rsync", "-a", "--no-owner", "--no-group",
+         "--chmod=Da+rwx,Fa+rw",
          "-e", f"ssh -p {ssh_port} -o BatchMode=yes",
          source, str(destination) + "/"], check=True)
     video = destination / "video" / recording["video"]
     if _sha256(video) != recording["video_sha256"]:
         raise ValueError(f"uploaded video hash differs from recorder: {video}")
     shutil.copy2(receipt_path, destination / "recording_ref.json")
+    (destination / "recording_ref.json").chmod(0o666)
     summary = {
         "schema": "precision_insertion_zerodex_nas_run_v1",
         "run_id": run_id, "rig": "zerodex_capture4",
@@ -65,6 +67,7 @@ def upload(receipt_path: Path, nas_root: Path, *, ssh_port: int = 77) -> Path:
     (destination / "run_manifest.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True) + "\n",
         encoding="utf-8")
+    (destination / "run_manifest.json").chmod(0o666)
     return destination
 
 

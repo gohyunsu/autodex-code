@@ -299,7 +299,8 @@ def main(argv: list[str] | None = None) -> int:
     payload = json.loads(report_path.read_text(encoding="utf-8"))
     print(json.dumps({"result": payload, "report_path": str(report_path)},
                      indent=2, sort_keys=True))
-    return 0 if result.status in ("success", "planning_ready") else 2
+    return 0 if result.status in (
+        "success", "planning_ready", "policy_handoff_ready") else 2
 
 
 if __name__ == "__main__":

@@ -1,5 +1,12 @@
 # Research and evaluation protocol
 
+> **Historical scope notice (2026-11-26):** this document remains the
+> implementation-level protocol for the completed endpoint/same-trial visual
+> correction study.  It is not the current top-level research agenda.  The
+> staged modular-versus-VLA diagnostic, undergraduate-thesis scope, and
+> RSS-targeted multimodal research program are defined in
+> [`RESEARCH_PROGRAM_20261126.md`](RESEARCH_PROGRAM_20261126.md).
+
 ## 1. Recommended thesis scope
 
 **Korean title (working):** 다중 시점 시각 피드백을 이용한 물체-손 자세
@@ -408,4 +415,3 @@ keywords. A defensible interim report can mirror the final structure:
    observations; do not present pilot episodes as a powered success study.
 6. Limitations and planned experiments.
 7. References; put file schemas and extra overlays in an appendix.
-

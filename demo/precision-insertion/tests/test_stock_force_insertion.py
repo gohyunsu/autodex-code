@@ -82,3 +82,32 @@ def test_stock_normal_completion_does_not_withdraw(monkeypatch):
     assert result["safety_abort"] is False
     assert result["retreat_completed"] is False
     assert len(calls) == 1
+
+
+def test_contact_start_stops_without_reverse_path(monkeypatch):
+    calls = []
+    state = {
+        "qpos": np.linspace(0., .06, 7),
+        "wrench": np.array([0., 0., 14., 0., 0., 0.]),
+    }
+    executor = SimpleNamespace(
+        arm=SimpleNamespace(get_data=lambda: state),
+        _last_stop_on_contact=False,
+        stop_and_acknowledge=lambda: {"acknowledged": True},
+    )
+
+    def follow(path, **kwargs):
+        calls.append((np.asarray(path).copy(), kwargs))
+        executor._last_stop_on_contact = True
+
+    executor._follow = follow
+    monkeypatch.setattr(stock, "is_demo_completion_checked_executor", lambda _: True)
+    axial = np.zeros((5, 13))
+    result = stock.FrankaForceStopInsertionAdapter(
+        executor).follow_contact_start(
+            axial, baseline_force_robot_n=np.array([0., 0., 1.]),
+            force_axis_robot=np.array([0., 0., 1.]))
+    assert result["contact_detected"] is True
+    assert result["retreat_commanded"] is False
+    assert result["contact_force_increment_axis_n"] == 13.
+    assert len(calls) == 1

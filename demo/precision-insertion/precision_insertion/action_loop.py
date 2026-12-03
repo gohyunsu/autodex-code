@@ -21,7 +21,24 @@ class DecisionRunner(Protocol):
     def current_decision(self) -> SessionDecision: ...
 
 
-ActionHandler = Callable[[DecisionRunner, SessionDecision], None]
+@dataclass(frozen=True)
+class ActionLoopStop:
+    """A handler-owned terminal boundary that leaves the decision unchanged.
+
+    This is used when a physical phase deliberately transfers ownership to a
+    different controller.  Returning ``None`` keeps the historical contract:
+    the handler must update the SessionRunner decision before it returns.
+    """
+
+    status: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.status, str) or not self.status.strip():
+            raise ValueError("action-loop stop status must be nonempty")
+
+
+ActionHandler = Callable[
+    [DecisionRunner, SessionDecision], ActionLoopStop | None]
 _TERMINAL_STATUSES = {
     "stop_for_review": "terminal",
     "session_success": "success",
@@ -93,7 +110,13 @@ def run_session_actions(
         with timed(f"action.{decision.action}", phase="trial",
                    kind="action", candidate_id=decision.candidate_id,
                    attempt_id=attempt_id):
-            handler(runner, decision)
+            handler_result = handler(runner, decision)
+        if handler_result is not None:
+            if not isinstance(handler_result, ActionLoopStop):
+                raise TypeError(
+                    "action handler must return None or ActionLoopStop")
+            return ActionLoopResult(
+                handler_result.status, decision, tuple(visited))
         after = runner.current_decision()
         if not isinstance(after, SessionDecision):
             raise TypeError("runner returned no SessionDecision")
