@@ -47,12 +47,12 @@ def pipeline_overview() -> None:
     ax.axis("off")
     stages = [
         ("Session", "socket pose\n1회 측정"),
-        ("Perception", "key pose 및\ntabletop pose"),
-        ("Grasp", "고정 후보\ntable/0/20195"),
-        ("Transfer", "lift 확인 후\npre-insertion"),
-        ("Observe", "3-view key-tip\n추정"),
-        ("Align", "bounded XY\nJacobian 이동"),
-        ("Insert", "축 방향 20 mm\nrelease + label"),
+        ("Initialize", "SAM3 + FoundPose\ninitial 6D pose"),
+        ("Track", "MV-GoTrack\npickup 전 시작"),
+        ("Manipulate", "grasp · lift\ntransfer"),
+        ("Correct", "symmetry-reduced\nXY + axis"),
+        ("Insert", "socket axis\n20 mm"),
+        ("Evaluate", "release · clear view\nfinal label"),
     ]
     colors = ["#354a67", "#2e5670", "#3f526c", "#445064",
               "#225f6b", "#246752", "#305c48"]
@@ -72,12 +72,11 @@ def pipeline_overview() -> None:
                                          (xs[i + 1] - 0.04, 2.08),
                                          arrowstyle="-|>", mutation_scale=15,
                                          color="#708198", linewidth=1.8))
-    # Closed-loop feedback arrow.
-    ax.add_patch(FancyArrowPatch((11.55, 1.00), (9.25, 1.00),
-                                 connectionstyle="arc3,rad=-0.35",
-                                 arrowstyle="-|>", mutation_scale=16,
-                                 color=ORANGE, linewidth=2.4))
-    ax.text(10.4, 0.25, "재촬영 · 재추정 · 같은 시행 내 반복",
+    # Tracking remains active from initialization through correction.
+    ax.add_patch(FancyArrowPatch((2.42, 0.84), (11.17, 0.84),
+                                 arrowstyle="|-|", mutation_scale=12,
+                                 color=ORANGE, linewidth=2.6))
+    ax.text(6.80, 0.30, "연속 다중 시점 6D tracking",
             ha="center", color="#a85f00", fontsize=11, fontweight="bold")
     fig.tight_layout(pad=0.3)
     fig.savefig(ASSETS / "pipeline_overview.png", bbox_inches="tight")

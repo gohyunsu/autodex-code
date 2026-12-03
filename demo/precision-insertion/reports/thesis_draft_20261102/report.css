@@ -50,6 +50,30 @@ nav#TOC::before {
   margin-bottom: 8mm;
 }
 
+nav#TOC ul {
+  list-style: none;
+  margin: 0;
+  padding-left: 0;
+}
+
+nav#TOC ul ul {
+  padding-left: 9mm;
+}
+
+nav#TOC li {
+  display: block;
+  margin: 1.4mm 0;
+}
+
+nav#TOC li > a,
+nav#TOC li > ul {
+  display: block;
+}
+
+nav#TOC li > ul {
+  margin-top: 1.4mm;
+}
+
 h1 {
   font-size: 16pt;
   text-align: center;

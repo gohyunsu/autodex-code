@@ -1,17 +1,26 @@
 # Precision insertion thesis draft
 
-This directory contains a formal thesis draft based on the physical success
-episode recorded on 2026-10-30. Incomplete evaluation is identified as
-preliminary experiments and future work inside the thesis structure.
+This directory contains the undergraduate thesis on pose correction for
+symmetric cylindrical peg-in-hole assembly. The primary experiment compares
+one shared modular manipulation pipeline under three observation conditions:
+planned open-loop execution, post-transfer endpoint estimation, and continuous
+multi-view 6D tracking initialized before grasping. A proprioceptive contact
+policy is positioned as an exploratory extension rather than primary evidence.
 
-This draft predates the four-condition vision/proprioception study.  It is a
-pilot report, not the current experimental protocol.  The authoritative RQs,
-outcomes and completion gates are in
-[`UNDERGRADUATE_THESIS_PROTOCOL_20261127.md`](../../UNDERGRADUATE_THESIS_PROTOCOL_20261127.md).
+The 2026-10-30 endpoint-based success is presented as one representative
+qualitative case. It demonstrates end-to-end executability but is not used as
+quantitative evidence for either endpoint estimation or continuous tracking.
+Primary claims are reserved for independent repeated runs. Each run starts
+with zero accumulated correction and contains at most five attempts. Results
+are reported as exact success counts, cumulative success
+within the attempt budget, Wilson confidence intervals, absolute rate
+differences, attempts to first success, stage-wise outcomes, failure modes,
+pose-correction statistics, tracking continuity, and runtime distributions.
+Multiple attempts from one run are not counted as independent samples.
 
 ## Outputs
 
-- `precision_insertion_thesis_ko.md`: editable source
+- `precision_insertion_thesis_ko.md`: authoritative editable source
 - `precision_insertion_thesis_ko.pdf`: A4 review PDF
 - `precision_insertion_thesis_ko.docx`: editable Word export
 - `precision_insertion_thesis_ko.html`: self-contained PDF-rendering input
@@ -38,20 +47,27 @@ camera blacklist.
 
 ## Rebuild
 
+The DOCX postprocessor requires the `python-docx` package in the selected
+Python environment.
+
 ```bash
 cd /home/hyunsu/autodex-code/demo/precision-insertion/reports/thesis_draft_20261102
 python3 make_figures.py
 
 pandoc precision_insertion_thesis_ko.md \
   --from markdown+tex_math_dollars+tex_math_single_backslash \
-  --toc --number-sections --standalone --mathml \
+  --toc --standalone --mathml \
   --css report.css --self-contained --resource-path=. \
   -o precision_insertion_thesis_ko.html
 
 pandoc precision_insertion_thesis_ko.md \
   --from markdown+tex_math_dollars+tex_math_single_backslash \
-  --toc --number-sections --resource-path=. \
-  -o precision_insertion_thesis_ko.docx
+  --toc --resource-path=. \
+  -o precision_insertion_thesis_ko.raw.docx
+
+python3 finalize_docx.py \
+  precision_insertion_thesis_ko.raw.docx \
+  precision_insertion_thesis_ko.docx
 
 google-chrome --headless --disable-gpu --no-sandbox \
   --disable-dev-shm-usage --no-pdf-header-footer \
