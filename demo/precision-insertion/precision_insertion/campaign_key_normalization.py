@@ -281,8 +281,15 @@ class CampaignKeyNormalizer:
             state = self.clear_view.follow_supported_descent(
                 descent, planner=self.planner)
             checkpoints.append({"name": "held_descent", "state": state.to_record()})
-            final = self.clear_view.finish_planned_release_exit_with_autodex(
-                release_plan=plan.release_plan, evidence_sink=checkpoints)
+            if bool(getattr(
+                    self.executor, "_last_stop_on_contact", False)):
+                final = (self.clear_view.
+                         finish_contact_stopped_release_exit_with_autodex(
+                             release_plan=plan.release_plan,
+                             evidence_sink=checkpoints))
+            else:
+                final = self.clear_view.finish_planned_release_exit_with_autodex(
+                    release_plan=plan.release_plan, evidence_sink=checkpoints)
             stopped = self.executor.stop_and_acknowledge()
             _write(folder / "execution.json", {
                 "schema": "precision_insertion_campaign_key_placement_v1",
@@ -305,5 +312,14 @@ class CampaignKeyNormalizer:
                 "stop_acknowledgement": stopped,
             })
             raise
+        if os.environ.get(
+                "PRECISION_STOP_AFTER_CAMPAIGN_PLACEMENT", "0") == "1":
+            _write(folder / "placement_only_complete.json", {
+                "schema": "precision_insertion_campaign_placement_only_v1",
+                "pose_name": self.pose_name,
+                "target_center_xy_robot_m": list(self.center_xy_robot_m),
+                "completed_at_s": time.time(),
+            })
+            raise SystemExit(0)
         raise RecaptureKeyAfterCampaignPlacement(
             "campaign key placement completed; recapture requested")

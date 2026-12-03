@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Preflight the fixed upright grasp at every unique campaign grid position.
+"""Preflight the fixed upright grasp at every unique campaign position.
 
 This command issues no camera or robot command.  It reuses one measured socket
 session, one measured clear-view robot state, the commissioned Robotiq catalog,
-and the ordinary live trial planner.  Repeats share the same geometry, so the
-nine unique grid positions are planned once before the 27-trial campaign.
+and the ordinary live trial planner.  Repeats share the same geometry, so each
+unique metric target is planned once before the repeated campaign.
 """
 
 from __future__ import annotations
@@ -82,8 +82,8 @@ def _grid_positions(manifest: dict) -> list[dict]:
             "grid_column": slot["grid_column"],
             "center_xy_robot_m": slot["target_center_xy_robot_m"],
         })
-    if len(rows) != 9:
-        raise ValueError("upright campaign must have nine unique positions")
+    if not rows:
+        raise ValueError("upright campaign must have at least one position")
     return rows
 
 

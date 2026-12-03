@@ -102,7 +102,8 @@ def run_camera_only(
                 surface["plane_point_robot_m"], dtype=float).tolist()
             launch_record["table_surface_normal_robot"] = np.asarray(
                 surface["normal_robot"], dtype=float).tolist()
-            launch_record["socket_perception_mode"] = "table_constrained_body"
+            launch_record["socket_perception_mode"] = os.environ.get(
+                "PRECISION_SOCKET_PERCEPTION_MODE", "iou")
             for key in ("board_id", "minimum_board_corners",
                         "board_capture_phase", "board_fit_camera_ids"):
                 launch_record.pop(key, None)

@@ -22,6 +22,34 @@ class AxialSymmetry:
         return self.end_exchange_axis_local is not None
 
 
+@dataclass(frozen=True)
+class ObjectSymmetry:
+    """Machine-readable rotational symmetry declared by one CAD asset.
+
+    ``fold=None`` denotes a continuous rotation.  The object centre is kept
+    here because comparing raw SE(3) translations is wrong whenever a
+    symmetry operation changes the asset-frame origin.
+    """
+
+    center_local: np.ndarray
+    axes: tuple[tuple[np.ndarray, int | None], ...]
+    symmetry_type: str
+
+    @property
+    def continuous_axis_local(self) -> np.ndarray | None:
+        axes = [axis for axis, fold in self.axes if fold is None]
+        return axes[0] if len(axes) == 1 else None
+
+    @property
+    def exchanges_continuous_axis_ends(self) -> bool:
+        axis = self.continuous_axis_local
+        if axis is None:
+            return False
+        return any(
+            fold == 2 and abs(float(np.dot(axis, other))) < 1e-4
+            for other, fold in self.axes)
+
+
 def _axis(value, *, name: str) -> np.ndarray:
     axis = np.asarray(value, dtype=np.float64)
     if axis.shape != (3,) or not np.all(np.isfinite(axis)):
@@ -30,6 +58,101 @@ def _axis(value, *, name: str) -> np.ndarray:
     if norm <= 1e-12:
         raise ValueError(f"{name} must be non-zero")
     return axis / norm
+
+
+def load_object_symmetry(
+    object_root: Path, object_name: str,
+) -> ObjectSymmetry | None:
+    """Load any object_processing rotational symmetry declaration.
+
+    This deliberately returns ``None`` when an asset declares no symmetry;
+    identity is then the only equivalent pose.  It supports continuous and
+    finite folds without assigning task semantics from an object-family name.
+    """
+    path = (Path(object_root) / object_name / "processed_data" / "info" /
+            "symmetry.json")
+    if not path.is_file():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8"))
+    axes_raw = data.get("axes")
+    if not isinstance(axes_raw, list) or not axes_raw:
+        return None
+    axes = []
+    for index, item in enumerate(axes_raw):
+        if not isinstance(item, dict):
+            raise ValueError(f"{object_name}: symmetry axis {index} is invalid")
+        axis = _axis(item.get("axis"), name=f"symmetry axis {index}")
+        raw_fold = item.get("fold")
+        if raw_fold in ("inf", "Cinf", None):
+            fold = None
+        else:
+            fold = int(raw_fold)
+            if fold < 2:
+                raise ValueError(
+                    f"{object_name}: symmetry fold must be at least two")
+        axes.append((axis, fold))
+    center = np.asarray(data.get("center", [0., 0., 0.]), dtype=np.float64)
+    if center.shape != (3,) or not np.all(np.isfinite(center)):
+        raise ValueError(f"{object_name}: symmetry center must be finite")
+    return ObjectSymmetry(
+        center_local=center,
+        axes=tuple(axes),
+        symmetry_type=str(data.get("type", "declared")),
+    )
+
+
+def _axis_angle_rotation(axis: np.ndarray, angle: float) -> np.ndarray:
+    skew = np.array([[0., -axis[2], axis[1]],
+                     [axis[2], 0., -axis[0]],
+                     [-axis[1], axis[0], 0.]])
+    return (np.eye(3) + np.sin(angle) * skew
+            + (1. - np.cos(angle)) * (skew @ skew))
+
+
+def symmetry_aware_pose_residual(
+    first: np.ndarray,
+    second: np.ndarray,
+    symmetry: ObjectSymmetry | None,
+) -> tuple[float, float]:
+    """Return centre distance (mm) and rotation error modulo symmetry.
+
+    A single continuous axis is handled analytically.  Its direction remains
+    directed for C∞ (e.g. an open socket), and becomes unoriented only when a
+    declared perpendicular two-fold rotation exchanges the ends (D∞ key).
+    Finite symmetries are enumerated exactly from the declared folds.
+    """
+    first = validate_se3(first, name="first object pose")
+    second = validate_se3(second, name="second object pose")
+    center = (np.zeros(3, dtype=np.float64) if symmetry is None else
+              symmetry.center_local)
+    first_center = first[:3, :3] @ center + first[:3, 3]
+    second_center = second[:3, :3] @ center + second[:3, 3]
+    distance_mm = float(np.linalg.norm(first_center - second_center) * 1000.)
+
+    if symmetry is not None and symmetry.continuous_axis_local is not None:
+        axis = symmetry.continuous_axis_local
+        first_axis = first[:3, :3] @ axis
+        second_axis = second[:3, :3] @ axis
+        cosine = float(np.dot(first_axis, second_axis))
+        if symmetry.exchanges_continuous_axis_ends:
+            cosine = abs(cosine)
+        angle_deg = float(np.degrees(np.arccos(np.clip(
+            cosine, -1., 1.))))
+        return distance_mm, angle_deg
+
+    rotations = [np.eye(3)]
+    if symmetry is not None:
+        for axis, fold in symmetry.axes:
+            if fold is None:
+                continue
+            steps = [_axis_angle_rotation(axis, 2. * np.pi * index / fold)
+                     for index in range(fold)]
+            rotations = [base @ step for base in rotations for step in steps]
+    relative = first[:3, :3].T @ second[:3, :3]
+    angle_deg = min(float(np.degrees(np.arccos(np.clip(
+        (np.trace(relative @ rotation) - 1.) / 2., -1., 1.))))
+                    for rotation in rotations)
+    return distance_mm, angle_deg
 
 
 def load_axial_symmetry(object_root: Path, object_name: str) -> AxialSymmetry:

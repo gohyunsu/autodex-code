@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+from dataclasses import replace
 import hashlib
 import json
 import os
@@ -29,6 +30,48 @@ import numpy as np
 
 SCHEMA = "precision_insertion_seated_key_radial_extraction_plan_v1"
 EXECUTION_SCHEMA = "precision_insertion_seated_key_radial_extraction_execution_v1"
+
+# Extraction-specific 2F-85 geometry.  q=0.60 keeps the commissioned inner
+# pads slightly wider than the 30 mm key; q=0.66 represents the contact state.
+# The physical close command still runs until measured Robotiq contact.
+SEATED_EXTRACTION_PREGRASP_Q_RAD = 0.60
+SEATED_EXTRACTION_GRASP_Q_RAD = 0.66
+
+
+def _top_down_extraction_hand(
+    T_robot_key: np.ndarray,
+    support_normal: np.ndarray,
+    *,
+    grasp_above_center_m: float,
+    yaw_rad: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return Robotiq base/pregrasp poses above the exposed seated key."""
+    key = np.asarray(T_robot_key, dtype=np.float64)
+    normal = np.asarray(support_normal, dtype=np.float64)
+    normal /= np.linalg.norm(normal)
+    tangent = np.asarray([1.0, 0.0, 0.0])
+    tangent -= normal * float(np.dot(tangent, normal))
+    if np.linalg.norm(tangent) < 1e-8:
+        tangent = np.asarray([0.0, 1.0, 0.0])
+        tangent -= normal * float(np.dot(tangent, normal))
+    tangent /= np.linalg.norm(tangent)
+    closing = (np.cos(yaw_rad) * tangent +
+               np.sin(yaw_rad) * np.cross(normal, tangent))
+    closing /= np.linalg.norm(closing)
+    approach = -normal
+    lateral = np.cross(approach, closing)
+    lateral /= np.linalg.norm(lateral)
+    rotation = np.column_stack((closing, lateral, approach))
+    if np.linalg.det(rotation) < 0.0:
+        raise ValueError("top-down extraction frame is left-handed")
+    key_center = key[:3, :3] @ np.asarray([0.0, 0.0, 0.040]) + key[:3, 3]
+    grasp_center = key_center + normal * float(grasp_above_center_m)
+    hand = np.eye(4, dtype=np.float64)
+    hand[:3, :3] = rotation
+    hand[:3, 3] = grasp_center - approach * 0.125
+    pregrasp = hand.copy()
+    pregrasp[:3, 3] -= approach * 0.080
+    return hand, pregrasp
 
 
 def _sha(path: Path) -> str:
@@ -174,6 +217,7 @@ def _plan(
     drop_bottom_clearance_m: float = .080,
 ) -> tuple[Path, dict[str, np.ndarray]]:
     from autodex.utils.robot_config import FR3_CLEAR_VIEW
+    from autodex.planner.planner import _to_curobo_world, _without_target_mesh
     from autodex.utils.tabletop_geometry import table_surface_z
     from precision_insertion.analytic_gripper import (
         UPRIGHT_APPROACH_VARIANTS,
@@ -214,36 +258,115 @@ def _plan(
     attempts = []
     selected = None
 
-    # A fully seated 80 mm key exposes only its upper 25 mm above the 55 mm
-    # socket.  Prefer the lowest pinch centre that passes the normal AutoDex
-    # whole-gripper/socket collision and full reset-path checks: the earlier
-    # +40 mm choice was plan-feasible but closed above the physical key.  Low
-    # offsets that really meet the rim are rejected by those existing checks,
-    # after which the search naturally moves upward.
-    for offset in (0.030, 0.035, 0.040, 0.045, 0.050):
+    # At the 50 mm seated pose the 80 mm key exposes 30 mm above the 55 mm
+    # rim.  Approach from above so the long fingers remain parallel to the key
+    # and do not sweep through the socket wall.  Cylinder yaw is immaterial;
+    # sample eight wrist yaws only for FR3 reachability.
+    # The Robotiq base/TCP is 125 mm behind the nominal key reference, while
+    # its long fingertips extend well below that reference.  With the key
+    # fully seated, offsets below 65 mm put those fingertip collision bodies
+    # through the socket rim.  The 65--75 mm TCP offsets keep every open-hand
+    # sphere above the socket while the fingertip pads still overlap the
+    # exposed upper 30 mm of key (verified against the commissioned meshes).
+    for offset in (0.065, 0.070, 0.075):
         for variant in range(UPRIGHT_APPROACH_VARIANTS):
             identifier = ("table", "0", f"{variant:03d}")
             analytic = analytic_franka_gripper_grasp_for_candidate(
                 ctx["seated_key"], table_normal_robot=support_normal,
                 identifier=identifier, end_effector=spec.name,
                 upright_grasp_above_center_m=offset)
-            planner.set_start_state(start)
-            pickup = planner.plan(
-                ctx["seated_scene"], ctx["mode"].key_object, "v8",
-                hand=spec.asset_namespace, skip_done=False, success_only=False,
-                candidate_override=analytic.candidate_override(
-                    identifier=identifier))
+            hand, pregrasp = _top_down_extraction_hand(
+                ctx["seated_key"], support_normal,
+                grasp_above_center_m=offset,
+                yaw_rad=2.0 * np.pi * variant / UPRIGHT_APPROACH_VARIANTS,
+            )
+            analytic = replace(
+                analytic,
+                T_robot_hand=hand,
+                T_robot_pregrasp=pregrasp,
+                T_key_hand=np.linalg.inv(ctx["seated_key"]) @ hand,
+                T_key_hand_insertion_gauge=(
+                    np.linalg.inv(ctx["seated_key"]) @ hand),
+                pregrasp_q=np.asarray(
+                    [SEATED_EXTRACTION_PREGRASP_Q_RAD], dtype=np.float64),
+                grasp_q=np.asarray(
+                    [SEATED_EXTRACTION_GRASP_Q_RAD], dtype=np.float64),
+            )
+            # Keep the target key in the normal collision world while moving
+            # from clear view to an 80 mm top-down pregrasp.  At pregrasp,
+            # partially close the fingers while still clear of the key, then
+            # follow a direct support-normal descent in the frozen socket/table
+            # world with only the intentional target contact excluded.
+            pregrasp_result = planner.plan_cartesian_pose(
+                start, analytic.T_robot_pregrasp,
+                scene_cfg=ctx["seated_scene"],
+                include_obj_obstacle=True, return_result=True,
+                lock_hand=True)
             row = {
                 "candidate_id": "/".join(identifier),
                 "upright_grasp_above_center_m": offset,
-                **_candidate_report(pickup),
+                "pregrasp_success": bool(pregrasp_result.success),
             }
             attempts.append(row)
-            if not pickup.success or pickup.traj is None:
-                row["status"] = "pickup_preflight_failed"
+            if (not pregrasp_result.success or
+                    pregrasp_result.trajectory is None):
+                row["status"] = "pregrasp_plan_failed"
+                continue
+            pregrasp_path = _path(
+                pregrasp_result.trajectory, "top-down pregrasp")
+            close_count = 16
+            partial_close = np.repeat(
+                pregrasp_path[-1][None, :], close_count, axis=0)
+            partial_close[:, 7] = np.linspace(
+                float(pregrasp_path[-1, 7]),
+                SEATED_EXTRACTION_PREGRASP_Q_RAD, close_count)
+            close_wrist = np.repeat(
+                planner.fk_wrist(pregrasp_path[-1])[None, ...],
+                close_count, axis=0)
+            fixed_world = _without_target_mesh(
+                _to_curobo_world(ctx["seated_scene"]))
+            close_collision, close_world, close_self = planner._check_collision(
+                fixed_world, close_wrist, partial_close[:, 7:],
+                return_components=True)
+            row["partial_close_world_collision"] = int(
+                np.count_nonzero(close_world))
+            row["partial_close_self_collision"] = int(
+                np.count_nonzero(close_self))
+            if np.any(close_collision):
+                row["status"] = "partial_close_collision"
                 continue
 
-            grasp_start = _path(pickup.traj, "radial pickup approach")[-1]
+            descent_start = partial_close[-1].copy()
+            descent_wrist_start = validate_se3(
+                planner.fk_wrist(descent_start),
+                name="top-down descent wrist start")
+            descent_wrist_end = descent_wrist_start.copy()
+            descent_wrist_end[:3, 3] -= .080 * support_normal
+            descent = plan_jacobian_axis_stroke(
+                planner, descent_start, descent_wrist_start,
+                descent_wrist_end, axis_robot=-support_normal,
+                scene_cfg=ctx["seated_scene"],
+                expected_travel_m=.080, step_m=.002)
+            row["top_down_descent_success"] = bool(descent.success)
+            row["top_down_descent_failure_code"] = descent.failure_code
+            if not descent.success or descent.trajectory is None:
+                row["status"] = "top_down_descent_failed"
+                continue
+            descent_path = _path(
+                descent.trajectory, "top-down key approach")
+            pickup_path = np.vstack((
+                pregrasp_path, partial_close[1:], descent_path[1:]))
+            actual_hand = validate_se3(
+                planner.fk_wrist(descent_path[-1]),
+                name="top-down extraction hand")
+            actual_key_hand = np.linalg.inv(ctx["seated_key"]) @ actual_hand
+            analytic = replace(
+                analytic, T_robot_hand=actual_hand,
+                T_key_hand=actual_key_hand,
+                T_key_hand_insertion_gauge=actual_key_hand)
+            row["pickup_success"] = True
+
+            grasp_start = descent_path[-1].copy()
             grasp_start[7:] = analytic.grasp_q
             wrist_start = validate_se3(
                 planner.fk_wrist(grasp_start), name="seated extraction wrist")
@@ -372,7 +495,7 @@ def _plan(
                 continue
             open_retract = _path(open_retract, "open retract")
             row["status"] = "selected_complete_plan"
-            selected = (identifier, offset, analytic, pickup, axis_path,
+            selected = (identifier, offset, analytic, pickup_path, axis_path,
                         held_transfer, post_release_lift, open_retract,
                         drop_key, drop_bottom_clearance_m,
                         distances, hashes, transfer_distances,
@@ -384,11 +507,11 @@ def _plan(
         summary = json.dumps(attempts, indent=2, sort_keys=True)
         raise RuntimeError(f"no complete seated-key extraction plan:\n{summary}")
 
-    (identifier, offset, analytic, pickup, axis_path, held_transfer,
+    (identifier, offset, analytic, pickup_path, axis_path, held_transfer,
      post_release_lift, open_retract, drop_key, drop_bottom_clearance_m,
      distances, hashes, transfer_distances, transfer_hashes) = selected
     arrays = {
-        "pickup_approach": _path(pickup.traj, "radial pickup approach"),
+        "pickup_approach": _path(pickup_path, "top-down pickup approach"),
         "axis_withdrawal": axis_path,
         "held_transfer": held_transfer,
         "post_release_lift": post_release_lift,

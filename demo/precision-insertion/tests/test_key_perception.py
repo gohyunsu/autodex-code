@@ -164,7 +164,9 @@ def _admit(capture, mode, root, selector, *, socket_x=0.4):
         minimum_refinement_iou=0.5)
 
 
-def test_cylinder_tabletop_uses_support_constrained_mesh_fit(tmp_path):
+def test_cylinder_tabletop_uses_support_constrained_mesh_fit(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("PRECISION_KEY_POSE_MODE", "support_constrained_body")
     mode = select_mode("cylinder", 10)
     raw_pose = np.eye(4)
     raw_pose[2, 3] = 0.25
@@ -183,14 +185,17 @@ def test_cylinder_tabletop_uses_support_constrained_mesh_fit(tmp_path):
         minimum_refinement_iou=0.5)
     assert observation.selection["method"] == "support_constrained_key_body"
     assert selector.calls == 1
-    assert observation.selection["tabletop_axis_layout"] == "upright"
+    hypotheses = observation.selection["support_body_fit_hypotheses"]
+    assert set(hypotheses) == {"upright", "side_down"}
+    selected = observation.selection["tabletop_axis_layout"]
+    assert hypotheses[selected]["mean_body_iou"] == max(
+        row["mean_body_iou"] for row in hypotheses.values())
     assert observation.selection["support_body_fit"]["camera_ids"] == [
         "cam_a", "cam_b"]
-    # End-down local z runs from the top toward the table.
-    assert observation.pose_world[2, 3] == pytest.approx(0.08)
 
 
-def test_side_down_cylinder_uses_measured_board_support(tmp_path):
+def test_side_down_cylinder_uses_measured_board_support(tmp_path, monkeypatch):
+    monkeypatch.setenv("PRECISION_KEY_POSE_MODE", "support_constrained_body")
     mode = select_mode("cylinder", 10)
     raw_pose = np.eye(4)
     raw_pose[:3, :3] = np.array([[0., 0., 1.],
@@ -227,12 +232,13 @@ def test_side_down_cylinder_uses_measured_board_support(tmp_path):
     assert observation.selection["method"] == "support_constrained_key_body"
     assert observation.selection["tabletop_axis_layout"] == "side_down"
     assert observation.selection["tabletop_axis_layout_source"] == (
-        "foundpose_axis_class")
+        "multiview_support_body_fit")
     assert observation.selection["board_support_offset_m"] is not None
     assert observation.pose_world[2, 3] == pytest.approx(0.015)
 
 
-def test_side_down_cylinder_uses_board_free_table_plane(tmp_path):
+def test_side_down_cylinder_uses_board_free_table_plane(tmp_path, monkeypatch):
+    monkeypatch.setenv("PRECISION_KEY_POSE_MODE", "support_constrained_body")
     mode = select_mode("cylinder", 10)
     raw_pose = np.eye(4)
     raw_pose[:3, :3] = np.array([[0., 0., 1.],
@@ -291,6 +297,7 @@ def test_explicit_end_down_override_controls_support_fit_class(
         "axes": [{"axis": [0, 0, 1], "fold": "inf"},
                  {"axis": [1, 0, 0], "fold": 2}]}))
     monkeypatch.setenv("PRECISION_KEY_TABLETOP_OVERRIDE", "end_down")
+    monkeypatch.setenv("PRECISION_KEY_POSE_MODE", "support_constrained_body")
     observation = admit_key_capture(
         capture=capture, init_orchestrator=SelectorStub(mode.key_object),
         mode=mode, shared_root=tmp_path, calibration=session,
@@ -450,9 +457,8 @@ def test_tabletop_cylinder_uses_stock_iou_ranking_without_extra_floor(
     selector.refine_from_payloads = lambda *_args, **_kwargs: (
         np.eye(4), {"best_serial": "cam_a", "best_iou": None,
                     "sil_loss": 0.0001})
-    admitted = _admit(capture, mode, tmp_path, selector)
-    assert admitted.selection["stock_initial_iou"] is None
-    assert 0 <= admitted.selection["best_iou"] <= 1
+    with pytest.raises(ValueError, match="invalid score"):
+        _admit(capture, mode, tmp_path, selector)
 
 
 def test_rejects_mismatched_pixels_or_disagreeing_square_key_pose(tmp_path):

@@ -104,6 +104,8 @@ def measure_tabletop_from_images(
     extrinsics_full: Mapping[str, np.ndarray],
     c2r: np.ndarray,
     *, board_id: str = BOARD_ID, minimum_board_corners: int = EXPECTED_CORNERS,
+    max_reprojection_px: float = MAX_REPROJECTION_PX,
+    max_fit_error_m: float = MAX_FIT_ERROR_M,
 ) -> dict:
     """Measure the selected 54-corner board from a multi-camera snapshot.
 
@@ -122,6 +124,10 @@ def measure_tabletop_from_images(
             not 36 <= minimum_board_corners <= EXPECTED_CORNERS or
             (board_id == "11" and minimum_board_corners != EXPECTED_CORNERS)):
         raise ValueError("board 9 needs 36–54 corners; stock board 11 needs all 54")
+    if not np.isfinite(max_reprojection_px) or max_reprojection_px <= 0.0:
+        raise ValueError("max_reprojection_px must be positive and finite")
+    if not np.isfinite(max_fit_error_m) or max_fit_error_m <= 0.0:
+        raise ValueError("max_fit_error_m must be positive and finite")
 
     observations: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
     camera_corner_counts: dict[str, int] = {}
@@ -182,16 +188,16 @@ def measure_tabletop_from_images(
         errors = np.asarray([_reprojection_error(point, P, uv) for P, uv in obs])
         # A bad corner in one camera must not pull a 20-view DLT estimate away
         # from the physical board.  Refit only if at least two inliers remain.
-        keep = errors <= MAX_REPROJECTION_PX
+        keep = errors <= max_reprojection_px
         if int(keep.sum()) >= 2 and not bool(keep.all()):
             point = _triangulate_dlt([o for o, ok in zip(obs, keep) if ok])
             errors = np.asarray([
                 _reprojection_error(point, P, uv) for P, uv in obs
             ])
-        if float(np.median(errors)) > MAX_REPROJECTION_PX:
+        if float(np.median(errors)) > max_reprojection_px:
             raise RuntimeError(
                 f"board {board_id}: corner {corner_id} reprojection median "
-                f"{float(np.median(errors)):.2f}px exceeds {MAX_REPROJECTION_PX:.1f}px")
+                f"{float(np.median(errors)):.2f}px exceeds {max_reprojection_px:.1f}px")
         points_world[index] = point
         reprojection_error_px[corner_id] = float(np.median(errors))
         views_per_corner[corner_id] = len(obs)
@@ -212,12 +218,12 @@ def measure_tabletop_from_images(
             f"{np.sqrt(np.mean(plane_error ** 2))*1000:.2f}/"
             f"{plane_error.max()*1000:.2f}mm exceeds "
             f"{MAX_PLANE_RMS_M*1000:.1f}/{MAX_PLANE_ERROR_M*1000:.1f}mm")
-    if float(np.sqrt(np.mean(fit_error ** 2))) > MAX_FIT_RMS_M or float(fit_error.max()) > MAX_FIT_ERROR_M:
+    if float(np.sqrt(np.mean(fit_error ** 2))) > MAX_FIT_RMS_M or float(fit_error.max()) > max_fit_error_m:
         raise RuntimeError(
             f"board {board_id}: rigid-fit residual rms/max="
             f"{np.sqrt(np.mean(fit_error ** 2))*1000:.2f}/"
             f"{fit_error.max()*1000:.2f}mm exceeds "
-            f"{MAX_FIT_RMS_M*1000:.1f}/{MAX_FIT_ERROR_M*1000:.1f}mm")
+            f"{MAX_FIT_RMS_M*1000:.1f}/{max_fit_error_m*1000:.1f}mm")
 
     board_center_local = model.mean(axis=0)
     board_center = R_rb @ board_center_local + t_rb
@@ -244,6 +250,8 @@ def measure_tabletop_from_images(
             "corners_expected": EXPECTED_CORNERS,
             "corners_triangulated": len(corner_ids),
             "minimum_board_corners": minimum_board_corners,
+            "max_reprojection_px": float(max_reprojection_px),
+            "max_fit_error_mm": float(max_fit_error_m * 1000.0),
             "missing_corner_ids": missing,
             "cameras_used": len(cameras_used),
             "per_camera_corners": camera_corner_counts,
