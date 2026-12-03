@@ -1123,8 +1123,10 @@ class LiveTaskHandlers:
             updated = self._moving_socket_descent_plan(self._same_trial_handoff)
             prepare_release = getattr(self.release_and_clear, "prepare", None)
             if callable(prepare_release):
+                current_decision = runner.current_decision()
                 prepare_release(
-                    self.live, runner, decision, self._same_trial_handoff,
+                    self.live, runner, current_decision,
+                    self._same_trial_handoff,
                     replace_same_attempt=True)
             return updated
 
