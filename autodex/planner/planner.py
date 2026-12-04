@@ -54,6 +54,7 @@ from autodex.utils.robot_config import (
     ALLEGRO_LINK6_TO_WRIST, INSPIRE_LINK6_TO_WRIST, INSPIRE_LEFT_LINK6_TO_WRIST,
     FR3_INSPIRE_LINK_TO_WRIST, FR3_GRIPPER_LINK_TO_WRIST,
     FR3_ROBOTIQ_2F85_LINK_TO_WRIST,
+    XARM_ROBOTIQ_2F85_LINK6_TO_WRIST,
 )
 from .jacobian_stroke import (
     JacobianStrokeOptions,
@@ -308,6 +309,9 @@ class GraspPlanner:
         "fr3_robotiq_2f85": ("fr3_robotiq_2f85.yml",
                               "robotiq_2f85_floating.yml", 0.005, 32,
                               InterpolateType.LINEAR_CUDA),
+        "xarm_robotiq_2f85": ("xarm_robotiq_2f85.yml",
+                                "robotiq_2f85_floating.yml", 0.005, 32,
+                                InterpolateType.LINEAR_CUDA),
     }
 
     def __init__(self, robot_cfg_path: Optional[str] = None, hand_cfg_path: Optional[str] = None,
@@ -396,6 +400,11 @@ class GraspPlanner:
                 FR3_INIT, np.asarray([0.0])]).astype(np.float32)
             self._link6_to_wrist_rot = FR3_ROBOTIQ_2F85_LINK_TO_WRIST[:3, :3]
             self._n_arm = len(FR3_INIT)
+        elif hand == "xarm_robotiq_2f85":
+            self._init_state = np.concatenate([
+                XARM_INIT, np.asarray([0.0])]).astype(np.float32)
+            self._link6_to_wrist_rot = XARM_ROBOTIQ_2F85_LINK6_TO_WRIST[:3, :3]
+            self._n_arm = len(XARM_INIT)
         elif hand.startswith("inspire"):
             self._init_state = np.concatenate([XARM_INIT, INSPIRE_INIT]).astype(np.float32)
             self._link6_to_wrist_rot = INSPIRE_LINK6_TO_WRIST[:3, :3]
@@ -417,7 +426,8 @@ class GraspPlanner:
         # FR3 mounted end effectors are evaluated by collision/IK instead.
         self._ignore_backward_filter = ("inspire" in hand or
                                         hand in {"fr3_gripper",
-                                                 "fr3_robotiq_2f85"})
+                                                 "fr3_robotiq_2f85",
+                                                 "xarm_robotiq_2f85"})
         self._use_cuda_graph = use_cuda_graph
         # Candidate searches deliberately test many paths expected to fail.
         # Detailed cuRobo checks and collision-mesh exports are opt-in.

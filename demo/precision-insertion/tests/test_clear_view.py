@@ -80,7 +80,7 @@ def _fixture():
 def test_clear_view_rejects_xarm_executor_before_any_motion():
     guard, _, _ = _fixture()
     guard.executor.arm_dof = 6
-    with pytest.raises(TypeError, match="7-DOF FrankaExecutor"):
+    with pytest.raises(TypeError, match="matching the selected arm/end-effector"):
         ClearViewForPerception(guard.executor, guard.read_state,
                                .1, 20., .05, 1.)
 

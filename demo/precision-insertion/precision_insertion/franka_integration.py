@@ -26,6 +26,7 @@ from autodex.utils.tabletop_geometry import table_cuboid
 from .assets import AssetPaths
 from .checkpoint_camera import make_checkpoint_capture
 from .curobo_compat import install_curobo_planner_compat
+from .end_effector import normalize_robot_arm
 from .franka_core import (
     FrankaFeedbackSettings, FrankaSamplingSettings, open_franka_core,
 )
@@ -33,6 +34,10 @@ from .franka_measured_lift import (
     FrankaMeasuredLiftAdapter, MeasuredLiftMonitorLimits,
 )
 from .stock_force_insertion import FrankaForceStopInsertionAdapter
+from .xarm_core import open_xarm_core
+from .xarm_execution_adapters import (
+    XArmForceStopInsertionAdapter, XArmMeasuredMotionAdapter,
+)
 from .stock_failed_return import StockFailedReturnRecorder
 from .stock_repose_execution import StockReposeExecutor
 from .stock_socket_release import StockSocketRelease
@@ -56,7 +61,10 @@ from .moving_socket_runtime import MovingSocketMVGoTrackRuntime
 from .campaign_key_normalization import CampaignKeyNormalizer
 
 
-_SCHEMA = "precision_insertion_franka_integration_v1"
+_SCHEMAS = frozenset({
+    "precision_insertion_franka_integration_v1",
+    "precision_insertion_robot_integration_v1",
+})
 _FEEDBACK_KEYS = frozenset(FrankaFeedbackSettings.__dataclass_fields__)
 _OBSOLETE_FEEDBACK_KEYS = frozenset({"max_arm_update_wait_s"})
 _SAMPLING_KEYS = frozenset(FrankaSamplingSettings.__dataclass_fields__)
@@ -214,9 +222,9 @@ def load_franka_integration_config(
     """Validate settings; optional static mode does not import stage code."""
     source = Path(path).expanduser().resolve()
     if not source.is_file():
-        raise FileNotFoundError(f"FR3 robot config is missing: {source}")
+        raise FileNotFoundError(f"robot integration config is missing: {source}")
     record = json.loads(source.read_text(encoding="utf-8"))
-    if (not isinstance(record, dict) or record.get("schema") != _SCHEMA or
+    if (not isinstance(record, dict) or record.get("schema") not in _SCHEMAS or
             not {"schema", "feedback", "stages_factory"} <= set(record) or
             set(record) - {"schema", "feedback", "sampling",
                            "stages_factory", "vlm", "lift_monitor",
@@ -224,7 +232,7 @@ def load_franka_integration_config(
             not isinstance(record["feedback"], dict) or
             not _FEEDBACK_KEYS <= set(record["feedback"]) <= (
                 _FEEDBACK_KEYS | _OBSOLETE_FEEDBACK_KEYS)):
-        raise ValueError("FR3 robot config needs schema, feedback and stages_factory")
+        raise ValueError("robot integration config needs schema, feedback and stages_factory")
     if any(type(value) not in (float, int) or
            not math.isfinite(value) or value <= 0
            for value in record["feedback"].values()):
@@ -284,9 +292,10 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
     core creates no guarded contact controller or camera timestamps.
     """
     if not isinstance(options, RunLiveOptions) or options.robot_config_path is None:
-        raise ValueError("built-in FR3 integration needs --robot-config")
+        raise ValueError("built-in robot integration needs --robot-config")
     if options.enable_robot_motion is not True:
-        raise PermissionError("FR3 integration needs explicit robot-motion opt-in")
+        raise PermissionError("robot integration needs explicit robot-motion opt-in")
+    robot_arm = normalize_robot_arm()
     with timed("startup.robot_config", phase="startup", kind="io"):
         parsed = load_franka_integration_config(options.robot_config_path)
     # Parse/import all static inputs before touching CUDA or a robot daemon.
@@ -331,8 +340,13 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
             sam_load_pool.submit(context.run, load_sam), model)
     core = None
     try:
-        with timed("startup.franka_planner_core", phase="startup"):
-            if hand_force_set_raw is None:
+        with timed("startup.robot_planner_core", phase="startup"):
+            if robot_arm == "xarm":
+                if hand_force_set_raw is not None:
+                    raise ValueError(
+                        "Inspire force settings cannot be used by xArm/Robotiq")
+                core = open_xarm_core(feedback)
+            elif hand_force_set_raw is None:
                 core = open_franka_core(feedback)
             else:
                 core = open_franka_core(
@@ -592,10 +606,10 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
 
             stages["pickup"]["before_pickup"] = ready_before_pickup
         if family == "cylinder" and "task" in stages:
-            # The cylinder stroke uses the same FR3 connection and follower
-            # as AutoDex place, with the demo's configured object speed cap.
-            stages["task"]["insertion_adapter"] = (
-                FrankaForceStopInsertionAdapter(core.executor))
+            adapter_type = (XArmForceStopInsertionAdapter
+                            if robot_arm == "xarm"
+                            else FrankaForceStopInsertionAdapter)
+            stages["task"]["insertion_adapter"] = adapter_type(core.executor)
             if "release_and_clear" not in stages["task"]:
                 release_limits = (stages.get("held_return", {}).get("limits")
                                   or shared.get("limits"))
@@ -684,10 +698,16 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
                    if stage in stages and field not in stages[stage]]
         if monitor is not None and missing:
             binary, limits = monitor
-            adapter = FrankaMeasuredLiftAdapter(
-                executor=core.executor, daemon_binary_path=binary,
-                trace_root=options.run_output_dir / "controller_traces",
-                limits=limits)
+            if robot_arm == "xarm":
+                adapter = XArmMeasuredMotionAdapter(
+                    executor=core.executor, read_state=core.read_state,
+                    trace_root=options.run_output_dir / "controller_traces",
+                    limits=limits)
+            else:
+                adapter = FrankaMeasuredLiftAdapter(
+                    executor=core.executor, daemon_binary_path=binary,
+                    trace_root=options.run_output_dir / "controller_traces",
+                    limits=limits)
             for stage, field in missing:
                 stages[stage][field] = adapter
         with timed("startup.assemble_components", phase="startup"):

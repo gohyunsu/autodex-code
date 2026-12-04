@@ -50,6 +50,12 @@ INSPIRE_LEFT_LINK6_TO_WRIST = np.array([
     [ 0, 0, 0, 1]
 ])
 
+# The commissioned xArm/Robotiq controller publishes link6 as its TCP frame.
+# The bimanual rig currently uses no additional software-side flange offset;
+# replace this matrix together with the URDF mount if a measured adapter is
+# commissioned later.
+XARM_ROBOTIQ_2F85_LINK6_TO_WRIST = np.eye(4, dtype=np.float64)
+
 # ── Floor Charuco board ─────────────────────────────────────────────────────
 # Board 11 centre in the robot-base frame, measured on 2026-09-06 from a
 # single 20-camera capture.  All 54 internal corners were triangulated with

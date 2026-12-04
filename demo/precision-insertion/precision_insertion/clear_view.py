@@ -16,7 +16,7 @@ from typing import Callable
 
 import numpy as np
 
-from autodex.utils.robot_config import FR3_CLEAR_VIEW
+from autodex.utils.robot_config import FR3_CLEAR_VIEW, XARM_CLEAR_VIEW
 
 from .end_effector import end_effector_spec
 from .live_robot_state import LiveRobotState
@@ -44,16 +44,20 @@ class ClearViewForPerception:
     max_hand_error_rad: float = 0.05
 
     def __post_init__(self) -> None:
+        spec = end_effector_spec(getattr(self.executor, "hand_name", None))
+        self._arm_dof = spec.arm_dof
+        self._clear_view = (XARM_CLEAR_VIEW.copy()
+                            if spec.robot_arm == "xarm" else FR3_CLEAR_VIEW.copy())
         if not callable(self.read_state) or not callable(
                 getattr(self.executor, "home", None)):
             raise TypeError("clear view needs Franka home and measured feedback")
-        if (getattr(self.executor, "arm_dof", None) != 7 or
+        if (getattr(self.executor, "arm_dof", None) != spec.arm_dof or
                 end_effector_spec(getattr(
                     self.executor, "hand_name", None)).name not in
                 {"inspire", "franka_gripper", "robotiq_2f85"}):
             raise TypeError(
-                "precision insertion needs the 7-DOF FrankaExecutor; "
-                "AutoDex RealExecutor controls xArm")
+                "precision insertion needs an executor matching the selected "
+                "arm/end-effector contract")
         for value in (
                 self.max_arm_hand_skew_s, self.max_hand_command_error_raw,
                 self.max_arm_velocity_rad_s, self.max_sample_age_s,
@@ -69,8 +73,8 @@ class ClearViewForPerception:
     def verify_state(self, state: LiveRobotState, *, phase: str,
                      require_fresh: bool = True) -> LiveRobotState:
         self._validate_feedback(state, phase=phase, require_fresh=require_fresh)
-        arm_error = float(np.max(np.abs(state.full_q[:7] - FR3_CLEAR_VIEW)))
-        hand_error = float(np.max(np.abs(state.full_q[7:] - self._open_hand_q)))
+        arm_error = float(np.max(np.abs(state.full_q[:self._arm_dof] - self._clear_view)))
+        hand_error = float(np.max(np.abs(state.full_q[self._arm_dof:] - self._open_hand_q)))
         if (arm_error > self.max_arm_error_rad or
                 hand_error > self.max_hand_error_rad):
             raise ValueError(
@@ -95,10 +99,10 @@ class ClearViewForPerception:
                                  require_open: bool) -> LiveRobotState:
         state = self.read_state()
         self._validate_feedback(state, phase=phase)
-        if np.max(np.abs(state.full_q[:7] - expected[:7])) > self.max_arm_error_rad:
+        if np.max(np.abs(state.full_q[:self._arm_dof] - expected[:self._arm_dof])) > self.max_arm_error_rad:
             raise ValueError(f"{phase}: arm missed the release-exit waypoint")
         if (require_open and np.max(np.abs(
-                state.full_q[7:] - self._open_hand_q)) >
+                state.full_q[self._arm_dof:] - self._open_hand_q)) >
                 self.max_hand_error_rad):
             raise ValueError(f"{phase}: end effector is not fully open")
         return state
@@ -110,10 +114,10 @@ class ClearViewForPerception:
         while True:
             state = self.read_state()
             self._validate_feedback(state, phase=phase)
-            if np.max(np.abs(state.full_q[:7] - expected[:7])) > self.max_arm_error_rad:
+            if np.max(np.abs(state.full_q[:self._arm_dof] - expected[:self._arm_dof])) > self.max_arm_error_rad:
                 raise ValueError(f"{phase}: arm missed the release-exit waypoint")
             if np.max(np.abs(
-                    state.full_q[7:] - self._open_hand_q)) <= self.max_hand_error_rad:
+                    state.full_q[self._arm_dof:] - self._open_hand_q)) <= self.max_hand_error_rad:
                 return state
             if time.monotonic() >= deadline:
                 raise ValueError(f"{phase}: end effector did not open")
@@ -127,9 +131,9 @@ class ClearViewForPerception:
         """
         state = self.read_state()
         self._validate_feedback(state, phase="session_start")
-        arm_error = float(np.max(np.abs(state.full_q[:7] - FR3_CLEAR_VIEW)))
+        arm_error = float(np.max(np.abs(state.full_q[:self._arm_dof] - self._clear_view)))
         hand_error = float(np.max(np.abs(
-            state.full_q[7:] - self._open_hand_q)))
+            state.full_q[self._arm_dof:] - self._open_hand_q)))
         # A ZeroDex session is commonly launched after the operator has
         # already parked the open end effector at the configured clear-view
         # pose.  Do not submit a redundant two-point Franka trajectory in
@@ -153,16 +157,16 @@ class ClearViewForPerception:
         """Reuse AutoDex release/reset after an observed *missed* grasp.
 
         AutoDex's reset plans a vertical clearance then a retract to
-        ``FR3_CLEAR_VIEW``. On a miss, its ordinary carried-object pose update
+        ``self._clear_view``. On a miss, its ordinary carried-object pose update
         would put a phantom key at the empty hand and obstruct the lift plan.
         Keep the scene's tabletop key and frozen socket in place. A slip or
         unknown held-key state must not call this path.
         """
         state = self.read_state()
         self._validate_feedback(state, phase="failed_grasp_recovery")
-        if (np.max(np.abs(state.full_q[:7] - FR3_CLEAR_VIEW)) <=
+        if (np.max(np.abs(state.full_q[:self._arm_dof] - self._clear_view)) <=
                 self.max_arm_error_rad and
-                np.max(np.abs(state.full_q[7:] - self._open_hand_q)) <=
+                np.max(np.abs(state.full_q[self._arm_dof:] - self._open_hand_q)) <=
                 self.max_hand_error_rad):
             return state
         if (not getattr(pickup_plan, "success", False) or planner is None or
@@ -207,22 +211,22 @@ class ClearViewForPerception:
             raise TypeError("release/exit needs commissioned motion callbacks")
         if (not np.allclose(release_plan.release_hand_q, self._open_hand_q,
                             atol=1e-8, rtol=0) or
-                not np.allclose(release_plan.retreat_goal_arm_q, FR3_CLEAR_VIEW,
+                not np.allclose(release_plan.retreat_goal_arm_q, self._clear_view,
                                 atol=1e-8, rtol=0)):
             raise ValueError("release plan must fully open and end at clear view")
         up = np.asarray(release_plan.post_release_lift_trajectory, dtype=float)
         retract = np.asarray(release_plan.retract_trajectory, dtype=float)
-        full_dof = 7 + len(self._open_hand_q)
+        full_dof = self._arm_dof + len(self._open_hand_q)
         if (up.ndim != 2 or retract.ndim != 2 or
                 up.shape[1] != full_dof or retract.shape[1] != full_dof or
                 len(up) < 2 or len(retract) < 2 or
                 not np.all(np.isfinite(up)) or
                 not np.all(np.isfinite(retract)) or
                 not np.allclose(up[-1], retract[0], atol=1e-4, rtol=0) or
-                not np.allclose(retract[-1, :7], FR3_CLEAR_VIEW,
+                not np.allclose(retract[-1, :self._arm_dof], self._clear_view,
                                 atol=1e-3, rtol=0) or
-                not np.allclose(up[:, 7:], self._open_hand_q, atol=1e-8, rtol=0) or
-                not np.allclose(retract[:, 7:], self._open_hand_q,
+                not np.allclose(up[:, self._arm_dof:], self._open_hand_q, atol=1e-8, rtol=0) or
+                not np.allclose(retract[:, self._arm_dof:], self._open_hand_q,
                                 atol=1e-8, rtol=0)):
             raise ValueError("release exit is not a continuous open-hand clear-view path")
         self._verify_release_waypoint(up[0], phase="before_release_open",
@@ -272,12 +276,12 @@ class ClearViewForPerception:
 
     def _follow_autodex(self, path: np.ndarray) -> None:
         hand_actions = np.asarray([
-            self.executor._convert(row[7:]) for row in path],
+            self.executor._convert(row[self._arm_dof:]) for row in path],
             dtype=np.float64)
         # Allow the final empty-hand clear-view return its measured endpoint
         # tolerance; all other paths use the stock 0.04 rad L2 follower limit.
-        clear_return = (np.max(np.abs(path[-1, :7] - FR3_CLEAR_VIEW)) <= 1e-3
-                        and np.allclose(path[:, 7:], self._open_hand_q,
+        clear_return = (np.max(np.abs(path[-1, :self._arm_dof] - self._clear_view)) <= 1e-3
+                        and np.allclose(path[:, self._arm_dof:], self._open_hand_q,
                                         atol=1e-8, rtol=0))
         previous = getattr(self.executor, "completion_max_path_error_rad", None)
         if clear_return and previous is not None:
@@ -300,7 +304,7 @@ class ClearViewForPerception:
         """
         descent = np.asarray(path, dtype=float)
         if (descent.ndim != 2 or
-                descent.shape[1] != 7 + len(self._open_hand_q) or
+                descent.shape[1] != self._arm_dof + len(self._open_hand_q) or
                 len(descent) < 2 or not np.all(np.isfinite(descent)) or
                 not callable(getattr(planner, "fk_wrist", None)) or
                 not callable(getattr(self.executor, "_follow", None)) or
@@ -312,7 +316,7 @@ class ClearViewForPerception:
             raise ValueError("support descent has no finite wrist target")
         self._verify_held_endpoint(descent[0], phase="before_support_descent")
         self.executor._follow(
-            descent[:, :7], stop_wrench_z=stop_wrench_z,
+            descent[:, :self._arm_dof], stop_wrench_z=stop_wrench_z,
             slowdown_wrist_target=target)
         actual = np.asarray(self.executor.get_wrist_pose(), dtype=float)
         if (actual.shape != (4, 4) or not np.all(np.isfinite(actual)) or
@@ -345,7 +349,7 @@ class ClearViewForPerception:
             raise ValueError("failed insertion return needs passed held paths and AutoDex executor")
         transfer = np.asarray(held_plan.transfer_trajectory, dtype=float)
         descent = np.asarray(held_plan.descent_trajectory, dtype=float)
-        full_dof = 7 + len(held_plan.held_hand_q)
+        full_dof = self._arm_dof + len(held_plan.held_hand_q)
         if (transfer.ndim != 2 or descent.ndim != 2 or
                 transfer.shape[1] != full_dof or
                 descent.shape[1] != full_dof or
@@ -353,9 +357,9 @@ class ClearViewForPerception:
                 not np.all(np.isfinite(transfer)) or
                 not np.all(np.isfinite(descent)) or
                 not np.allclose(transfer[-1], descent[0], atol=1e-4, rtol=0) or
-                not np.allclose(transfer[:, 7:], held_plan.held_hand_q,
+                not np.allclose(transfer[:, self._arm_dof:], held_plan.held_hand_q,
                                 atol=1e-8, rtol=0) or
-                not np.allclose(descent[:, 7:], held_plan.held_hand_q,
+                not np.allclose(descent[:, self._arm_dof:], held_plan.held_hand_q,
                                 atol=1e-8, rtol=0)):
             raise ValueError("failed insertion held paths are discontinuous")
         if (not isinstance(release_plan, ReposeReleasePreflight) or
@@ -366,8 +370,8 @@ class ClearViewForPerception:
                 release_plan.post_release_lift_trajectory is None or
                 release_plan.retract_trajectory is None or
                 not np.allclose(
-                    np.asarray(release_plan.post_release_lift_trajectory)[0, :7],
-                    descent[-1, :7], atol=1e-4, rtol=0)):
+                    np.asarray(release_plan.post_release_lift_trajectory)[0, :self._arm_dof],
+                    descent[-1, :self._arm_dof], atol=1e-4, rtol=0)):
             raise ValueError("failed insertion return lacks a continuous release/exit plan")
         started = self._verify_held_endpoint(
             transfer[0], phase="withdrawn_held_start")
@@ -403,6 +407,6 @@ class ClearViewForPerception:
         """
         state = self.read_state()
         self._validate_feedback(state, phase=phase)
-        if np.max(np.abs(state.full_q[:7] - expected[:7])) > self.max_arm_error_rad:
+        if np.max(np.abs(state.full_q[:self._arm_dof] - expected[:self._arm_dof])) > self.max_arm_error_rad:
             raise ValueError(f"{phase}: measured arm missed the held waypoint")
         return state

@@ -56,12 +56,14 @@ class LiveRobotState:
         if self.source != "robot_joint_feedback":
             raise ValueError("hand pose is not measured robot feedback")
         end_effector = normalize_end_effector(self.end_effector)
-        hand_dof = end_effector_spec(end_effector).hand_dof
-        q = _finite_vector(self.full_q, 7 + hand_dof,
-                           f"FR3/{end_effector} full qpos")
-        velocity = _finite_vector(self.arm_qvel, 7, "FR3 qvel")
+        spec = end_effector_spec(end_effector)
+        hand_dof = spec.hand_dof
+        q = _finite_vector(self.full_q, spec.arm_dof + hand_dof,
+                           f"{spec.robot_arm}/{end_effector} full qpos")
+        velocity = _finite_vector(
+            self.arm_qvel, spec.arm_dof, f"{spec.robot_arm} qvel")
         if np.max(np.abs(velocity)) > max_arm_velocity_rad_s:
-            raise ValueError("FR3 has not reached a stationary post-lift hold")
+            raise ValueError("robot has not reached a stationary post-lift hold")
         measured = _finite_vector(self.hand_raw_measured, hand_dof,
                                   f"measured {end_effector} qpos")
         commanded = _finite_vector(self.hand_raw_commanded, hand_dof,
@@ -88,7 +90,7 @@ class LiveRobotState:
             if self.gripper_grasping is not None and type(
                     self.gripper_grasping) is not bool:
                 raise ValueError("gripper_grasping must be Boolean when present")
-        if not np.allclose(q[7:], expected_hand, atol=1e-8, rtol=0):
+        if not np.allclose(q[spec.arm_dof:], expected_hand, atol=1e-8, rtol=0):
             if end_effector == "inspire":
                 raise ValueError(
                     "planner hand joints disagree with measured raw motors")
@@ -376,6 +378,83 @@ def read_live_franka_robotiq_state(
     while True:
         try:
             return _read_live_franka_robotiq_state_once(
+                arm=arm, hand=hand,
+                max_arm_hand_skew_s=max_arm_hand_skew_s,
+                max_sample_age_s=max_sample_age_s,
+                max_arm_velocity_rad_s=max_arm_velocity_rad_s)
+        except (FrankaStateUnavailable, FeedbackTimeAlignmentUnavailable):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+
+
+def _read_live_xarm_robotiq_state_once(
+    *, arm, hand, max_arm_hand_skew_s: float, max_sample_age_s: float,
+    max_arm_velocity_rad_s: float,
+) -> LiveRobotState:
+    """Pair xArm joint feedback with the Capture4 Robotiq status stream."""
+    try:
+        hand_data = hand.get_data()
+    except TimeoutError as exc:
+        raise FeedbackTimeAlignmentUnavailable(
+            "Robotiq state stream is temporarily unavailable") from exc
+    if not isinstance(hand_data, dict):
+        raise FeedbackTimeAlignmentUnavailable("Robotiq feedback is unavailable")
+    try:
+        lock = getattr(arm, "lock", None)
+        if lock is None:
+            status, joint_state = arm.arm.get_joint_states(is_radian=True)
+        else:
+            with lock:
+                status, joint_state = arm.arm.get_joint_states(is_radian=True)
+    except Exception as exc:
+        raise FrankaStateUnavailable(
+            "xArm joint feedback is unavailable") from exc
+    if status != 0 or not isinstance(joint_state, (tuple, list)):
+        raise FrankaStateUnavailable("xArm joint feedback is unavailable")
+    arm_time = time.time()
+    hand_time = float(hand_data.get("time", float("nan")))
+    if (not math.isfinite(hand_time) or hand_time <= 0 or
+            abs(arm_time - hand_time) > max_arm_hand_skew_s or
+            arm_time - hand_time > max_sample_age_s):
+        raise FeedbackTimeAlignmentUnavailable(
+            "xArm/Robotiq feedback is stale or not time-aligned")
+    arm_q = _finite_vector(joint_state[0][:6], 6, "xArm qpos")
+    arm_qvel = _finite_vector(joint_state[1][:6], 6, "xArm qvel")
+    measured = _finite_vector(
+        hand_data.get("qpos"), 1, "Robotiq measured qpos")
+    commanded = _finite_vector(
+        hand_data.get("action"), 1, "Robotiq requested qpos")
+    error = float(np.max(np.abs(measured - commanded)))
+    result = LiveRobotState(
+        full_q=np.concatenate([arm_q, measured]), arm_qvel=arm_qvel,
+        sample_timestamp_s=(arm_time + hand_time) / 2.0,
+        arm_timestamp_s=arm_time, arm_robot_uptime_s=arm_time,
+        hand_timestamp_s=hand_time, hand_raw_measured=measured,
+        hand_raw_commanded=commanded, max_hand_command_error_raw=error,
+        # Guarded xArm insertion reads motor-torque residuals directly.  This
+        # state field is kept finite for the shared snapshot schema and is not
+        # presented as a force/torque sensor measurement.
+        wrench=np.zeros(6, dtype=np.float64),
+        end_effector="robotiq_2f85",
+        gripper_grasping=int(hand_data.get("object_state", 0)) == 2,
+    )
+    result.validate(
+        max_arm_hand_skew_s=max_arm_hand_skew_s,
+        max_hand_command_error_raw=1.0,
+        max_arm_velocity_rad_s=max_arm_velocity_rad_s)
+    return result
+
+
+def read_live_xarm_robotiq_state(
+    *, arm, hand, max_arm_hand_skew_s: float, max_sample_age_s: float,
+    max_arm_velocity_rad_s: float, max_feedback_wait_s: float = 5.0,
+) -> LiveRobotState:
+    """Wait for one fresh, paired xArm/Robotiq state."""
+    deadline = time.monotonic() + float(max_feedback_wait_s)
+    while True:
+        try:
+            return _read_live_xarm_robotiq_state_once(
                 arm=arm, hand=hand,
                 max_arm_hand_skew_s=max_arm_hand_skew_s,
                 max_sample_age_s=max_sample_age_s,

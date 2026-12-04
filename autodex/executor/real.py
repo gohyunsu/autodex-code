@@ -34,6 +34,7 @@ from autodex.utils.robot_config import (
     XARM_INIT, XARM_INSPIRE_INIT, XARM_CLEAR_VIEW, XARM_INSPIRE_CLEAR_VIEW,
     ALLEGRO_INIT, ALLEGRO_LINK6_TO_WRIST,
     INSPIRE_INIT, INSPIRE_LINK6_TO_WRIST, INSPIRE_LEFT_LINK6_TO_WRIST,
+    XARM_ROBOTIQ_2F85_LINK6_TO_WRIST,
 )
 
 if TYPE_CHECKING:
@@ -131,6 +132,15 @@ def _convert_inspire(hand_pose: np.ndarray) -> np.ndarray:
         action[:, 5] = np.clip(action_float[:, 0], 0, 1000)
     return action
 
+def _convert_robotiq(hand_pose: np.ndarray) -> np.ndarray:
+    """Keep the one independent Robotiq knuckle joint in planner units."""
+    value = np.asarray(hand_pose, dtype=np.float64)
+    if value.ndim not in (1, 2) or value.shape[-1] != 1:
+        raise ValueError("Robotiq command needs one independent joint")
+    if not np.isfinite(value).all():
+        raise ValueError("Robotiq command must be finite")
+    return np.clip(value, 0.0, 0.8)
+
 HAND_CONFIG = {
     "allegro": {
         "init": ALLEGRO_INIT,
@@ -152,6 +162,13 @@ HAND_CONFIG = {
         "convert": _convert_inspire,
         "xarm_init": XARM_INSPIRE_INIT,
         "xarm_clear_view": XARM_INSPIRE_CLEAR_VIEW,
+    },
+    "robotiq_2f85": {
+        "init": np.asarray([0.0], dtype=np.float64),
+        "link6_to_wrist": XARM_ROBOTIQ_2F85_LINK6_TO_WRIST,
+        "convert": _convert_robotiq,
+        "xarm_init": XARM_INIT,
+        "xarm_clear_view": XARM_CLEAR_VIEW,
     },
 }
 
@@ -316,11 +333,14 @@ class RealExecutor:
         slowdown_near_m: float = XARM_APPROACH_SLOWDOWN_NEAR_M,
         command_smoothing: float = XARM_COMMAND_SMOOTHING,
         continuous_playback: bool = XARM_CONTINUOUS_PLAYBACK,
+        arm_controller: Optional[Any] = None,
+        hand_controller: Optional[Any] = None,
     ):
         if hand_name not in HAND_CONFIG:
             raise ValueError(f"Unknown hand: {hand_name}. Choose from {list(HAND_CONFIG)}")
         self.dt = dt
         self.squeeze_level = squeeze_level
+        self.arm_name = arm_name
         self.hand_name = hand_name
         if not np.isfinite(base_speed_scale) or base_speed_scale <= 0.0:
             raise ValueError("base_speed_scale must be finite and > 0")
@@ -372,9 +392,12 @@ class RealExecutor:
         # low-level motion details inside this adapter.
         self.arm_dof = 6
 
-        from paradex.io.robot_controller import get_arm, get_hand
-        self.arm = get_arm(arm_name)
-        self.hand = get_hand(hand_name)
+        if arm_controller is None or hand_controller is None:
+            from paradex.io.robot_controller import get_arm, get_hand
+        self.arm = (get_arm(arm_name) if arm_controller is None
+                    else arm_controller)
+        self.hand = (get_hand(hand_name) if hand_controller is None
+                     else hand_controller)
 
         # Disable xArm's internal collision sensitivity once for the whole
         # session. Otherwise the firmware can self-stop on small torque
@@ -620,6 +643,13 @@ class RealExecutor:
         The deployed hand APIs do not expose a calibrated planner-qpos encoder
         for every hand, so this has explicit ``commanded_nominal`` provenance.
         """
+        if self.hand_name == "robotiq_2f85":
+            data = self.hand.get_data()
+            measured = np.asarray(data.get("qpos"), dtype=np.float64).reshape(-1)
+            if measured.shape != (1,) or not np.isfinite(measured).all():
+                raise RuntimeError("Robotiq returned an invalid planner joint")
+            self._last_hand_qpos = measured.copy()
+            return measured, "measured_robotiq_position"
         return (np.asarray(self._last_hand_qpos, dtype=np.float64).copy(),
                 "commanded_nominal")
 
@@ -645,6 +675,19 @@ class RealExecutor:
         rotation = float(Rotation.from_matrix(
             actual[:3, :3].T @ target[:3, :3]).magnitude())
         return position, rotation
+
+    def stop_and_acknowledge(self) -> dict:
+        """Latch the xArm target to measured pose and record fresh feedback."""
+        self.arm.hold()
+        state = self.arm.get_data()
+        velocity = np.asarray(state.get("qvel", []), dtype=np.float64)
+        if velocity.shape != (self.arm_dof,) or not np.isfinite(velocity).all():
+            return {"acknowledged": False, "reason": "xarm_feedback_unavailable"}
+        return {
+            "acknowledged": True,
+            "source": "xarm_hold_and_measured_feedback",
+            "max_joint_velocity_rad_s": float(np.max(np.abs(velocity))),
+        }
 
     def follow_joint_trajectory(self, traj: np.ndarray,
                                 hand_traj: Optional[np.ndarray] = None) -> None:
@@ -1983,11 +2026,26 @@ class RealExecutor:
                 "mode": "cartesian_admittance",
                 "timing_s": finish_place_timing(place_timing, place_started)}
 
-    def release(self, plan_result: PlanResult, slow_factor: float = 1.0):
-        """Release object while leaving the arm at its current raised pose.
+    def release(self, plan_result: PlanResult | None = None,
+                slow_factor: float = 1.0, *, open_to_init: bool = False):
+        """Open the selected hand without changing the arm pose.
 
-        slow_factor > 1.0 stretches the open ramp (e.g. 4.0 → 2s instead of 0.5s).
+        The historical path reverses a pickup grasp to its pregrasp. The
+        shared precision path requests open_to_init after insertion; use the
+        same hand adapter and leave the arm untouched.
         """
+        if plan_result is None:
+            if not open_to_init:
+                raise ValueError("release without a plan requires open_to_init")
+            start, _ = self.get_hand_qpos()
+            goal = np.asarray(self._hand_init, dtype=np.float64)
+            for alpha in np.linspace(0.0, 1.0, 21)[1:]:
+                planner_q = (1.0 - alpha) * start + alpha * goal
+                self._move_hand(self._convert(planner_q))
+            self._last_hand_qpos = goal.copy()
+            self._last_hand_action = self._convert(goal)
+            self._holding_object = False
+            return
         if not plan_result.success:
             return
 

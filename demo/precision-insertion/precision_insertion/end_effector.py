@@ -24,6 +24,8 @@ class EndEffectorSpec:
     hand_dof: int
     open_q: np.ndarray
     feedback_units: str
+    robot_arm: str = "franka"
+    arm_dof: int = 7
 
     @property
     def is_parallel_gripper(self) -> bool:
@@ -31,7 +33,7 @@ class EndEffectorSpec:
 
     @property
     def full_dof(self) -> int:
-        return 7 + self.hand_dof
+        return self.arm_dof + self.hand_dof
 
 
 _SPECS = {
@@ -76,16 +78,34 @@ def normalize_end_effector(name: str | None) -> str:
             "robotiq_2f85")
     return value
 
+def normalize_robot_arm(name: str | None = None) -> str:
+    value = (name or os.environ.get("PRECISION_ROBOT_ARM") or "franka")
+    value = value.strip().lower().replace("-", "_")
+    aliases = {"fr3": "franka", "panda": "franka", "xarm6": "xarm"}
+    value = aliases.get(value, value)
+    if value not in {"franka", "xarm"}:
+        raise ValueError("PRECISION_ROBOT_ARM must be franka or xarm")
+    return value
+
+
 
 def end_effector_spec(name: str | None = None) -> EndEffectorSpec:
     selected = normalize_end_effector(
         os.environ.get("PRECISION_END_EFFECTOR") if name is None else name)
     spec = _SPECS[selected]
     # Return independent arrays even though the dataclass itself is frozen.
+    robot_arm = normalize_robot_arm()
+    if robot_arm == "xarm" and spec.name != "robotiq_2f85":
+        raise ValueError(
+            "the precision xArm mode currently supports robotiq_2f85 only")
+    planner_hand = ("xarm_robotiq_2f85"
+                    if robot_arm == "xarm" else spec.planner_hand)
+    arm_dof = 6 if robot_arm == "xarm" else 7
     return EndEffectorSpec(
-        name=spec.name, planner_hand=spec.planner_hand,
+        name=spec.name, planner_hand=planner_hand,
         asset_namespace=spec.asset_namespace, hand_dof=spec.hand_dof,
-        open_q=spec.open_q.copy(), feedback_units=spec.feedback_units)
+        open_q=spec.open_q.copy(), feedback_units=spec.feedback_units,
+        robot_arm=robot_arm, arm_dof=arm_dof)
 
 
 def planner_end_effector_spec(planner) -> EndEffectorSpec:
@@ -95,6 +115,7 @@ def planner_end_effector_spec(planner) -> EndEffectorSpec:
         "fr3_inspire": "inspire",
         "fr3_gripper": "franka_gripper",
         "fr3_robotiq_2f85": "robotiq_2f85",
+        "xarm_robotiq_2f85": "robotiq_2f85",
     }.get(planner_hand)
     if name is None:
         # Older planner test doubles and archived adapters predate the explicit
@@ -113,17 +134,21 @@ def planner_end_effector_spec(planner) -> EndEffectorSpec:
     }[spec.name]
     ee_link = getattr(planner, "_robot_cfg", {}).get(
         "kinematics", {}).get("ee_link")
-    if getattr(planner, "_n_arm", None) != 7 or ee_link != expected_link:
+    if (getattr(planner, "_n_arm", None) != spec.arm_dof or
+            ee_link != expected_link):
         raise ValueError(
             f"precision planner needs the {expected_link} planner contract "
-            f"for FR3/{spec.name}")
+            f"for {spec.robot_arm}/{spec.name}")
     return spec
 
 
 def full_dof_end_effector_spec(full_dof: int) -> EndEffectorSpec:
     """Infer the saved end-effector contract from a full joint-vector width."""
-    matches = [spec for spec in _SPECS.values()
-               if spec.full_dof == int(full_dof)]
+    if normalize_robot_arm() == "xarm":
+        matches = [end_effector_spec("robotiq_2f85")]
+    else:
+        matches = [end_effector_spec(name) for name in _SPECS]
+    matches = [spec for spec in matches if spec.full_dof == int(full_dof)]
     if len(matches) != 1:
         raise ValueError(f"unsupported precision full DoF: {full_dof}")
     return end_effector_spec(matches[0].name)

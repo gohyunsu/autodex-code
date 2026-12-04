@@ -1,4 +1,4 @@
-"""Construct offline FR3 planners with the demo's selected mount geometry."""
+"""Construct precision planners with the selected arm/mount geometry."""
 
 from __future__ import annotations
 
@@ -17,10 +17,10 @@ _CUROBO_CONTENT = (
 def selected_fr3_planner_config_options(
     spec: EndEffectorSpec | None = None,
 ) -> dict[str, object]:
-    """Bind FR3 planner YAML, spheres and meshes to this checkout.
+    """Bind the selected arm and end-effector planner assets to this checkout.
 
     The original AutoDex planner defaults intentionally remain rooted at
-    ``~/shared_data/AutoDex``.  ZeroDex is a separate checkout/runtime, so an
+    ``~/shared_data/AutoDex``. ZeroDex is a separate checkout/runtime, so an
     explicit planner construction must not silently fall back to that tree.
     """
     selected = end_effector_spec() if spec is None else spec
@@ -31,7 +31,13 @@ def selected_fr3_planner_config_options(
         "robotiq_2f85": (
             "fr3_robotiq_2f85.yml", "robotiq_2f85_floating.yml"),
     }
-    robot_name, hand_name = names[selected.name]
+    if selected.robot_arm == "xarm":
+        if selected.name != "robotiq_2f85":
+            raise ValueError("xArm precision planning requires Robotiq 2F-85")
+        robot_name, hand_name = (
+            "xarm_robotiq_2f85.yml", "robotiq_2f85_floating.yml")
+    else:
+        robot_name, hand_name = names[selected.name]
     config_root = _CUROBO_CONTENT / "configs" / "robot"
     return {
         "robot_cfg_path": str(config_root / robot_name),

@@ -22,6 +22,10 @@ _CURRENT_FR3_ROBOTIQ_URDF = (
     Path(__file__).resolve().parents[3] / "autodex" / "planner" / "src" /
     "curobo" / "content" / "assets" / "robot" /
     "fr3_robotiq_2f85_description" / "fr3_robotiq_2f85.urdf")
+_CURRENT_XARM_ROBOTIQ_URDF = (
+    Path(__file__).resolve().parents[3] / "autodex" / "planner" / "src" /
+    "curobo" / "content" / "assets" / "robot" /
+    "xarm_robotiq_2f85_description" / "xarm_robotiq_2f85.urdf")
 
 
 def selected_fr3_inspire_urdf() -> Path:
@@ -36,6 +40,10 @@ def selected_robot_urdf() -> Path:
     if spec.name == "inspire":
         return selected_fr3_inspire_urdf()
     if spec.name == "robotiq_2f85":
+        if spec.robot_arm == "xarm":
+            override = os.environ.get("PRECISION_XARM_ROBOTIQ_URDF")
+            return (Path(override).expanduser().resolve()
+                    if override else _CURRENT_XARM_ROBOTIQ_URDF)
         override = os.environ.get("PRECISION_FR3_ROBOTIQ_URDF")
         return (Path(override).expanduser().resolve()
                 if override else _CURRENT_FR3_ROBOTIQ_URDF)

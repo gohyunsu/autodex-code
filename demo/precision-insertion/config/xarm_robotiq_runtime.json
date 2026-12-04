@@ -1,0 +1,38 @@
+{
+  "feedback": {
+    "max_arm_hand_skew_s": 0.1,
+    "max_arm_update_wait_s": 0.2,
+    "max_arm_velocity_rad_s": 0.05,
+    "max_hand_command_error_raw": 30.0,
+    "max_sample_age_s": 1.0
+  },
+  "held_motion_monitor": {
+    "daemon_binary_path": "/home/hyunsu/paradex_jisoo/paradex/paradex/io/robot_controller/xarm_controller.py",
+    "max_state_gap_s": 0.5,
+    "minimum_samples": 3
+  },
+  "sampling": {
+    "max_arm_hold_drift_rad": 0.01,
+    "max_bracket_span_s": 10.0,
+    "max_hand_hold_drift_raw": 30.0,
+    "max_key_state_skew_s": 5.0,
+    "max_samples": 16384,
+    "max_sampling_arm_velocity_rad_s": 2.0,
+    "max_sampling_hand_command_error_raw": 200.0,
+    "period_s": 0.01,
+    "warmup_timeout_s": 2.0
+  },
+  "schema": "precision_insertion_robot_integration_v1",
+  "stages_factory": "robot_pc_stages:configure",
+  "vlm": {
+    "capture_timeout_s": 10.0,
+    "classification_image_size": [
+      384,
+      288
+    ],
+    "max_new_tokens": 128,
+    "mode": "local",
+    "model_id": null,
+    "require_native_pixels": true
+  }
+}
