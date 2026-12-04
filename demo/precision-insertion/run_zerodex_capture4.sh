@@ -73,7 +73,9 @@ if [[ -n ${PRECISION_CANDIDATE_POLICY_PROFILE:-} ]]; then
   source "$precision_candidate_policy"
   unset precision_candidate_policy
 fi
-if [[ ${PRECISION_END_EFFECTOR:-inspire} == franka_gripper ]]; then
+if [[ ${PRECISION_ROBOT_ARM:-franka} == xarm ]]; then
+  precision_default_catalog="$PRECISION_STAGE_ROOT/recipient_gap${PRECISION_GAP_MM}_endpoint_catalog_xarm_robotiq_2f85.json"
+elif [[ ${PRECISION_END_EFFECTOR:-inspire} == franka_gripper ]]; then
   precision_default_catalog="$PRECISION_STAGE_ROOT/recipient_gap${PRECISION_GAP_MM}_endpoint_catalog_franka_gripper.json"
 elif [[ ${PRECISION_END_EFFECTOR:-inspire} == robotiq_2f85 ]]; then
   precision_default_catalog="$PRECISION_STAGE_ROOT/recipient_gap${PRECISION_GAP_MM}_endpoint_catalog_robotiq_2f85.json"
@@ -126,7 +128,7 @@ if [[ ${1:-} == --run || ${1:-} == --plan-only ]]; then
   # The profile-specific factory verifies that a local ParaDex daemon targets
   # the ZeroDex FR3 before the AutoDex executor can send any setup commands.
   # --plan-only still moves the robot to clear view and observes the key.
-  export PRECISION_INTEGRATION_FACTORY=precision_insertion.zerodex_franka_integration:factory
+  export PRECISION_INTEGRATION_FACTORY=${PRECISION_INTEGRATION_FACTORY:-precision_insertion.zerodex_franka_integration:factory}
   # Keep the full-resolution selected view on capture4's local SSD while the
   # pipeline runs. NAS transfer is a separate post-run command.
   exec "$PRECISION_PLANNER_PY" "$SCRIPT_DIR/run_zerodex_recorded.py" "$1"

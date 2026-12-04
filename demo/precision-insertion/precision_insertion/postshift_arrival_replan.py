@@ -20,6 +20,7 @@ import numpy as np
 from .assets import AssetPaths
 from .config import TaskMode
 from .endpoint import _load_mesh, screen_grasp_endpoint
+from .end_effector import full_dof_end_effector_spec
 from .geometry import validate_se3
 from .grounded_lateral import GroundedLateralPreflight
 from .postshift_arrival_checkpoint import (
@@ -222,7 +223,9 @@ def plan_postshift_arrival_axial(
         minimum_hand_clearance_m=trial.limits.minimum_hand_clearance_m,
         T_key_hand_override=hypothesis.T_key_hand,
         hand_poses_override={"measured_arrival":
-                             arrival.joint_sample.full_q[7:]},
+                             arrival.joint_sample.full_q[
+                             full_dof_end_effector_spec(len(
+                                 arrival.joint_sample.full_q)).arm_dof:]},
         override_source=("fresh_arrival_tip_axis_bounded_yaw_prior" if
                          mode.family == "square" else
                          "fresh_arrival_tip_axis_physical_medoid_yaw_gauge" if
@@ -249,7 +252,9 @@ def plan_postshift_arrival_axial(
         planner=planner, trial_scene=trial.trial_scene,
         shared_root=root, calibration=calibration, targets=targets,
         start_q=arrival.joint_sample.full_q,
-        held_hand_q=arrival.joint_sample.full_q[7:],
+        held_hand_q=arrival.joint_sample.full_q[
+                             full_dof_end_effector_spec(len(
+                                 arrival.joint_sample.full_q)).arm_dof:],
         held_hand_source="measured", limits=trial.limits,
         axial_waypoint_step_m=trial.axial_waypoint_step_m,
         start_at_preinsert=True)
@@ -405,7 +410,9 @@ def verify_postshift_arrival_replan(
             raise ValueError("arrival archive must contain only axial path")
         axial = _path(data["axial"], "saved arrival axial",
                       arrival.joint_sample.full_q,
-                      arrival.joint_sample.full_q[7:])
+                      arrival.joint_sample.full_q[
+                             full_dof_end_effector_spec(len(
+                                 arrival.joint_sample.full_q)).arm_dof:])
     if (not np.array_equal(axial, planning.axial_trajectory) or
             planning.transfer_trajectory is None or
             not np.array_equal(planning.transfer_trajectory[0],

@@ -29,6 +29,7 @@ from .session_runner import SessionRunner
 from .stock_daemon_identity import verify_stock_daemon_identity
 from .franka_measured_lift import FrankaMeasuredLiftAdapter
 
+from .xarm_execution_adapters import XArmMeasuredMotionAdapter
 
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -114,6 +115,9 @@ def _verify_noncontact_controller(
         return verify_stock_daemon_identity(
             adapter=adapter,
             max_command_age_s=limits.max_watchdog_command_age_s)
+    if type(adapter) is XArmMeasuredMotionAdapter:
+        return {"source": "first_party_xarm_executor",
+                "controller": "xarm_sdk_servo_with_measured_feedback"}
     if commissioning_record_path is None:
         raise ValueError("external held-motion adapter needs a reviewed watchdog record")
     return _verify_controller_commissioning(
@@ -181,7 +185,7 @@ def execute_bound_measured_lift(
     if (lift.ndim != 2 or lift.shape[1] != spec.full_dof or len(lift) < 2 or
             not np.all(np.isfinite(lift)) or
             not np.array_equal(lift, chain.planning.lift_trajectory) or
-            not np.allclose(lift[:, 7:], lift[0, 7:], atol=1e-8, rtol=0)):
+            not np.allclose(lift[:, spec.arm_dof:], lift[0, spec.arm_dof:], atol=1e-8, rtol=0)):
         raise ValueError(
             f"saved measured lift does not hold the {spec.name} grasp")
     # Refresh only after the immutable measured-chain report and trajectory
@@ -200,7 +204,7 @@ def execute_bound_measured_lift(
     now = _wall_time()
     start_age_s = now - command_pre_state.sample_timestamp_s
     start_joint_error_rad = float(np.max(np.abs(
-        command_pre_state.full_q[:7] - lift[0, :7])))
+        command_pre_state.full_q[:spec.arm_dof] - lift[0, :spec.arm_dof])))
     # The measured-chain and execution samples each combine independently
     # timestamped arm and hand packets.  Their midpoint timestamps may be
     # ordered differently by a few milliseconds even when the later read is
@@ -279,7 +283,7 @@ def execute_bound_measured_lift(
         now = _wall_time()
         end_age_s = now - post.sample_timestamp_s
         end_joint_error_rad = float(np.max(np.abs(
-            post.full_q[:7] - lift[-1, :7])))
+            post.full_q[:spec.arm_dof] - lift[-1, :spec.arm_dof])))
         # The first-party follower already checked a stopped FR3 endpoint
         # against its own 0.04 rad L2 tolerance. Rechecking it here with a
         # separate threshold can reject a completed move after the hand has
@@ -287,7 +291,7 @@ def execute_bound_measured_lift(
         if (post.sample_timestamp_s < begun or
                 end_age_s < -limits.max_arm_hand_skew_s or
                 end_age_s > limits.max_end_state_age_s or
-                (type(adapter) is not FrankaMeasuredLiftAdapter and
+                (type(adapter) not in (FrankaMeasuredLiftAdapter, XArmMeasuredMotionAdapter) and
                  end_joint_error_rad >
                  limits.max_end_joint_error_rad)):
             raise RuntimeError(

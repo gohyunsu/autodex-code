@@ -56,11 +56,14 @@ def _write_new(path: Path, value: dict) -> None:
         stream.write("\n")
 
 
-def _path(value, name: str) -> np.ndarray:
+def _path(value, name: str, full_dof: int | None = None) -> np.ndarray:
+    if full_dof is None:
+        from precision_insertion.end_effector import end_effector_spec
+        full_dof = end_effector_spec().full_dof
     result = np.asarray(value, dtype=np.float64)
-    if (result.ndim != 2 or result.shape[1] != 8 or len(result) < 2 or
+    if (result.ndim != 2 or result.shape[1] != full_dof or len(result) < 2 or
             not np.isfinite(result).all()):
-        raise ValueError(f"{name} is not a finite FR3/Robotiq path")
+        raise ValueError(f"{name} is not a finite full-DOF path")
     return result.copy()
 
 
@@ -77,11 +80,12 @@ def _candidate_report(pickup) -> dict:
 
 
 def _context(attempt: Path):
-    from autodex.utils.robot_config import FR3_CLEAR_VIEW
+    from autodex.utils.robot_config import FR3_CLEAR_VIEW, XARM_CLEAR_VIEW
     from autodex.utils.conversion import cart2se3, se32cart
     from precision_insertion.assets import AssetPaths
     from precision_insertion.calibration import load_session_calibration
     from precision_insertion.config import select_mode
+    from precision_insertion.end_effector import end_effector_spec
     from precision_insertion.geometry import validate_se3
     from precision_insertion.path_audit import PathAuditLimits
     from precision_insertion.socket_release import verify_socket_release_plan
@@ -90,8 +94,9 @@ def _context(attempt: Path):
     )
     from recover_successful_insertion import _assemble
 
+    spec = end_effector_spec()
     robot_config = os.environ.get("PRECISION_ROBOT_CONFIG")
-    if robot_config:
+    if robot_config and spec.robot_arm == "franka":
         FR3_CLEAR_VIEW[:] = load_zerodex_clear_view(Path(robot_config))
     result = json.loads((attempt / "result.json").read_text(encoding="utf-8"))
     if result.get("success") is not True:
@@ -157,6 +162,7 @@ def _context(attempt: Path):
     limits.validate()
     return {
         "result": result, "mode": mode, "shared_root": shared_root,
+        "spec": spec,
         "calibration": calibration, "calibration_path": calibration_path,
         "preflight_report_path": preflight_report_path,
         "release_path": release_path, "geometry_path": geometry_path,
@@ -198,7 +204,7 @@ def _plan(
             requested_drop_clearance <= 0):
         raise ValueError("drop bottom clearance must be positive and finite")
     ctx = _context(attempt)
-    spec = end_effector_spec("robotiq_2f85")
+    spec = ctx["spec"]
     # The standalone recovery command owns an offline planner.  The live
     # pipeline passes its already-warmed session planner here instead, so a
     # successful insertion does not pay for a second CUDA/planner startup.
@@ -208,9 +214,12 @@ def _plan(
             use_cuda_graph=False)
     install_curobo_planner_compat()
     support_normal, _ = session_support_plane_robot(ctx["calibration"])
+    arm_dof = spec.arm_dof
     start = ctx["start"].copy()
-    start[7:] = spec.open_q
-    FR3_CLEAR_VIEW[:] = start[:7]
+    start[arm_dof:] = spec.open_q
+    clear_view = start[:arm_dof].copy()
+    if spec.robot_arm == "franka":
+        FR3_CLEAR_VIEW[:] = clear_view
     attempts = []
     selected = None
 
@@ -244,7 +253,7 @@ def _plan(
                 continue
 
             grasp_start = _path(pickup.traj, "radial pickup approach")[-1]
-            grasp_start[7:] = analytic.grasp_q
+            grasp_start[arm_dof:] = analytic.grasp_q
             wrist_start = validate_se3(
                 planner.fk_wrist(grasp_start), name="seated extraction wrist")
             wrist_end = wrist_start.copy()
@@ -348,7 +357,7 @@ def _plan(
                 continue
 
             open_start = held_transfer[-1].copy()
-            open_start[7:] = spec.open_q
+            open_start[arm_dof:] = spec.open_q
             open_wrist = validate_se3(
                 planner.fk_wrist(open_start), name="opened drop wrist")
             high_wrist = open_wrist.copy()
@@ -365,8 +374,8 @@ def _plan(
             post_release_lift = _path(
                 exit_result.trajectory, "post-release lift")
             open_retract = planner.plan_js_to_init(
-                fixed_scene, post_release_lift[-1, :7],
-                start_hand_qpos=spec.open_q, goal_arm_qpos=start[:7])
+                fixed_scene, post_release_lift[-1, :arm_dof],
+                start_hand_qpos=spec.open_q, goal_arm_qpos=clear_view)
             if open_retract is None:
                 row["status"] = "open_retract_failed"
                 continue

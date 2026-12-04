@@ -24,7 +24,7 @@ import copy
 
 import numpy as np
 
-from autodex.utils.robot_config import FR3_CLEAR_VIEW
+from autodex.utils.robot_config import FR3_CLEAR_VIEW, XARM_CLEAR_VIEW
 from autodex.utils.conversion import se32cart
 
 from .assets import AssetPaths
@@ -151,7 +151,8 @@ def plan_successful_key_extraction(
             "open hand has no socket-axis path to the CAD seated regrasp pose")
     approach_verification_to_seated = _finite_path(
         seated_query.trajectory, "open seated-key approach", spec.full_dof)
-    approach_verification_to_seated[:, 7:] = spec.open_q
+    arm_dof = spec.arm_dof
+    approach_verification_to_seated[:, arm_dof:] = spec.open_q
     if not np.allclose(approach_verification_to_seated[0], verification_open,
                        atol=1e-4, rtol=0):
         raise ValueError("seated-key approach does not join verification depth")
@@ -168,13 +169,14 @@ def plan_successful_key_extraction(
     if not seated_approach_check["all_feasible"]:
         raise ValueError("open hand intersects the seated key/socket approach")
 
-    held_q = axial[-1, 7:].copy()
+    held_q = axial[-1, arm_dof:].copy()
     closing = np.repeat(
         approach_verification_to_seated[-1][None], len(opening), axis=0)
     for index, fraction in enumerate(np.linspace(0., 1., len(closing))):
-        closing[index, 7:] = (1. - fraction) * spec.open_q + fraction * held_q
+        closing[index, arm_dof:] = (
+            (1. - fraction) * spec.open_q + fraction * held_q)
     held_seated_withdrawal = approach_verification_to_seated[::-1].copy()
-    held_seated_withdrawal[:, 7:] = held_q
+    held_seated_withdrawal[:, arm_dof:] = held_q
     held_axial_withdrawal = axial[::-1].copy()
     if (not np.allclose(approach_clear_to_preinsert[-1],
                         approach_preinsert_to_depth[0], atol=1e-8, rtol=0) or
@@ -223,9 +225,10 @@ def plan_successful_key_extraction(
         spec.full_dof)
     if (not np.allclose(held_axial_withdrawal[-1], held_return[0],
                         atol=1e-8, rtol=0) or
-            not np.allclose(held_return[-1, :7], open_retract[0, :7],
+            not np.allclose(held_return[-1, :arm_dof], open_retract[0, :arm_dof],
                             atol=1e-4, rtol=0) or
-            not np.allclose(open_retract[-1, :7], FR3_CLEAR_VIEW,
+            not np.allclose(open_retract[-1, :arm_dof],
+                            XARM_CLEAR_VIEW if spec.robot_arm == "xarm" else FR3_CLEAR_VIEW,
                             atol=1e-3, rtol=0)):
         raise ValueError("held extraction return does not join the release route")
 
@@ -343,11 +346,11 @@ def verify_successful_key_extraction_plan(
             not np.allclose(paths["held_axial_withdrawal"][-1],
                             paths["held_return_to_table"][0],
                             atol=1e-8, rtol=0) or
-            not np.allclose(paths["held_return_to_table"][-1, :7],
-                            paths["open_retract_to_clear"][0, :7],
+            not np.allclose(paths["held_return_to_table"][-1, :spec.arm_dof],
+                            paths["open_retract_to_clear"][0, :spec.arm_dof],
                             atol=1e-4, rtol=0) or
-            not np.allclose(paths["open_retract_to_clear"][-1, :7],
-                            FR3_CLEAR_VIEW, atol=1e-3, rtol=0)):
+            not np.allclose(paths["open_retract_to_clear"][-1, :spec.arm_dof],
+                            XARM_CLEAR_VIEW if spec.robot_arm == "xarm" else FR3_CLEAR_VIEW, atol=1e-3, rtol=0)):
         raise ValueError("successful-key extraction path joins changed")
     return report, paths
 
@@ -452,15 +455,17 @@ class StockSuccessfulKeyExtraction:
                 command = np.asarray(paths[name], dtype=np.float64).copy()
                 if reverse:
                     command = command[::-1].copy()
+                arm_dof = int(getattr(
+                    self.executor, "arm_dof", command.shape[1] - 1))
                 if hand_q is not None:
-                    command[:, 7] = float(hand_q)
+                    command[:, arm_dof] = float(hand_q)
                 hand = np.asarray([
-                    self.executor._convert(row[7:]) for row in command])
+                    self.executor._convert(row[arm_dof:]) for row in command])
                 # Empty-hand moves run at the normal stock rate.  Held moves
                 # inherit the configured object cap (0.8 in the current rig)
                 # from CompletionCheckedFrankaExecutor.
                 self.executor._follow(
-                    command[:, :7], hand_traj=hand, speed=speed)
+                    command[:, :arm_dof], hand_traj=hand, speed=speed)
 
             phase = "pickup_exposed_key"
             with timed("trial.extraction.pickup_exposed_key", phase="trial",

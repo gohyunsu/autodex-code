@@ -23,6 +23,7 @@ from .lift_execution import (
     LiftExecutionLimits as PostShiftTransferLimits,
     _verify_controller_commissioning, _write_new,
 )
+from .end_effector import full_dof_end_effector_spec
 from .live_robot_state import LiveRobotState
 from .pickup_execution import _reject_known_stock_follower
 from .postshift_checkpoint import PostShiftCheckpoint
@@ -115,8 +116,9 @@ def execute_bound_postshift_transfer(
     with np.load(archive_path, allow_pickle=False) as data:
         transfer = np.asarray(data["transfer"], dtype=np.float64)
         axial = np.asarray(data["axial"], dtype=np.float64)
-    if (transfer.shape != (handoff["transfer_sample_count"], 13) or
-            axial.shape != (handoff["axial_sample_count"], 13) or
+    spec = full_dof_end_effector_spec(transfer.shape[1])
+    if (transfer.shape != (handoff["transfer_sample_count"], spec.full_dof) or
+            axial.shape != (handoff["axial_sample_count"], spec.full_dof) or
             not np.all(np.isfinite(transfer)) or
             not np.all(np.isfinite(axial)) or
             not np.array_equal(transfer[0], handoff["transfer_start_q"]) or
@@ -124,7 +126,7 @@ def execute_bound_postshift_transfer(
             not np.array_equal(axial[0], handoff["axial_start_q"]) or
             not np.array_equal(axial[-1], handoff["axial_end_q"]) or
             not np.allclose(transfer[-1], axial[0], atol=1e-4, rtol=0) or
-            not np.allclose(transfer[:, 7:], transfer[:1, 7:],
+            not np.allclose(transfer[:, spec.arm_dof:], transfer[:1, spec.arm_dof:],
                             atol=1e-8, rtol=0)):
         raise ValueError("post-shift transfer differs from handoff")
     output_dir = (attempt_dir / "postshift_transfer_executions" /

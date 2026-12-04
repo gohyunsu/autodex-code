@@ -124,10 +124,14 @@ def _robot_at_q(joint_q: Sequence[float], robot_urdf: Path, robot=None):
         robot = URDF.load(str(robot_urdf), build_scene_graph=True,
                           load_meshes=False)
     names = [joint.name for joint in robot.actuated_joints]
-    if (len(names) != spec.full_dof or
-            not all(name.startswith("fr3_") for name in names[:7])):
+    arm_joints = names[:spec.arm_dof]
+    arm_contract = (
+        arm_joints == [f"joint{i}" for i in range(1, 7)]
+        if spec.robot_arm == "xarm" else
+        all(name.startswith("fr3_") for name in arm_joints))
+    if len(names) != spec.full_dof or not arm_contract:
         raise ValueError(
-            f"hand crop needs the FR3/{spec.name} adapter URDF")
+            f"hand crop needs the {spec.robot_arm}/{spec.name} adapter URDF")
     robot.update_cfg(dict(zip(names, joints)))
     return robot
 

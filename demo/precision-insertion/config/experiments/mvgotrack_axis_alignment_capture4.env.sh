@@ -8,7 +8,9 @@ export PRECISION_GAP_MM=${PRECISION_GAP_MM:-5}
 
 export PRECISION_CAPTURE4_CAMERA_IDS=26053248,25322639,25305462,25322642
 export PRECISION_BOARD_FIT_CAMERA_IDS=26053248,25322639,25322642
-if [[ ${PRECISION_END_EFFECTOR:-inspire} == franka_gripper ]]; then
+if [[ ${PRECISION_ROBOT_ARM:-franka} == xarm ]]; then
+  export PRECISION_ENDPOINT_CATALOG=${PRECISION_ENDPOINT_CATALOG:-$PRECISION_STAGE_ROOT/recipient_gap${PRECISION_GAP_MM}_endpoint_catalog_xarm_robotiq_2f85.json}
+elif [[ ${PRECISION_END_EFFECTOR:-inspire} == franka_gripper ]]; then
   export PRECISION_ENDPOINT_CATALOG=${PRECISION_ENDPOINT_CATALOG:-$PRECISION_STAGE_ROOT/recipient_gap${PRECISION_GAP_MM}_endpoint_catalog_franka_gripper.json}
 elif [[ ${PRECISION_END_EFFECTOR:-inspire} == robotiq_2f85 ]]; then
   export PRECISION_ENDPOINT_CATALOG=${PRECISION_ENDPOINT_CATALOG:-$PRECISION_STAGE_ROOT/recipient_gap${PRECISION_GAP_MM}_endpoint_catalog_robotiq_2f85.json}

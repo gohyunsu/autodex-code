@@ -106,7 +106,8 @@ def verify_saved_passing_trial(report_path: Path) -> dict:
         grasp = np.asarray(archive["pickup_grasp"], dtype=np.float64)
         wrist = np.asarray(archive["pickup_wrist"], dtype=np.float64)
         held = np.asarray(archive["held_hand_q"], dtype=np.float64)
-        spec = full_dof_end_effector_spec(7 + len(held))
+        full_dof = np.asarray(archive["pickup_approach"]).shape[1]
+        spec = full_dof_end_effector_spec(full_dof)
         trajectories = {name: _path(
             archive[name], name, full_dof=spec.full_dof)
                         for name in _TRAJECTORIES}
@@ -138,12 +139,12 @@ def verify_saved_passing_trial(report_path: Path) -> dict:
         maximum_step = max(maximum_step, float(np.max(np.abs(np.diff(
             path, axis=0)))))
         maximum_hand_drift = max(maximum_hand_drift, float(np.max(np.abs(
-            path[:, 7:] - held))))
+            path[:, spec.arm_dof:] - held))))
     if maximum_step > step_limit + 1e-8 or maximum_hand_drift > 1e-6:
         raise ValueError("saved held trajectory violates joint-step or hand lock")
     if (not np.allclose(
-            trajectories["pickup_approach"][-1, :7],
-            trajectories["held_lift"][0, :7], rtol=0, atol=1e-4) or
+            trajectories["pickup_approach"][-1, :spec.arm_dof],
+            trajectories["held_lift"][0, :spec.arm_dof], rtol=0, atol=1e-4) or
             not np.allclose(trajectories["held_lift"][-1],
                             trajectories["transfer"][0], rtol=0, atol=1e-4) or
             not np.allclose(trajectories["transfer"][-1],

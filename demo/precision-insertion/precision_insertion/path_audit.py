@@ -130,7 +130,7 @@ def _joint_path(value: np.ndarray, name: str,
             f"FR3/{spec.name} path")
     if not np.all(np.isfinite(path)):
         raise ValueError(f"{name} contains non-finite joints")
-    if not np.allclose(path[:, 7:], held_hand_q, atol=1e-4, rtol=0):
+    if not np.allclose(path[:, spec.arm_dof:], held_hand_q, atol=1e-4, rtol=0):
         label = "Inspire" if spec.name == "inspire" else "Franka gripper"
         raise ValueError(
             f"{name} changes {label} joints while holding the key")

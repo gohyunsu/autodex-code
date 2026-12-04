@@ -37,8 +37,8 @@ def reverse_executed_path(axial_arm: np.ndarray, measured_arm: np.ndarray,
     """Join measured contact position to the saved stroke, then ascend it."""
     path = np.asarray(axial_arm, dtype=np.float64)
     measured = np.asarray(measured_arm, dtype=np.float64)
-    if (path.ndim != 2 or path.shape[1] != 7 or len(path) < 2 or
-            measured.shape != (7,) or not np.isfinite(path).all() or
+    if (path.ndim != 2 or path.shape[1] not in (6, 7) or len(path) < 2 or
+            measured.shape != (path.shape[1],) or not np.isfinite(path).all() or
             not np.isfinite(measured).all() or
             not math.isfinite(max_path_error_rad) or max_path_error_rad <= 0):
         raise ValueError("reverse insertion needs finite saved and measured joints")
@@ -92,13 +92,14 @@ class FrankaForceStopInsertionAdapter:
         if not isinstance(state, dict):
             raise RuntimeError("moving-socket retreat lacks FR3 feedback")
         reverse = reverse_executed_path(
-            path[:, :7], np.asarray(state.get("qpos"), dtype=np.float64))
+            path[:, :spec.arm_dof], np.asarray(state.get("qpos"), dtype=np.float64))
         self.executor._follow(reverse, abort_on_contact=True)
         return {
             "schema": "precision_insertion_moving_socket_retreat_v1",
             "visited_sample_count": len(path),
             "reverse_sample_count": len(reverse),
             "terminal_hold_acknowledged": True,
+            "terminal_arm_q": path[0, :spec.arm_dof].tolist(),
         }
 
     def follow_stock_force_insertion(self, axial: np.ndarray, *,
@@ -123,7 +124,7 @@ class FrankaForceStopInsertionAdapter:
         started = time.time()
         # Deliberately omit speed: stock traj_speed and the executor's
         # configured held-object cap apply. The follower stops on contact.
-        self.executor._follow(path[:, :7],
+        self.executor._follow(path[:, :spec.arm_dof],
                               stop_wrench_delta_axis_n=force_threshold_n,
                               stop_wrench_reference_force=baseline,
                               stop_wrench_axis=axis,
@@ -140,7 +141,7 @@ class FrankaForceStopInsertionAdapter:
                 raise RuntimeError("contact stop lacks FR3 feedback")
             if action == "retreat":
                 retreat = reverse_executed_path(
-                    path[:, :7], np.asarray(contact_state.get("qpos")))
+                    path[:, :spec.arm_dof], np.asarray(contact_state.get("qpos")))
                 # Reverse the already checked axis stroke immediately, while
                 # the key remains gripped. A reflex/error or failed ascent
                 # propagates. Repeated experiments deliberately skip this
@@ -151,9 +152,9 @@ class FrankaForceStopInsertionAdapter:
             "retreated_to_preinsert" if action == "retreat" else
             "held_at_contact_for_release")
         terminal_arm_q = (
-            path[0, :7] if contact and action == "retreat" else
+            path[0, :spec.arm_dof] if contact and action == "retreat" else
             np.asarray(contact_state["qpos"], dtype=np.float64)
-            if contact else path[-1, :7])
+            if contact else path[-1, :spec.arm_dof])
         return {
             "schema": "precision_insertion_stock_force_result_v1",
             "started_at_s": started, "completed_at_s": time.time(),

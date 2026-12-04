@@ -18,6 +18,7 @@ from .config import TaskMode
 from .geometry import validate_se3
 from .grounded_lateral import GroundedLateralPreflight
 from .guarded_axial_handoff import _state_from_record
+from .end_effector import full_dof_end_effector_spec
 from .live_robot_state import LiveRobotState
 from .postshift_checkpoint import PostShiftCheckpoint
 from .postshift_insertion import (
@@ -142,15 +143,16 @@ def _build_record(
         transfer = np.asarray(data["transfer"], dtype=np.float64)
         axial = np.asarray(data["axial"], dtype=np.float64)
     held = np.asarray(planning.get("held_hand_q"), dtype=float)
+    spec = full_dof_end_effector_spec(transfer.shape[1])
     if (transfer.ndim != 2 or axial.ndim != 2 or
-            transfer.shape[1:] != (13,) or axial.shape[1:] != (13,) or
+            transfer.shape[1:] != (spec.full_dof,) or axial.shape[1:] != (spec.full_dof,) or
             len(transfer) < 2 or len(axial) < 2 or
-            held.shape != (6,) or not np.all(np.isfinite(held)) or
+            held.shape != (spec.hand_dof,) or not np.all(np.isfinite(held)) or
             not np.all(np.isfinite(transfer)) or
             not np.all(np.isfinite(axial)) or
             not np.allclose(transfer[-1], axial[0], atol=1e-4, rtol=0) or
-            not np.allclose(transfer[:, 7:], held, atol=1e-8, rtol=0) or
-            not np.allclose(axial[:, 7:], held, atol=1e-8, rtol=0)):
+            not np.allclose(transfer[:, spec.arm_dof:], held, atol=1e-8, rtol=0) or
+            not np.allclose(axial[:, spec.arm_dof:], held, atol=1e-8, rtol=0)):
         raise ValueError("post-shift transfer/axial path is discontinuous")
     measured_start.validate(
         max_arm_hand_skew_s=limits["max_arm_hand_skew_s"],

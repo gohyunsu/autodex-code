@@ -64,11 +64,21 @@ export PRECISION_TIMING_LOCAL_ROOT=${PRECISION_TIMING_LOCAL_ROOT:-/tmp/precision
 export PRECISION_FR3_INSPIRE_URDF=${PRECISION_FR3_INSPIRE_URDF:-$ROOT/autodex/planner/src/curobo/content/assets/robot/fr3_inspire_description/fr3_inspire_oct12_mount.urdf}
 export PRECISION_FR3_GRIPPER_URDF=${PRECISION_FR3_GRIPPER_URDF:-$ROOT/autodex/planner/src/curobo/content/assets/robot/fr3_gripper_description/fr3_gripper.urdf}
 export PRECISION_FR3_ROBOTIQ_URDF=${PRECISION_FR3_ROBOTIQ_URDF:-$ROOT/autodex/planner/src/curobo/content/assets/robot/fr3_robotiq_2f85_description/fr3_robotiq_2f85.urdf}
+export PRECISION_XARM_ROBOTIQ_URDF=${PRECISION_XARM_ROBOTIQ_URDF:-$ROOT/autodex/planner/src/curobo/content/assets/robot/xarm_robotiq_2f85_description/xarm_robotiq_2f85.urdf}
+ROBOT_ARM=${PRECISION_ROBOT_ARM:-franka}
+case "$ROBOT_ARM" in
+  franka|xarm) ;;
+  *) echo "PRECISION_ROBOT_ARM must be franka or xarm" >&2; exit 2 ;;
+esac
 END_EFFECTOR=${PRECISION_END_EFFECTOR:-inspire}
 case "$END_EFFECTOR" in
   inspire|franka_gripper|robotiq_2f85) ;;
   *) echo "PRECISION_END_EFFECTOR must be inspire, franka_gripper, or robotiq_2f85" >&2; exit 2 ;;
 esac
+if [[ "$ROBOT_ARM" == xarm && "$END_EFFECTOR" != robotiq_2f85 ]]; then
+  echo "xArm precision mode requires PRECISION_END_EFFECTOR=robotiq_2f85" >&2
+  exit 2
+fi
 export PRECISION_VLM_CAMERA_IDS=${PRECISION_VLM_CAMERA_IDS:-24122734,25305463,25322638,25322649,25305461}
 PRECISION_XY_ESTIMATOR=${PRECISION_XY_ESTIMATOR:-vlm}
 XY_UPDATE_WEIGHT=${PRECISION_XY_UPDATE_WEIGHT:-1.0}

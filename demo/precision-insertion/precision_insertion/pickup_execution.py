@@ -248,7 +248,7 @@ def execute_bound_pickup(
         # stage plans the lift from these measured joints, so the nominal
         # pickup endpoint is diagnostic rather than a second arrival gate.
         arrival_arm_error = float(np.max(np.abs(
-            post.full_q[:7] - planned[-1, :7])))
+            post.full_q[:spec.arm_dof] - planned[-1, :spec.arm_dof])))
         record = {**base, "status": "squeeze_command_and_feedback_complete",
                   "squeeze_action_raw": raw.tolist(),
                   "arrival_arm_error_rad": arrival_arm_error,

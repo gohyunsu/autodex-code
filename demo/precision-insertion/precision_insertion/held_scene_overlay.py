@@ -146,10 +146,14 @@ def build_raw_held_scene_comparison(
         robot = robot_loader(AssetPaths(
             Path(shared_root).expanduser().resolve(), mode).robot_urdf)
     joints = [joint.name for joint in robot.actuated_joints]
-    if (len(joints) != spec.full_dof or
-            not all(name.startswith("fr3_") for name in joints[:7])):
+    arm_joints = joints[:spec.arm_dof]
+    arm_contract = (
+        arm_joints == [f"joint{i}" for i in range(1, 7)]
+        if spec.robot_arm == "xarm" else
+        all(name.startswith("fr3_") for name in arm_joints))
+    if len(joints) != spec.full_dof or not arm_contract:
         raise ValueError(
-            f"raw held scene needs the FR3/{spec.name} joint model")
+            f"raw held scene needs the {spec.robot_arm}/{spec.name} joint model")
     robot.update_cfg(dict(zip(joints, q)))
     hand_link = {
         "inspire": "base_link",
@@ -226,10 +230,14 @@ def build_held_scene_prediction(
     paths = AssetPaths(Path(shared_root).expanduser().resolve(), mode)
     robot = robot_loader(paths.robot_urdf)
     joints = [joint.name for joint in robot.actuated_joints]
-    if (len(joints) != spec.full_dof or
-            not all(name.startswith("fr3_") for name in joints[:7])):
+    arm_joints = joints[:spec.arm_dof]
+    arm_contract = (
+        arm_joints == [f"joint{i}" for i in range(1, 7)]
+        if spec.robot_arm == "xarm" else
+        all(name.startswith("fr3_") for name in arm_joints))
+    if len(joints) != spec.full_dof or not arm_contract:
         raise ValueError(
-            f"overlay URDF is not the FR3/{spec.name} joint model")
+            f"overlay URDF is not the {spec.robot_arm}/{spec.name} joint model")
     robot.update_cfg(dict(zip(joints, q)))
     hand_link = {
         "inspire": "base_link",

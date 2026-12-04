@@ -28,6 +28,7 @@ from .candidates import select_pose_candidates, validate_catalog_session
 from .config import TaskMode
 from .endpoint import screen_grasp_endpoint
 from .frame_provenance import image_sha256, verify_frame_provenance
+from .end_effector import end_effector_spec
 from .geometry import validate_se3
 from .grounded_alignment import (
     AlignmentLimits, GroundedLineView, NEXT_TRIAL_XY_MAX_STEP_M,
@@ -740,7 +741,8 @@ def assess_and_plan_observed_xy_retry(
         tabletop_pose_stem=attempt.tabletop_pose_stem,
         current_offset_socket_m=attempt.xy_offset_socket_m,
         observed_T_key_hand=relation.T_key_hand,
-        held_hand_q_measured=joint_sample.full_q[7:],
+        held_hand_q_measured=joint_sample.full_q[
+            end_effector_spec(joint_sample.end_effector).arm_dof:],
         observed_key_hand_source="multiview_key_pose_plus_live_wrist",
         max_grasp_translation_drift_m=(
             limits.max_grasp_translation_drift_m),
@@ -885,7 +887,8 @@ def assess_unobserved_xy_diagnostic(
         tabletop_pose_stem=attempt.tabletop_pose_stem,
         current_offset_socket_m=attempt.xy_offset_socket_m,
         observed_T_key_hand=None,
-        held_hand_q_measured=joint_sample.full_q[7:],
+        held_hand_q_measured=joint_sample.full_q[
+            end_effector_spec(joint_sample.end_effector).arm_dof:],
         observed_key_hand_source="v8_nominal_unobserved_key",
         max_grasp_translation_drift_m=(
             limits.max_grasp_translation_drift_m),

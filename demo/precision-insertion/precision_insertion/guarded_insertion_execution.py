@@ -198,7 +198,7 @@ def execute_bound_guarded_insertion(
     now = _wall_time()
     if (pre_state.sample_timestamp_s <= handoff["decision_timestamp_s"] or
             pre_state.sample_timestamp_s > now or
-            np.max(np.abs(pre_state.full_q[:7] - axial[0, :7])) >
+            np.max(np.abs(pre_state.full_q[:spec.arm_dof] - axial[0, :spec.arm_dof])) >
             limits.max_start_joint_error_rad):
         raise ValueError("fresh held state differs from the axial handoff")
     watchdog = _verify_controller_commissioning(
@@ -277,7 +277,7 @@ def execute_bound_guarded_insertion(
                 post.sample_timestamp_s > now or
                 now - post.sample_timestamp_s > limits.max_end_state_age_s or
                 (not result["safety_abort"] and
-                 float(np.max(np.abs(post.full_q[:7] - axial[-1, :7]))) >
+                 float(np.max(np.abs(post.full_q[:spec.arm_dof] - axial[-1, :spec.arm_dof]))) >
                  limits.max_end_joint_error_rad)):
             raise RuntimeError("measured terminal hold differs from contact result")
         record = {
@@ -316,6 +316,7 @@ def _execute_stock_force_stroke(
     moving_socket_controller=None,
 ) -> dict:
     """Use stock force stop with an explicit verification/experiment action."""
+    spec = end_effector_spec(pre_state.end_effector)
     if enable_robot_motion is not True or motion_interlock() is not True:
         raise PermissionError("stock insertion needs the enabled motion interlock")
     attempt = runner.active_attempt
@@ -376,7 +377,7 @@ def _execute_stock_force_stroke(
                 result.get("terminal_hold_acknowledged") is not True or
                 result.get("retreat_completed") is not expected_retreat or
                 np.asarray(result.get("terminal_arm_q"), dtype=np.float64).shape !=
-                (7,) or
+                (spec.arm_dof,) or
                 not started_path.is_file()):
             raise RuntimeError(
                 "stock force follower lacks the requested contact response")
@@ -392,7 +393,7 @@ def _execute_stock_force_stroke(
             if (post.sample_timestamp_s < float(result["started_at_s"]) or
                     _wall_time() - post.sample_timestamp_s >
                     limits.max_end_state_age_s or
-                    np.max(np.abs(post.full_q[:7] -
+                    np.max(np.abs(post.full_q[:spec.arm_dof] -
                                   np.asarray(result["terminal_arm_q"],
                                              dtype=np.float64))) >
                     limits.max_end_joint_error_rad):

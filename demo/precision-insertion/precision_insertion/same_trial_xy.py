@@ -26,7 +26,7 @@ from .axis_jacobian import (
     plan_jacobian_linear_stroke, plan_jacobian_tip_axis_alignment,
 )
 from .endpoint import screen_grasp_endpoint
-from .end_effector import end_effector_spec
+from .end_effector import end_effector_spec, full_dof_end_effector_spec
 from .frame_provenance import verify_frame_metadata
 from .geometry import validate_se3
 from .grounded_alignment import AlignmentLimits
@@ -653,6 +653,7 @@ def plan_and_execute_shift(*, runner, planner, adapter, read_state,
     start = read_state()
     if not isinstance(start, LiveRobotState):
         raise TypeError("same-trial shift needs measured FR3/end-effector state")
+    spec = end_effector_spec(start.end_effector)
     socket = current_socket_pose_robot(runner)
     start_wrist = validate_se3(planner.fk_wrist(start.full_q),
                                name="current measured wrist FK")
@@ -769,7 +770,7 @@ def plan_and_execute_shift(*, runner, planner, adapter, read_state,
                 unavailable(linear_failure)
             trajectory = _path(
                 fallback.trajectory, "same-trial held XY fallback",
-                start.full_q, start.full_q[7:])
+                start.full_q, start.full_q[spec.arm_dof:])
             segment_count = 1
             linear_plan_timing = {
                 "jacobian": query.timing,
@@ -778,7 +779,7 @@ def plan_and_execute_shift(*, runner, planner, adapter, read_state,
             planning_backend = "curobo_endpoint_after_damped_jacobian"
         else:
             trajectory = _path(query.trajectory, "same-trial held XY",
-                               start.full_q, start.full_q[7:])
+                               start.full_q, start.full_q[spec.arm_dof:])
             segment_count = len(query.step_records)
             linear_plan_timing = query.timing
             planning_backend = "damped_jacobian_linear"
@@ -793,7 +794,7 @@ def plan_and_execute_shift(*, runner, planner, adapter, read_state,
         if not query.success or query.trajectory is None:
             unavailable(query.failure_code or "held_tip_axis_unreachable")
         trajectory = _path(query.trajectory, "same-trial held tip/axis",
-                           start.full_q, start.full_q[7:])
+                           start.full_q, start.full_q[spec.arm_dof:])
         segment_count = len(query.step_records)
         linear_plan_timing = query.timing
         planning_backend = "damped_jacobian_tip_axis"
@@ -805,14 +806,14 @@ def plan_and_execute_shift(*, runner, planner, adapter, read_state,
         if not query.success or query.trajectory is None:
             unavailable("held_xy_pose_unreachable")
         trajectory = _path(query.trajectory, "same-trial held XY",
-                           start.full_q, start.full_q[7:])
+                           start.full_q, start.full_q[spec.arm_dof:])
         segment_count = 1
     wrist = {"lateral": [validate_se3(planner.fk_wrist(q),
                     name=f"lateral FK[{i}]") for i, q in enumerate(trajectory)]}
     geometry_failures, distances, _ = _audit_held_geometry_samples(
         shared_root=Path(runner.shared_root), mode=runner.mode,
         calibration=runner.calibration, wrist=wrist,
-        T_key_hand=held_relation, held_hand_q=start.full_q[7:],
+        T_key_hand=held_relation, held_hand_q=start.full_q[spec.arm_dof:],
         minimum_hand_clearance_m=path_limits.minimum_hand_clearance_m,
         stop_on_first_failure=True, collision_only_if_clear=True,
         socket_pose_robot=socket)
@@ -959,6 +960,9 @@ def plan_corrected_axial_handoff(*, runner, planner,
     }
     socket = current_socket_pose_robot(runner)
     state = read_state()
+    spec = (end_effector_spec(state.end_effector)
+            if hasattr(state, "end_effector") else
+            full_dof_end_effector_spec(len(state.full_q)))
     if not math.isfinite(axis_raise_m):
         raise ValueError("same-trial axial drift must be finite")
     measured_wrist = validate_se3(planner.fk_wrist(state.full_q),
@@ -1060,7 +1064,7 @@ def plan_corrected_axial_handoff(*, runner, planner,
             minimum_hand_clearance_m=path_limits.minimum_hand_clearance_m,
             xy_offset_socket_m=targets.xy_offset_socket_m,
             T_key_hand_override=relation,
-            hand_poses_override={"measured_hold": state.full_q[7:]},
+            hand_poses_override={"measured_hold": state.full_q[spec.arm_dof:]},
             override_source="same_trial_corrected_XY_measured_wrist",
             cylinder_yaw_gauge_socket_rad=(
                 targets.cylinder_yaw_gauge_socket_rad),
@@ -1079,7 +1083,7 @@ def plan_corrected_axial_handoff(*, runner, planner,
             shared_root=runner.shared_root, calibration=runner.calibration,
             socket_pose_robot=socket,
             targets=targets, start_q=state.full_q,
-            held_hand_q=state.full_q[7:], held_hand_source="measured",
+            held_hand_q=state.full_q[spec.arm_dof:], held_hand_source="measured",
             limits=path_limits, axial_waypoint_step_m=.005,
             start_at_preinsert=True, exact_distances=False,
             observed_held_target=True)
@@ -1226,14 +1230,14 @@ def verify_same_trial_axial_handoff(path: Path) -> dict:
                 fallback.get("used") is not expected_fallback):
             raise ValueError(
                 "same-trial axial handoff has inconsistent target depth")
-    hand_dof = len(record["measured_start"]["full_q"]) - 7
     end_effector = record.get("end_effector")
-    expected_hand_dof = (
-        end_effector_spec(end_effector).hand_dof
-        if isinstance(end_effector, str)
-        else hand_dof if hand_dof in {2, 6} else -1)
+    spec = (end_effector_spec(end_effector)
+            if isinstance(end_effector, str) else
+            full_dof_end_effector_spec(axial.shape[1]))
+    hand_dof = len(record["measured_start"]["full_q"]) - spec.arm_dof
+    expected_hand_dof = spec.hand_dof
     if (hand_dof != expected_hand_dof or
-            axial.shape != (record["axial_sample_count"], 7 + hand_dof) or
+            axial.shape != (record["axial_sample_count"], spec.arm_dof + hand_dof) or
             not np.array_equal(axial[0], record["axial_start_q"]) or
             not np.array_equal(axial[-1], record["axial_end_q"]) or
             not np.allclose(axial[0], record["measured_start"]["full_q"],

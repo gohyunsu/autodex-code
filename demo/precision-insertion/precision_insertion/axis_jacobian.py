@@ -98,9 +98,9 @@ def _plan_jacobian_linear_stroke(
     target = np.asarray(target_wrist_pose, dtype=np.float64)
     direction = np.asarray(direction_robot, dtype=np.float64)
     n_arm = int(planner._n_arm)
-    if (n_arm != 7 or start.ndim != 1 or start.size <= n_arm or
+    if (n_arm not in (6, 7) or start.ndim != 1 or start.size <= n_arm or
             not np.isfinite(start).all()):
-        raise ValueError("axis stroke needs a finite FR3 end-effector joint state")
+        raise ValueError("axis stroke needs a finite supported end-effector state")
     if (reference.shape != (4, 4) or target.shape != (4, 4) or
             not np.isfinite(reference).all() or not np.isfinite(target).all() or
             direction.shape != (3,) or not np.isfinite(direction).all() or
@@ -427,14 +427,14 @@ def _plan_jacobian_pose_waypoints(
     start = np.asarray(start_full_qpos, dtype=np.float64)
     reference = np.asarray(start_wrist_pose, dtype=np.float64)
     n_arm = int(planner._n_arm)
-    if (n_arm != 7 or start.ndim != 1 or start.size <= n_arm or
+    if (n_arm not in (6, 7) or start.ndim != 1 or start.size <= n_arm or
             not np.isfinite(start).all() or
             reference.shape != (4, 4) or not np.isfinite(reference).all() or
             not goals or any(np.asarray(goal).shape != (4, 4) or
                              not np.isfinite(goal).all() for goal in goals) or
             not math.isfinite(joint_increment_smoothness) or
             joint_increment_smoothness < 0):
-        raise ValueError("pose continuation needs finite FR3 end-effector states")
+        raise ValueError("pose continuation needs finite supported end-effector states")
     if (not isinstance(scene_cfg, dict) or
             not isinstance(scene_cfg.get("mesh"), dict) or
             "fixture_socket" not in scene_cfg["mesh"]):

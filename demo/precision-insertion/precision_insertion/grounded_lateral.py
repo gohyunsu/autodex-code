@@ -26,6 +26,7 @@ from .lateral_preflight import (
     LateralHoldPreflight, plan_lateral_hold_shift,
     write_lateral_hold_preflight,
 )
+from .end_effector import full_dof_end_effector_spec
 from .live_robot_state import LiveRobotState
 from .retry_session import (
     GroundedXYDiagnostic, RetrySessionLimits,
@@ -417,13 +418,14 @@ def verify_grounded_lateral_preflight(
                 trajectory_hash != _sha(trajectory_file)):
             raise ValueError("saved lateral trajectory bytes changed")
         path_q = np.load(trajectory_file, allow_pickle=False)
+        spec = full_dof_end_effector_spec(path_q.shape[1])
         if (path_q.ndim != 2 or path_q.shape != (
-                lateral["trajectory_sample_count"], 13) or
+                lateral["trajectory_sample_count"], spec.full_dof) or
                 not np.all(np.isfinite(path_q)) or
                 not np.allclose(path_q[0], result.lateral.start_q,
                                 atol=1e-4, rtol=0) or
-                not np.allclose(path_q[:, 7:],
-                                result.lateral.start_q[7:],
+                not np.allclose(path_q[:, spec.arm_dof:],
+                                result.lateral.start_q[spec.arm_dof:],
                                 atol=1e-4, rtol=0) or
                 not np.array_equal(path_q, result.lateral.trajectory)):
             raise ValueError("saved lateral trajectory differs from audited path")

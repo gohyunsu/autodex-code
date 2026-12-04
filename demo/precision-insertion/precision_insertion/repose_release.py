@@ -131,7 +131,7 @@ def audit_repose_release_open_and_lift(
         raise ValueError("held reset path has not passed sampled audit")
     descent_end = np.asarray(held_plan.descent_trajectory[-1], dtype=np.float64)
     post_start = descent_end.copy()
-    post_start[7:] = release_q
+    post_start[spec.arm_dof:] = release_q
     up = _path(post_release_lift_trajectory, "post-release lift",
                post_start, release_q)
     release_wrist = validate_se3(planner.fk_wrist(post_start),
@@ -166,7 +166,7 @@ def audit_repose_release_open_and_lift(
         raise ValueError("release hand ramp exceeds 1000 audit steps")
     opening = np.repeat(descent_end[None], opening_steps + 1, axis=0)
     for i, alpha in enumerate(np.linspace(0.0, 1.0, len(opening))):
-        opening[i, 7:] = (
+        opening[i, spec.arm_dof:] = (
             (1.0 - alpha) * held_plan.held_hand_q + alpha * release_q)
     stages = {"opening": opening, "post_release_lift": up}
     hand_mesh_cache = {}
@@ -200,11 +200,11 @@ def audit_repose_release_open_and_lift(
                     failures.append({"stage": stage, "sample": i,
                                      "reason": "not_vertical_post_release_exit"})
                 previous_z = float(wrist[2, 3])
-            hand_key = tuple(float(value) for value in q[7:])
+            hand_key = tuple(float(value) for value in q[spec.arm_dof:])
             if hand_key not in hand_mesh_cache:
                 hand_mesh_cache[hand_key] = {
                     name: (mesh, _coal_mesh(mesh)) for name, mesh in
-                    _hand_link_meshes(urdf, q[7:]).items()}
+                    _hand_link_meshes(urdf, q[spec.arm_dof:]).items()}
             for link, (mesh, model) in hand_mesh_cache[hand_key].items():
                 for obstacle_name, (obstacle_model, obstacle_pose,
                                     obstacle_mesh, occupancy) in obstacle_models.items():
@@ -281,11 +281,11 @@ def plan_repose_release_exit(
     spec = planner_end_effector_spec(planner)
     release_q = np.asarray(release_hand_q, dtype=np.float64)
     retreat = np.asarray(retreat_goal_arm_q, dtype=np.float64)
-    if (release_q.shape != (spec.hand_dof,) or retreat.shape != (7,) or
+    if (release_q.shape != (spec.hand_dof,) or retreat.shape != (spec.arm_dof,) or
             not np.all(np.isfinite(release_q)) or
             not np.all(np.isfinite(retreat))):
         raise ValueError(
-            f"release hand and retreat arm must be {spec.hand_dof}/7 finite joints")
+            f"release hand and retreat arm must be {spec.hand_dof}/{spec.arm_dof} finite joints")
     if (held_plan.status != "sampled_held_path_pass_release_unplanned" or
             held_plan.descent_trajectory is None):
         raise ValueError("release preflight requires a passed held descent")
@@ -318,7 +318,7 @@ def plan_repose_release_exit(
         release_height_m=held_plan.release_height_m)
     release_start = np.asarray(held_plan.descent_trajectory[-1],
                                dtype=np.float64).copy()
-    release_start[7:] = release_q
+    release_start[spec.arm_dof:] = release_q
     wrist_low = validate_se3(planner.fk_wrist(release_start),
                              name="repose release wrist")
     wrist_high = wrist_low.copy()
@@ -355,7 +355,7 @@ def plan_repose_release_exit(
     if not audit["sampled_clear"]:
         return result("sampled_release_exit_rejected", up=up, audit=audit)
     retract_raw = planner.plan_js_to_init(
-        scene, up[-1, :7], start_hand_qpos=release_q,
+        scene, up[-1, :spec.arm_dof], start_hand_qpos=release_q,
         goal_arm_qpos=retreat)
     queries.append({"stage": "post_release_retract",
                     "planner_api": "plan_js_to_init",
@@ -369,9 +369,9 @@ def plan_repose_release_exit(
     if (retract.ndim != 2 or retract.shape[1] != spec.full_dof or len(retract) < 2 or
             not np.all(np.isfinite(retract))):
         raise ValueError("stock retract path is malformed")
-    retract[:, 7:] = release_q
+    retract[:, spec.arm_dof:] = release_q
     if (not np.allclose(retract[0], up[-1], atol=1e-4, rtol=0) or
-            not np.allclose(retract[-1, :7], retreat, atol=1e-3, rtol=0)):
+            not np.allclose(retract[-1, :spec.arm_dof], retreat, atol=1e-3, rtol=0)):
         raise ValueError("stock retract path is malformed or misses requested goal")
     retract_check = _check_path(planner, scene, retract)
     queries.append({"stage": "post_release_retract_commanded",

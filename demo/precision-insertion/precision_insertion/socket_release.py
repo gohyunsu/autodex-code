@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from autodex.utils.conversion import se32cart
-from autodex.utils.robot_config import FR3_CLEAR_VIEW
+from autodex.utils.robot_config import FR3_CLEAR_VIEW, XARM_CLEAR_VIEW
 
 from .end_effector import end_effector_spec
 from .geometry import validate_se3
@@ -68,10 +68,11 @@ def _check_path(planner, scene: dict, path: np.ndarray) -> dict:
 def _path(value, name: str, *, hand: np.ndarray,
           limits: PathAuditLimits) -> np.ndarray:
     path = np.asarray(value, dtype=np.float64)
-    full_dof = 7 + len(hand)
+    spec = end_effector_spec()
+    full_dof = spec.arm_dof + len(hand)
     if (path.ndim != 2 or path.shape[1] != full_dof or len(path) < 2 or
             not np.all(np.isfinite(path)) or
-            not np.allclose(path[:, 7:], hand, atol=1e-5, rtol=0) or
+            not np.allclose(path[:, spec.arm_dof:], hand, atol=1e-5, rtol=0) or
             np.max(np.abs(np.diff(path, axis=0))) >
             limits.max_joint_step_rad + 1e-6):
         raise ValueError(f"{name} lacks a dense open-hand FR3 path")
@@ -90,12 +91,12 @@ def check_socket_opening(
         raise ValueError(
             f"socket opening needs a finite {spec.full_dof}-DOF endpoint")
     opening_count = max(10, int(math.ceil(float(np.max(np.abs(
-        held[7:] - release_hand))) / limits.max_joint_step_rad)))
+        held[spec.arm_dof:] - release_hand))) / limits.max_joint_step_rad)))
     if opening_count > 1000:
         raise ValueError("socket opening ramp is too long")
     opening = np.repeat(held[None], opening_count + 1, axis=0)
     for index, fraction in enumerate(np.linspace(0., 1., len(opening))):
-        opening[index, 7:] = (1. - fraction) * held[7:] + fraction * release_hand
+        opening[index, spec.arm_dof:] = (1. - fraction) * held[spec.arm_dof:] + fraction * release_hand
     return opening, _check_path(planner, fixed_scene, opening)
 
 
@@ -145,8 +146,10 @@ def plan_socket_release_exit(
             not np.array_equal(axial[-1], handoff["axial_end_q"])):
         raise ValueError("release source differs from verified axial handoff")
     release_hand = spec.open_q
+    clear_view = (XARM_CLEAR_VIEW if spec.robot_arm == "xarm"
+                  else FR3_CLEAR_VIEW)
     axial_exit = axial[::-1].copy()
-    axial_exit[:, 7:] = release_hand
+    axial_exit[:, spec.arm_dof:] = release_hand
     axial_exit = _path(axial_exit, "socket-axis exit", hand=release_hand,
                        limits=limits)
     opening, opening_check = check_socket_opening(
@@ -164,9 +167,9 @@ def plan_socket_release_exit(
     if not exit_check["all_feasible"]:
         raise ValueError("opened hand cannot retrace the socket-axis path")
     retract_raw = planner.plan_js_to_init(
-        release_scene, axial_exit[-1, :7],
+        release_scene, axial_exit[-1, :spec.arm_dof],
         start_hand_qpos=release_hand,
-        goal_arm_qpos=np.asarray(FR3_CLEAR_VIEW, dtype=np.float64))
+        goal_arm_qpos=np.asarray(clear_view, dtype=np.float64))
     if retract_raw is None:
         raise ValueError("stock clear-view retract has no collision-free path")
     # cuRobo's full-DOF joint solve may bend fingers between identical open
@@ -176,11 +179,11 @@ def plan_socket_release_exit(
     if retract.ndim != 2 or retract.shape[1] != spec.full_dof:
         raise ValueError(
             f"clear-view retract has no FR3/{spec.name} joint path")
-    retract[:, 7:] = release_hand
+    retract[:, spec.arm_dof:] = release_hand
     retract = _path(retract, "clear-view retract", hand=release_hand,
                     limits=limits)
     if (not np.allclose(retract[0], axial_exit[-1], atol=1e-4, rtol=0) or
-            not np.allclose(retract[-1, :7], FR3_CLEAR_VIEW,
+            not np.allclose(retract[-1, :spec.arm_dof], clear_view,
                             atol=1e-3, rtol=0)):
         raise ValueError("stock retract does not join socket exit and clear view")
     retract_check = _check_path(planner, release_scene, retract)
@@ -265,6 +268,8 @@ def verify_socket_release_plan(report_path: Path) -> tuple[dict, dict]:
     if report.get("end_effector", spec.name) != spec.name:
         raise ValueError("release plan end effector is inconsistent")
     opened = spec.open_q
+    clear_view = (XARM_CLEAR_VIEW if spec.robot_arm == "xarm"
+                  else FR3_CLEAR_VIEW)
     for name, path in paths.items():
         if (path.shape != (report["sample_counts"][name], spec.full_dof) or
                 len(path) < 2 or not np.all(np.isfinite(path))):
@@ -273,17 +278,17 @@ def verify_socket_release_plan(report_path: Path) -> tuple[dict, dict]:
                  allow_pickle=False) as original:
         axial = np.asarray(original["axial"], dtype=np.float64)
     if (not np.allclose(paths["opening"][0], axial[-1], atol=1e-8, rtol=0) or
-            not np.allclose(paths["opening"][:, :7], axial[-1, :7],
+            not np.allclose(paths["opening"][:, :spec.arm_dof], axial[-1, :spec.arm_dof],
                             atol=1e-8, rtol=0) or
             not np.allclose(paths["opening"][-1], paths["axial_exit"][0],
                             atol=1e-8, rtol=0) or
-            not np.allclose(paths["axial_exit"][:, :7], axial[::-1, :7],
+            not np.allclose(paths["axial_exit"][:, :spec.arm_dof], axial[::-1, :spec.arm_dof],
                             atol=1e-8, rtol=0) or
-            not np.allclose(paths["axial_exit"][:, 7:], opened,
+            not np.allclose(paths["axial_exit"][:, spec.arm_dof:], opened,
                             atol=1e-8, rtol=0) or
             not np.allclose(paths["retract"][0], paths["axial_exit"][-1],
                             atol=1e-4, rtol=0) or
-            not np.allclose(paths["retract"][-1, :7], FR3_CLEAR_VIEW,
+            not np.allclose(paths["retract"][-1, :spec.arm_dof], clear_view,
                             atol=1e-3, rtol=0)):
         raise ValueError("release path no longer joins the axial stroke")
     return report, paths

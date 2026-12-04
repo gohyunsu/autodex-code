@@ -20,6 +20,7 @@ import numpy as np
 from .assets import AssetPaths
 from .end_effector import end_effector_spec
 from .franka_measured_lift import FrankaMeasuredLiftAdapter
+from .xarm_execution_adapters import XArmMeasuredMotionAdapter
 from .bounded_postlift import (
     BoundedPostLiftPreflight, verify_bounded_postlift_preflight,
 )
@@ -166,9 +167,9 @@ def execute_bound_held_transfer(
             len(transfer) < 2 or
             not np.all(np.isfinite(transfer)) or
             not np.array_equal(transfer, plan.planning.transfer_trajectory) or
-            not np.allclose(transfer[:, 7:], plan.planning.held_hand_q,
+            not np.allclose(transfer[:, spec.arm_dof:], plan.planning.held_hand_q,
                             atol=1e-8, rtol=0) or
-            not np.allclose(transfer[:, 7:], transfer[0, 7:],
+            not np.allclose(transfer[:, spec.arm_dof:], transfer[0, spec.arm_dof:],
                             atol=1e-8, rtol=0)):
         raise ValueError(
             f"saved transfer does not hold the planned {spec.name} grasp")
@@ -193,7 +194,7 @@ def execute_bound_held_transfer(
     now = _wall_time()
     start_age_s = now - command_pre_state.sample_timestamp_s
     start_joint_error_rad = float(np.max(np.abs(
-        command_pre_state.full_q[:7] - transfer[0, :7])))
+        command_pre_state.full_q[:spec.arm_dof] - transfer[0, :spec.arm_dof])))
     if (start_age_s < -limits.max_arm_hand_skew_s or
             start_age_s > limits.max_start_age_s or
             start_joint_error_rad > limits.max_start_joint_error_rad):
@@ -253,11 +254,11 @@ def execute_bound_held_transfer(
         # the real 2026-10-22 transfer; external adapters still need it.
         end_age_s = now - post.sample_timestamp_s
         end_joint_error_rad = float(np.max(np.abs(
-            post.full_q[:7] - transfer[-1, :7])))
+            post.full_q[:spec.arm_dof] - transfer[-1, :spec.arm_dof])))
         if (post.sample_timestamp_s < begun or
                 end_age_s < -limits.max_arm_hand_skew_s or
                 end_age_s > limits.max_end_state_age_s or
-                (type(adapter) is not FrankaMeasuredLiftAdapter and
+                (type(adapter) not in (FrankaMeasuredLiftAdapter, XArmMeasuredMotionAdapter) and
                  end_joint_error_rad >
                  limits.max_end_joint_error_rad)):
             raise RuntimeError(

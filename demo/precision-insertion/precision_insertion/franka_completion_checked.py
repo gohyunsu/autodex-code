@@ -57,9 +57,11 @@ class CompletionCheckedFrankaMixin:
         proximity_hand_traj=None,
     ):
         path = np.atleast_2d(np.asarray(arm_traj, dtype=np.float64))
-        if (path.ndim != 2 or path.shape[1] < 7 or len(path) == 0 or
+        arm_dof = int(getattr(self, "arm_dof", path.shape[1]))
+        if (path.ndim != 2 or arm_dof not in (6, 7) or
+                path.shape[1] != arm_dof or len(path) == 0 or
                 not np.all(np.isfinite(path))):
-            raise ValueError("completion-checked FR3 path needs finite arm joints")
+            raise ValueError("completion-checked robot path needs six or seven finite arm joints")
         if getattr(self, "_precision_follow_active", False):
             raise RuntimeError("concurrent FR3 follow is not supported")
         original_land_tol = self.land_tol
@@ -132,14 +134,14 @@ class CompletionCheckedFrankaMixin:
                 self._last_stop_on_contact):
             return result
         if (not isinstance(state, dict) or
-                np.asarray(state.get("qpos", [])).shape != (7,) or
-                np.asarray(state.get("qvel", [])).shape != (7,)):
+                np.asarray(state.get("qpos", [])).shape != (arm_dof,) or
+                np.asarray(state.get("qvel", [])).shape != (arm_dof,)):
             raise RuntimeError("FR3 has no terminal joint feedback")
         measured = np.asarray(state["qpos"], dtype=np.float64)
         velocity = np.asarray(state["qvel"], dtype=np.float64)
         if not np.all(np.isfinite(measured)) or not np.all(np.isfinite(velocity)):
             raise RuntimeError("FR3 terminal joint feedback is not finite")
-        endpoint_error = float(np.linalg.norm(measured - path[-1, :7]))
+        endpoint_error = float(np.linalg.norm(measured - path[-1, :arm_dof]))
         max_velocity = float(np.max(np.abs(velocity)))
         arm_error = bool(self.arm.is_error())
         if (terminal_reference_stall and
@@ -216,5 +218,17 @@ def completion_checked_franka_class():
 
 
 def is_demo_completion_checked_executor(executor) -> bool:
-    """Recognize only the factory's exact class, without importing cuRobo."""
-    return _COMPOSED_TYPE is not None and type(executor) is _COMPOSED_TYPE
+    """Recognize a commissioned precision executor without importing cuRobo.
+
+    The historical FR3 path uses the exact completion-checked subclass. The
+    xArm path uses AutoDex's generic RealExecutor, whose blocking trajectory
+    follower already checks its measured terminal state.
+    """
+    if _COMPOSED_TYPE is not None and type(executor) is _COMPOSED_TYPE:
+        return True
+    kind = type(executor)
+    return (kind.__module__ == "autodex.executor.real" and
+            kind.__name__ == "RealExecutor" and
+            getattr(executor, "arm_dof", None) == 6 and
+            getattr(executor, "arm_name", None) == "xarm" and
+            getattr(executor, "hand_name", None) == "robotiq_2f85")

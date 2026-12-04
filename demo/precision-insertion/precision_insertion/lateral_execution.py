@@ -24,6 +24,7 @@ from .lift_execution import (
     LiftExecutionLimits as LateralExecutionLimits,
     _verify_controller_commissioning, _write_new,
 )
+from .end_effector import full_dof_end_effector_spec
 from .live_robot_state import LiveRobotState
 from .pickup_execution import _reject_known_stock_follower
 from .session_runner import SessionRunner
@@ -97,10 +98,11 @@ def execute_bound_lateral_shift(
         raise ValueError("lateral trajectory changed after source verification")
     trajectory = np.asarray(
         np.load(trajectory_path, allow_pickle=False), dtype=np.float64)
-    if (trajectory.ndim != 2 or trajectory.shape[1] != 13 or
+    spec = full_dof_end_effector_spec(trajectory.shape[1])
+    if (trajectory.ndim != 2 or trajectory.shape[1] != spec.full_dof or
             len(trajectory) < 2 or
             not np.array_equal(trajectory, plan.lateral.trajectory) or
-            not np.allclose(trajectory[:, 7:], trajectory[0, 7:],
+            not np.allclose(trajectory[:, spec.arm_dof:], trajectory[0, spec.arm_dof:],
                             atol=1e-8, rtol=0)):
         raise ValueError("lateral command differs from the audited held path")
     output_dir = (attempt_dir / "lateral_executions" /

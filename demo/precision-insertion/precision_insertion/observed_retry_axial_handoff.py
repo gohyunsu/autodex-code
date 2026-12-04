@@ -16,6 +16,7 @@ import numpy as np
 
 from .config import TaskMode, select_mode
 from .guarded_axial_handoff import _state_from_record
+from .end_effector import full_dof_end_effector_spec
 from .live_robot_state import LiveRobotState
 from .observed_retry_arrival_checkpoint import verify_observed_retry_arrival
 from .records import AttemptRecord
@@ -69,15 +70,16 @@ def prepare_observed_retry_axial_handoff(
             raise ValueError("XY retry preflight lacks both planned paths")
         transfer = np.asarray(data["transfer"], dtype=np.float64)
         axial = np.asarray(data["axial"], dtype=np.float64)
+    spec = full_dof_end_effector_spec(axial.shape[1])
     if (preflight.planning.transfer_trajectory is None or
             preflight.planning.axial_trajectory is None or
             not np.array_equal(transfer,
                                preflight.planning.transfer_trajectory) or
             not np.array_equal(axial, preflight.planning.axial_trajectory) or
-            axial.ndim != 2 or axial.shape[1] != 13 or len(axial) < 2 or
+            axial.ndim != 2 or axial.shape[1] != spec.full_dof or len(axial) < 2 or
             not np.all(np.isfinite(axial)) or
             not np.array_equal(axial[0], transfer[-1]) or
-            not np.allclose(axial[:, 7:], axial[0, 7:], atol=1e-8, rtol=0)):
+            not np.allclose(axial[:, spec.arm_dof:], axial[0, spec.arm_dof:], atol=1e-8, rtol=0)):
         raise ValueError("XY retry axial path is discontinuous or releases the key")
     arrival_path = Path(arrival_report_path).expanduser().resolve()
     arrival = verify_observed_retry_arrival(arrival_path)
@@ -168,14 +170,15 @@ def verify_observed_retry_axial_handoff(report_path: Path) -> dict:
             raise ValueError("retry axial archive is incomplete")
         transfer = np.asarray(data["transfer"], dtype=np.float64)
         axial = np.asarray(data["axial"], dtype=np.float64)
-    if (axial.shape != (record["axial_sample_count"], 13) or
-            transfer.ndim != 2 or transfer.shape[1] != 13 or
+    spec = full_dof_end_effector_spec(axial.shape[1])
+    if (axial.shape != (record["axial_sample_count"], spec.full_dof) or
+            transfer.ndim != 2 or transfer.shape[1] != spec.full_dof or
             len(transfer) < 2 or len(axial) < 2 or
             not np.all(np.isfinite(axial)) or
             not np.array_equal(axial[0], transfer[-1]) or
             not np.array_equal(axial[0], record["axial_start_q"]) or
             not np.array_equal(axial[-1], record["axial_end_q"]) or
-            not np.allclose(axial[:, 7:], axial[0, 7:], atol=1e-8, rtol=0)):
+            not np.allclose(axial[:, spec.arm_dof:], axial[0, spec.arm_dof:], atol=1e-8, rtol=0)):
         raise ValueError("retry axial handoff path changed")
     _state_from_record(record["measured_start"])
     if (record["target_depth_m"] != mode.target_depth_m or

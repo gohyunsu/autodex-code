@@ -160,13 +160,13 @@ class StockSocketRelease:
                 dtype=np.float64)
             if terminal.shape != (spec.full_dof,) or not np.isfinite(terminal).all():
                 raise ValueError("force-stop release lacks its measured contact pose")
-            original_arm = paths["axial_exit"][::-1, :7]
+            original_arm = paths["axial_exit"][::-1, :spec.arm_dof]
             contact_exit_arm = reverse_executed_path(
-                original_arm, terminal[:7])
+                original_arm, terminal[:spec.arm_dof])
             axis_exit = np.column_stack((
                 contact_exit_arm,
                 np.tile(spec.open_q, (len(contact_exit_arm), 1))))
-            open_waypoint = np.r_[terminal[:7], spec.open_q]
+            open_waypoint = np.r_[terminal[:spec.arm_dof], spec.open_q]
         else:
             axis_exit = paths["axial_exit"].copy()
             open_waypoint = axis_exit[0]

@@ -230,7 +230,7 @@ def plan_postlift_observed_transfer(
         shared_root=root, mode=mode, candidate_dir=candidate_dir,
         minimum_hand_clearance_m=catalog["minimum_hand_clearance_m"],
         T_key_hand_override=command_relation,
-        hand_poses_override={"measured_post_lift": start[7:].copy()},
+        hand_poses_override={"measured_post_lift": start[spec.arm_dof:].copy()},
         cylinder_yaw_gauge_socket_rad=yaw_gauge,
         override_source="multiview_key_pose_plus_live_wrist")
     if (not np.allclose(validate_se3(endpoint.get("T_key_hand"),
@@ -240,7 +240,7 @@ def plan_postlift_observed_transfer(
                             [0.0, 0.0], atol=1e-12) or
             not np.allclose(endpoint.get("hold_pose_screens", {}).get(
                 "measured_post_lift", {}).get("hand_q"),
-                start[7:], atol=1e-8)):
+                start[spec.arm_dof:], atol=1e-8)):
         raise ValueError("post-lift endpoint used a different held relation")
     if endpoint.get("endpoint_pass") is not True:
         return result("observed_20mm_endpoint_rejected", endpoint=endpoint)
@@ -251,7 +251,7 @@ def plan_postlift_observed_transfer(
     planning = plan_held_transfer_and_axial(
         planner=planner, trial_scene=trial.trial_scene,
         shared_root=root, calibration=calibration, targets=targets,
-        start_q=start, held_hand_q=start[7:], held_hand_source="measured",
+        start_q=start, held_hand_q=start[spec.arm_dof:], held_hand_source="measured",
         limits=limits, axial_waypoint_step_m=axial_waypoint_step_m)
     return result(
         "sampled_postlift_preflight_pass" if planning.sampled_planning_pass

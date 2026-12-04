@@ -77,7 +77,8 @@ class InsertionPreflight:
 
 def _path(value: Any, name: str, start_q: np.ndarray,
           held_q: np.ndarray) -> np.ndarray:
-    full_dof = 7 + len(held_q)
+    full_dof = len(start_q)
+    arm_dof = full_dof - len(held_q)
     path = np.asarray(value, dtype=np.float64)
     if path.ndim != 2 or path.shape[1] != full_dof or len(path) < 2:
         raise ValueError(
@@ -95,7 +96,7 @@ def _path(value: Any, name: str, start_q: np.ndarray,
     # arm path with the selected held hand pose instead; the downstream
     # full-key/hand audit evaluates this exact path before it can be used.
     path = path.copy()
-    path[:, 7:] = held_q
+    path[:, arm_dof:] = held_q
     return path
 
 
@@ -200,7 +201,7 @@ def plan_insertion_after_pickup(
     # endpoint with the explicitly selected held hand state; never silently
     # reuse a lift checked with different finger geometry.
     lift_start = pickup[-1].copy()
-    lift_start[7:] = held
+    lift_start[spec.arm_dof:] = held
     if not _goal_met(validate_se3(planner.fk_wrist(lift_start),
                                   name="post-grasp FK"), requested_wrist, limits):
         raise ValueError("post-grasp FK disagrees with the selected wrist")
@@ -283,7 +284,7 @@ def plan_held_transfer_and_axial(
                           socket_pose_robot=socket_pose_robot))
     start = np.asarray(start_q, dtype=np.float64)
     if (start.shape != (spec.full_dof,) or not np.all(np.isfinite(start)) or
-            not np.allclose(start[7:], held, atol=1e-4, rtol=0)):
+            not np.allclose(start[spec.arm_dof:], held, atol=1e-4, rtol=0)):
         raise ValueError(
             f"held transfer start must be finite {spec.full_dof}-DOF with fixed hand")
     if lift_trajectory is not None:
@@ -318,7 +319,7 @@ def plan_held_transfer_and_axial(
                 preferred_transfer_goal_q, dtype=np.float64)
             if (preferred_goal.shape != (spec.full_dof,) or
                     not np.all(np.isfinite(preferred_goal)) or
-                    not np.allclose(preferred_goal[7:], held,
+                    not np.allclose(preferred_goal[spec.arm_dof:], held,
                                     atol=1e-4, rtol=0)):
                 raise ValueError(
                     "preferred transfer endpoint must preserve the measured hold")

@@ -92,7 +92,7 @@ def write_observed_physical_pickup_sample(
         "candidate_key": parts,
         "T_robot_key_observed": key_robot.tolist(),
         "T_robot_hand_measured": wrist_robot.tolist(),
-        "hand_q_measured": joint_sample.full_q[7:].tolist(),
+        "hand_q_measured": joint_sample.full_q[spec.arm_dof:].tolist(),
         "end_effector": spec.name,
         **{name: float(value) for name, value in error_bounds.items()},
         "key_measurement_method": "fresh_multiview_SAM3_FoundPose",

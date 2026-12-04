@@ -310,12 +310,12 @@ def plan_nominal_postlift_transfer(
         # Keep the measured squeeze width while retaining the Franka
         # redundancy branch that already completed the full axial stroke in
         # this trial's initial preflight.
-        preferred_transfer_goal[7:] = joint_sample.full_q[7:]
+        preferred_transfer_goal[spec.arm_dof:] = joint_sample.full_q[spec.arm_dof:]
     planning = plan_held_transfer_and_axial(
         planner=planner, trial_scene=trial.trial_scene,
         shared_root=root, calibration=calibration,
         targets=targets, start_q=joint_sample.full_q,
-        held_hand_q=joint_sample.full_q[7:],
+        held_hand_q=joint_sample.full_q[spec.arm_dof:],
         held_hand_source="measured", limits=limits,
         axial_waypoint_step_m=axial_waypoint_step_m,
         exact_distances=False,
@@ -455,7 +455,7 @@ def verify_nominal_postlift_preflight(
         with np.load(archive, allow_pickle=False) as arrays:
             planning = record["planning"]
             hand_dof = len(planning["held_hand_q"])
-            full_dof = 7 + hand_dof
+            full_dof = end_effector_spec().arm_dof + hand_dof
             for stage in ("transfer", "axial"):
                 count = planning["sample_counts"][stage]
                 if stage not in arrays:
@@ -465,7 +465,7 @@ def verify_nominal_postlift_preflight(
                 values = arrays[stage]
                 if (values.ndim != 2 or values.shape != (count, full_dof) or
                         not np.all(np.isfinite(values)) or
-                        not np.allclose(values[:, 7:],
+                        not np.allclose(values[:, end_effector_spec().arm_dof:],
                                         planning["held_hand_q"],
                                         atol=1e-4, rtol=0)):
                     raise ValueError("nominal trajectory differs from report")

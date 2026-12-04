@@ -30,7 +30,7 @@ from .candidates import (planner_candidate_override, select_pose_candidates,
                          validate_catalog_session)
 from .curobo_compat import install_curobo_planner_compat
 from .config import TaskMode
-from .end_effector import end_effector_spec
+from .end_effector import end_effector_spec, planner_end_effector_spec
 from .endpoint import nominal_hold_poses
 from .geometry import validate_se3
 from .key_perception import KeyPoseObservation
@@ -153,7 +153,7 @@ def _rejected_path_summary(trial: InsertionPreflight, *, planner,
     if (path is not None and type(sample) is int and
             0 <= sample < len(path)):
         q = np.asarray(path[sample], dtype=float)
-        expected_dof = 7 + len(trial.held_hand_q)
+        expected_dof = planner_end_effector_spec(planner).arm_dof + len(trial.held_hand_q)
         if q.shape != (expected_dof,) or not np.all(np.isfinite(q)):
             raise ValueError(
                 f"rejected path sample lacks finite {expected_dof}-DOF state")

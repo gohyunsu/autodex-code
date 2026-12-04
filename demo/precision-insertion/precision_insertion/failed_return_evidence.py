@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Mapping
 
 import numpy as np
-from autodex.utils.robot_config import FR3_CLEAR_VIEW
+from autodex.utils.robot_config import FR3_CLEAR_VIEW, XARM_CLEAR_VIEW
 
 from .end_effector import full_dof_end_effector_spec
 from .live_robot_state import LiveRobotState
@@ -92,20 +92,21 @@ def write_failed_return_plan(
                 not np.all(np.isfinite(path))):
             raise ValueError(f"failed return has malformed {name} trajectory")
         validated[name] = path.copy()
+    clear_view = (XARM_CLEAR_VIEW if spec.robot_arm == "xarm" else FR3_CLEAR_VIEW)
     if (not np.allclose(validated["held_transfer"][-1],
                         validated["held_descent"][0], atol=1e-4, rtol=0) or
-            not np.allclose(validated["held_descent"][-1, :7],
-                            validated["post_release_lift"][0, :7],
+            not np.allclose(validated["held_descent"][-1, :spec.arm_dof],
+                            validated["post_release_lift"][0, :spec.arm_dof],
                             atol=1e-4, rtol=0) or
             not np.allclose(validated["post_release_lift"][-1],
                             validated["post_release_retract"][0],
                             atol=1e-4, rtol=0) or
             not np.allclose(release.release_hand_q, spec.open_q,
                             atol=1e-8, rtol=0) or
-            not np.allclose(release.retreat_goal_arm_q, FR3_CLEAR_VIEW,
+            not np.allclose(release.retreat_goal_arm_q, clear_view,
                             atol=1e-8, rtol=0) or
-            not np.allclose(validated["post_release_retract"][-1, :7],
-                            FR3_CLEAR_VIEW, atol=1e-3, rtol=0)):
+            not np.allclose(validated["post_release_retract"][-1, :spec.arm_dof],
+                            clear_view, atol=1e-3, rtol=0)):
         raise ValueError("failed return stages do not join continuously")
     if (not isinstance(withdrawn_state, LiveRobotState) or
             withdrawn_state.source != "robot_joint_feedback" or
@@ -318,8 +319,8 @@ def verify_failed_return_execution(
                 raise ValueError("stock return missed its measured checkpoint")
             previous_sample = stamp
         final_q = np.asarray(samples[-1]["state"]["full_q"], dtype=float)
-        if (np.max(np.abs(final_q[7:] - spec.open_q)) > 0.05 or
-                np.max(np.abs(final_q[:7] - FR3_CLEAR_VIEW)) > 0.05 or
+        if (np.max(np.abs(final_q[spec.arm_dof:] - spec.open_q)) > 0.05 or
+                np.max(np.abs(final_q[:spec.arm_dof] - (XARM_CLEAR_VIEW if spec.robot_arm == "xarm" else FR3_CLEAR_VIEW))) > 0.05 or
                 row.get("hand_open_final") is not True or
                 row.get("arm_clear_view_final") is not True):
             raise ValueError("stock return did not finish open at clear view")

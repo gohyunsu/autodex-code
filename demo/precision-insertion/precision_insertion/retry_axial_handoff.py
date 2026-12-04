@@ -19,6 +19,7 @@ import numpy as np
 from .config import TaskMode
 from .grounded_lateral import GroundedLateralPreflight
 from .guarded_axial_handoff import _positive, _state_from_record
+from .end_effector import full_dof_end_effector_spec
 from .live_robot_state import LiveRobotState
 from .postshift_arrival_checkpoint import PostShiftArrivalCheckpoint
 from .postshift_arrival_replan import (
@@ -117,11 +118,12 @@ def _build_record(
             raise ValueError("retry archive contains non-axial motion")
         axial = np.asarray(data["axial"], dtype=np.float64)
     held = np.asarray(planning.get("held_hand_q"), dtype=float)
-    if (axial.ndim != 2 or axial.shape[1] != 13 or len(axial) < 2 or
-            not np.all(np.isfinite(axial)) or held.shape != (6,) or
+    spec = full_dof_end_effector_spec(axial.shape[1])
+    if (axial.ndim != 2 or axial.shape[1] != spec.full_dof or len(axial) < 2 or
+            not np.all(np.isfinite(axial)) or held.shape != (spec.hand_dof,) or
             not np.all(np.isfinite(held)) or
             not np.array_equal(axial, expected.planning.axial_trajectory) or
-            not np.allclose(axial[:, 7:], held, atol=1e-8, rtol=0) or
+            not np.allclose(axial[:, spec.arm_dof:], held, atol=1e-8, rtol=0) or
             not np.array_equal(axial[0], arrival.joint_sample.full_q) or
             planning.get("sample_counts", {}).get("axial") != len(axial)):
         raise ValueError("retry axial samples differ from measured arrival")

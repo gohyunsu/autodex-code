@@ -129,7 +129,7 @@ class MovingSocketDescentController:
                             "retreated_to_preinsert" if retreat is not None else
                             "held_at_contact_for_release"),
                         "terminal_arm_q": (
-                            visited[0, :7].tolist() if retreat is not None else
+                            retreat["terminal_arm_q"] if retreat is not None else
                             result["terminal_arm_q"]),
                         "moving_socket_cycles": events,
                         "moving_socket_cycle_count": cycle + 1,

@@ -120,7 +120,7 @@ def plan_xy_retry_from_withdrawn_hold(
         raise ValueError(
             f"live withdrawn state must be {spec.full_dof} finite joints")
     if (assessment.endpoint_screen.get("held_hand_q_measured") is None or
-            not np.allclose(start[7:],
+            not np.allclose(start[spec.arm_dof:],
                             assessment.endpoint_screen["held_hand_q_measured"],
                             rtol=0, atol=1e-8)):
         raise ValueError("withdrawn measured hand differs from VLM endpoint screen")
@@ -142,7 +142,7 @@ def plan_xy_retry_from_withdrawn_hold(
         minimum_hand_clearance_m=catalog["minimum_hand_clearance_m"],
         xy_offset_socket_m=target_offset,
         T_key_hand_override=relation,
-        hand_poses_override={"measured_withdrawn": start[7:].copy()},
+        hand_poses_override={"measured_withdrawn": start[spec.arm_dof:].copy()},
         override_source="multiview_key_pose_plus_live_wrist")
     if fresh_screen["endpoint_pass"] is not True:
         raise ValueError("fresh exact 20 mm endpoint screen rejected retry")
@@ -152,7 +152,7 @@ def plan_xy_retry_from_withdrawn_hold(
     plan = plan_held_transfer_and_axial(
         planner=planner, trial_scene=trial_scene, shared_root=root,
         calibration=calibration, targets=targets, start_q=start,
-        held_hand_q=start[7:], held_hand_source=held_hand_source,
+        held_hand_q=start[spec.arm_dof:], held_hand_source=held_hand_source,
         limits=limits, axial_waypoint_step_m=axial_waypoint_step_m)
     return XYRetryPreflight(
         "sampled_retry_preflight_pass" if plan.sampled_planning_pass

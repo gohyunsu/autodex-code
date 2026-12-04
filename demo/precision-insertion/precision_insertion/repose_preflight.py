@@ -21,7 +21,7 @@ from autodex.utils.tabletop_geometry import table_surface_z
 from .assets import AssetPaths
 from .config import TaskMode
 from .endpoint import _coal_mesh, _load_mesh
-from .end_effector import (full_dof_end_effector_spec,
+from .end_effector import (end_effector_spec, full_dof_end_effector_spec,
                            planner_end_effector_spec)
 from .geometry import validate_se3
 from .path_audit import (
@@ -48,7 +48,7 @@ class ReposeHeldPreflight:
     held_hand_source: str
 
     def to_record(self) -> dict:
-        spec = full_dof_end_effector_spec(7 + len(self.held_hand_q))
+        spec = end_effector_spec()
         return {
             "schema": "precision_insertion_repose_held_preflight_v1",
             "status": self.status,
@@ -369,7 +369,7 @@ def plan_repose_held_from_state(
         planner=planner, trial_scene=trial_scene, shared_root=root,
         calibration=calibration, mode=mode, key_hand=key_hand,
         initial=initial, rest=rest, height=height, travel=travel,
-        held=start[7:].copy(), held_hand_source="measured", limits=limits,
+        held=start[spec.arm_dof:].copy(), held_hand_source="measured", limits=limits,
         lift=hold, queries=[{
             "stage": "measured_held_start", "success": True,
             "planner_api": "measured_state_no_lift",
@@ -445,7 +445,7 @@ def plan_repose_held_chain(
         lift_start = np.asarray(measured_start_q, dtype=np.float64)
         if (lift_start.shape != (spec.full_dof,) or
                 not np.all(np.isfinite(lift_start)) or
-                not np.allclose(lift_start[7:], held, atol=1e-8, rtol=0)):
+                not np.allclose(lift_start[spec.arm_dof:], held, atol=1e-8, rtol=0)):
             label = ("Inspire" if spec.name == "inspire"
                      else "Franka gripper")
             raise ValueError(f"measured repose start differs from held {label}")
@@ -454,7 +454,7 @@ def plan_repose_held_chain(
         if measured_start_q is not None:
             raise ValueError("nominal repose cannot consume a measured start")
         lift_start = pickup[-1].copy()
-        lift_start[7:] = held
+        lift_start[spec.arm_dof:] = held
     if not _goal_met(validate_se3(planner.fk_wrist(lift_start),
                                   name="reset post-grasp FK"),
                      requested_wrist, limits):

@@ -75,10 +75,15 @@ def _hand_link_meshes(robot_urdf: Path, grasp_q: np.ndarray) -> dict:
         robot = _loaded_hand_urdf(
             str(path), (stat.st_mtime_ns, stat.st_size))
         joints = [joint.name for joint in robot.actuated_joints]
-        if (len(joints) != spec.full_dof or
-                not all(name.startswith("fr3_") for name in joints[:7])):
-            raise ValueError(f"unexpected FR3/{spec.name} URDF joint contract")
-        robot.update_cfg(dict(zip(joints, np.concatenate([np.zeros(7), hand_q]))))
+        arm_joints = joints[:spec.arm_dof]
+        arm_contract = (
+            arm_joints == [f"joint{i}" for i in range(1, 7)]
+            if spec.robot_arm == "xarm" else
+            all(name.startswith("fr3_") for name in arm_joints))
+        if len(joints) != spec.full_dof or not arm_contract:
+            raise ValueError(
+                f"unexpected {spec.robot_arm}/{spec.name} URDF joint contract")
+        robot.update_cfg(dict(zip(joints, np.concatenate([np.zeros(spec.arm_dof), hand_q]))))
         hand_base_name = {
             "inspire": "base_link",
             "franka_gripper": "fr3_hand",
@@ -98,7 +103,8 @@ def _hand_link_meshes(robot_urdf: Path, grasp_q: np.ndarray) -> dict:
                 selected = (name.startswith("hand.") or
                             name.startswith("finger."))
             else:
-                selected = not name.startswith("fr3_link")
+                selected = name.startswith(
+                    ("robotiq_", "left_", "right_"))
             if not selected:
                 continue
             geometry_world, _ = robot.scene.graph.get(name)

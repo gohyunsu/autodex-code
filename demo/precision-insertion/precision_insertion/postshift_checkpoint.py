@@ -24,6 +24,7 @@ from .bounded_postlift import verify_bounded_postlift_preflight
 from .calibration import validate_session_camera_calibration
 from .config import TaskMode
 from .frame_provenance import bounded_capture_skew_s
+from .end_effector import full_dof_end_effector_spec
 from .geometry import pose_angle_deg, validate_se3
 from .grounded_alignment import (
     AlignmentLimits, estimate_grounded_line_alignment,
@@ -243,8 +244,10 @@ def assess_postshift_alignment(
     if (joint_sample.sample_timestamp_s < completed or
             joint_sample.sample_timestamp_s < first - max_joint_frame_skew_s or
             joint_sample.sample_timestamp_s > last + max_joint_frame_skew_s or
-            not np.allclose(joint_sample.full_q[7:],
-                            plan.lateral.start_q[7:], atol=1e-4, rtol=0) or
+            not np.allclose(joint_sample.full_q[full_dof_end_effector_spec(
+                len(joint_sample.full_q)).arm_dof:],
+                            plan.lateral.start_q[full_dof_end_effector_spec(
+                                len(plan.lateral.start_q)).arm_dof:], atol=1e-4, rtol=0) or
             np.max(np.abs(joint_sample.full_q -
                           plan.lateral.trajectory[-1])) >
             max_joint_goal_error_rad):

@@ -21,6 +21,7 @@ from .lift_execution import (
     LiftExecutionLimits as TransferExecutionLimits,
     _verify_controller_commissioning, _write_new,
 )
+from .end_effector import full_dof_end_effector_spec
 from .live_robot_state import LiveRobotState
 from .pickup_execution import _reject_known_stock_follower
 from .retry_preflight import XYRetryPreflight
@@ -89,11 +90,12 @@ def execute_bound_observed_retry_transfer(
     with np.load(archive, allow_pickle=False) as data:
         transfer = np.asarray(data["transfer"], dtype=np.float64)
     planned = preflight.planning.transfer_trajectory
+    spec = full_dof_end_effector_spec(transfer.shape[1])
     if (planned is None or transfer.ndim != 2 or
-            transfer.shape[1] != 13 or len(transfer) < 2 or
+            transfer.shape[1] != spec.full_dof or len(transfer) < 2 or
             not np.all(np.isfinite(transfer)) or
             not np.array_equal(transfer, planned) or
-            not np.allclose(transfer[:, 7:], transfer[0, 7:], atol=1e-8,
+            not np.allclose(transfer[:, spec.arm_dof:], transfer[0, spec.arm_dof:], atol=1e-8,
                             rtol=0)):
         raise ValueError("observed XY transfer does not hold the planned grasp")
     output = attempt_dir / "observed_retry_transfer_execution.json"

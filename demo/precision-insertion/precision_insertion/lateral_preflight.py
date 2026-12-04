@@ -82,13 +82,16 @@ def plan_lateral_hold_shift(
             max_hold_rotation_deg)):
         raise ValueError("commissioned lateral path tolerances must be positive")
     spec = end_effector_spec()
-    expected_link = "base_link" if spec.name == "inspire" else "fr3_hand"
-    if (getattr(planner, "_n_arm", None) != 7 or
+    expected_link = (
+        "robotiq_85_base_link" if spec.robot_arm == "xarm" else
+        "base_link" if spec.name == "inspire" else "fr3_hand")
+    if (getattr(planner, "_n_arm", None) != spec.arm_dof or
             getattr(planner, "_hand", None) != spec.planner_hand or
             getattr(planner, "_robot_cfg", {}).get(
                 "kinematics", {}).get("ee_link") != expected_link):
         raise ValueError(
-            f"lateral preflight requires the selected FR3/{spec.name} planner")
+            f"lateral preflight requires the selected {spec.robot_arm}/"
+            f"{spec.name} planner")
     root = Path(shared_root).expanduser().resolve()
     socket = validated_frozen_socket_pose(
         mode=mode, shared_root=root, calibration=calibration)
@@ -98,7 +101,7 @@ def plan_lateral_hold_shift(
     if start.shape != (spec.full_dof,) or not np.all(np.isfinite(start)):
         raise ValueError(
             f"lateral preflight needs measured {spec.full_dof}-DOF start joints")
-    held = start[7:].copy()
+    held = start[spec.arm_dof:].copy()
     relation = validate_se3(T_key_hand, name="held T_key_hand")
     wrist = validate_se3(planner.fk_wrist(start), name="measured start wrist FK")
     expected = validate_se3(expected_hold_pose, name="saved withdrawn hold pose")

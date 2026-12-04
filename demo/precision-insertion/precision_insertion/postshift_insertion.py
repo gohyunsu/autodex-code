@@ -22,6 +22,7 @@ from .bounded_postlift import verify_bounded_postlift_preflight
 from .candidates import select_pose_candidates
 from .config import TaskMode
 from .endpoint import _load_mesh, screen_grasp_endpoint
+from .end_effector import full_dof_end_effector_spec
 from .geometry import pose_angle_deg, validate_se3
 from .grounded_lateral import GroundedLateralPreflight
 from .observed_postlift_source import verify_observed_postlift_source
@@ -257,7 +258,9 @@ def plan_postshift_insertion_preflight(
         minimum_hand_clearance_m=trial.limits.minimum_hand_clearance_m,
         T_key_hand_override=hypothesis.T_key_hand,
         hand_poses_override={"measured_postshift":
-                             checkpoint.joint_sample.full_q[7:]},
+                             checkpoint.joint_sample.full_q[
+                             full_dof_end_effector_spec(len(
+                                 checkpoint.joint_sample.full_q)).arm_dof:]},
         override_source=("postshift_tip_axis_bounded_yaw_prior" if
                          mode.family == "square" else
                          "postshift_tip_axis_physical_medoid_yaw_gauge" if
@@ -285,7 +288,9 @@ def plan_postshift_insertion_preflight(
         planner=planner, trial_scene=trial.trial_scene,
         shared_root=root, calibration=calibration,
         targets=targets, start_q=checkpoint.joint_sample.full_q,
-        held_hand_q=checkpoint.joint_sample.full_q[7:],
+        held_hand_q=checkpoint.joint_sample.full_q[
+                             full_dof_end_effector_spec(len(
+                                 checkpoint.joint_sample.full_q)).arm_dof:],
         held_hand_source="measured", limits=trial.limits,
         axial_waypoint_step_m=trial.axial_waypoint_step_m)
     if not planning.sampled_planning_pass:
@@ -454,7 +459,7 @@ def verify_postshift_insertion_preflight(
         if set(archive.files) != set(expected_arrays):
             raise ValueError("post-shift archive contains different path stages")
         start = np.asarray(checkpoint.joint_sample.full_q, dtype=np.float64)
-        held = start[7:]
+        held = start[full_dof_end_effector_spec(len(start)).arm_dof:]
         for stage in ("transfer", "axial"):
             if stage not in expected_arrays:
                 continue

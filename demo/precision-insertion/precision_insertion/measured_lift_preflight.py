@@ -223,7 +223,7 @@ def plan_measured_lift_chain(
                 "minimum_hand_clearance_m"],
             T_key_hand_override=relation,
             hand_poses_override={"measured_post_squeeze":
-                                 joint_sample.full_q[7:]},
+                                 joint_sample.full_q[spec.arm_dof:]},
             cylinder_yaw_gauge_socket_rad=(
                 yaw_gauge),
             override_source="initial_analytic_gripper_plus_measured_jaws")
@@ -269,7 +269,7 @@ def plan_measured_lift_chain(
     if lift_pf is None:
         return result("measured_lift_unreachable")
     lift = _path(lift_pf.traj, "measured held lift",
-                 joint_sample.full_q, joint_sample.full_q[7:])
+                 joint_sample.full_q, joint_sample.full_q[spec.arm_dof:])
     start_wrist = validate_se3(planner.fk_wrist(lift[0]),
                                name="measured lift start FK")
     goal_wrist = start_wrist.copy()
@@ -286,7 +286,7 @@ def plan_measured_lift_chain(
         # the measured squeeze pose go stale before the lift can start.
         planning = InsertionPreflight(
             "lift_only_pass", lift, None, None, None, 0,
-            joint_sample.full_q[7:].copy(), "measured",
+            joint_sample.full_q[spec.arm_dof:].copy(), "measured",
             ({"stage": "measured_lift", "success": True,
               "planner_api": "plan_lift_preflight"},))
         return result(NOMINAL_UNBOUNDED_LIFT_STATUS, planning=planning,
@@ -299,7 +299,7 @@ def plan_measured_lift_chain(
         planner=planner, trial_scene=trial.trial_scene,
         shared_root=runner.shared_root, calibration=runner.calibration,
         targets=targets, start_q=lift[-1],
-        held_hand_q=joint_sample.full_q[7:],
+        held_hand_q=joint_sample.full_q[spec.arm_dof:],
         held_hand_source="measured", limits=limits,
         axial_waypoint_step_m=axial_waypoint_step_m,
         lift_trajectory=lift,
@@ -402,7 +402,7 @@ def verify_measured_lift_chain(
                     set(archive.files) != {"lift"}):
                 raise ValueError("nominal measured lift must save only its lift")
             start = np.asarray(report["measured_start"]["full_q"], dtype=float)
-            held = start[7:]
+            held = start[end_effector_spec().arm_dof:]
             lift = _path(archive["lift"], "saved measured lift", start, held)
             tail = lift[-1]
             for name in ("transfer", "axial"):

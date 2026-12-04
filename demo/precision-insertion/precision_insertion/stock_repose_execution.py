@@ -43,6 +43,8 @@ class StockReposeExecutor:
                 clear_view.executor is not executor):
             raise TypeError("stock repose needs the session FR3, feedback and interlock")
         self.executor = executor
+        self.arm_dof = int(getattr(
+            executor, "arm_dof", getattr(clear_view, "_arm_dof", 7)))
         self.planner = planner
         self.clear_view = clear_view
         self.read_state = read_state
@@ -159,17 +161,17 @@ class StockReposeExecutor:
                                atol=1e-4, rtol=0):
                 raise ValueError("stock repose paths do not join")
         if not np.allclose(
-                paths["held_descent"][-1, :7],
-                paths["post_release_lift"][0, :7], atol=1e-4, rtol=0):
+                paths["held_descent"][-1, :self.arm_dof],
+                paths["post_release_lift"][0, :self.arm_dof], atol=1e-4, rtol=0):
             raise ValueError("stock repose release does not join held descent")
         start = self.read_state()
         if not isinstance(start, LiveRobotState):
             raise TypeError("stock repose needs measured starting joints")
         self.clear_view._validate_feedback(start, phase="stock_repose_start")
         first = paths["pickup_approach"][0]
-        if (np.max(np.abs(start.full_q[:7] - first[:7])) >
+        if (np.max(np.abs(start.full_q[:self.arm_dof] - first[:self.arm_dof])) >
                 self.clear_view.max_arm_error_rad or
-                np.max(np.abs(start.full_q[7:] - first[7:])) >
+                np.max(np.abs(start.full_q[self.arm_dof:] - first[self.arm_dof:])) >
                 self.clear_view.max_hand_error_rad):
             raise ValueError("stock repose pickup start differs from measured robot")
         folder = Path(output_dir).expanduser().resolve()

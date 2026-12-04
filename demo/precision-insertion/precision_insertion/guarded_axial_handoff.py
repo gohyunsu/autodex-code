@@ -169,8 +169,8 @@ def _build_record(
             planning["sample_counts"].get("transfer") !=
             len(transfer) or
             not np.array_equal(axial[0], transfer[-1]) or
-            not np.allclose(axial[:, 7:], held, atol=1e-8, rtol=0) or
-            not np.allclose(transfer[:, 7:], held, atol=1e-8, rtol=0)):
+            not np.allclose(axial[:, spec.arm_dof:], held, atol=1e-8, rtol=0) or
+            not np.allclose(transfer[:, spec.arm_dof:], held, atol=1e-8, rtol=0)):
         raise ValueError("axial path is discontinuous or changes the grasp")
     decision_at = float(decision_timestamp_s)
     return {

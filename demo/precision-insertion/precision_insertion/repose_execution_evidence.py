@@ -13,7 +13,7 @@ import math
 from pathlib import Path
 
 import numpy as np
-from autodex.utils.robot_config import FR3_CLEAR_VIEW, INSPIRE_INIT
+from autodex.utils.robot_config import FR3_CLEAR_VIEW, INSPIRE_INIT, XARM_CLEAR_VIEW
 from .end_effector import full_dof_end_effector_spec
 
 
@@ -156,7 +156,7 @@ def verify_repose_execution_evidence(
             # free-hand joints. Stock AutoDex likewise does not require exact
             # finger closure after squeeze. The open-hand release and exit
             # checkpoints still require all thirteen measured joints.
-            checked = slice(None, 7) if index < 4 else slice(None)
+            checked = slice(None, spec.arm_dof) if index < 4 else slice(None)
             if (stamp <= previous or q.shape != (spec.full_dof,) or
                     not np.isfinite(q).all() or
                     endpoint.shape != (spec.full_dof,) or
@@ -166,8 +166,8 @@ def verify_repose_execution_evidence(
         final_q = np.asarray(checkpoints[-1]["state"]["full_q"], dtype=float)
         expected_open = (np.asarray(INSPIRE_INIT, dtype=float)
                          if spec.name == "inspire" else spec.open_q)
-        if (np.max(np.abs(final_q[:7] - FR3_CLEAR_VIEW)) > 0.05 or
-                np.max(np.abs(final_q[7:] - expected_open)) > 0.05):
+        if (np.max(np.abs(final_q[:spec.arm_dof] - (XARM_CLEAR_VIEW if spec.robot_arm == "xarm" else FR3_CLEAR_VIEW))) > 0.05 or
+                np.max(np.abs(final_q[spec.arm_dof:] - expected_open)) > 0.05):
             raise ValueError("stock repose did not clear the camera view")
         return {
             "path": str(source), "sha256": _sha(source),

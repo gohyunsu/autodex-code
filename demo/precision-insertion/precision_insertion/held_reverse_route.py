@@ -16,7 +16,7 @@ from typing import Sequence
 import numpy as np
 
 from autodex.utils.conversion import cart2se3, se32cart
-from autodex.utils.robot_config import FR3_CLEAR_VIEW
+from autodex.utils.robot_config import FR3_CLEAR_VIEW, XARM_CLEAR_VIEW
 
 from .axis_jacobian import _fixed_world_cfg
 from .end_effector import planner_end_effector_spec
@@ -46,16 +46,17 @@ def _join(
     arm_velocity_rad_s: float, traj_dt_s: float,
 ) -> np.ndarray:
     """Sample a short join using the stock follower's joint velocity scale."""
+    spec = planner_end_effector_spec(planner)
     step = min(limits.max_joint_step_rad,
                arm_velocity_rad_s * traj_dt_s * .75)
-    count = max(2, math.ceil(float(np.max(np.abs(end[:7] - start[:7]))) /
+    count = max(2, math.ceil(float(np.max(np.abs(end[:spec.arm_dof] - start[:spec.arm_dof]))) /
                              step) + 1)
     while True:
         path = np.linspace(start, end, count, dtype=np.float64)
         wrist = [validate_se3(planner.fk_wrist(q), name="reverse join FK")
                  for q in path]
         if all(
-            np.max(np.abs(path[i, :7] - path[i - 1, :7])) <=
+            np.max(np.abs(path[i, :spec.arm_dof] - path[i - 1, :spec.arm_dof])) <=
             limits.max_joint_step_rad and
             np.linalg.norm(wrist[i][:3, 3] - wrist[i - 1][:3, 3]) <=
             limits.max_wrist_step_m and
@@ -85,7 +86,7 @@ def assemble_reverse_held_trajectory(
     if current.shape != (spec.full_dof,) or not np.isfinite(current).all():
         raise ValueError(
             f"reverse route needs measured FR3/{spec.name} joints")
-    held_hand = current[7:].copy()
+    held_hand = current[spec.arm_dof:].copy()
     xy_source = [
         (f"xy_{i}", _joint_path(
             path, f"executed XY {i}", full_dof=spec.full_dof))
@@ -103,7 +104,7 @@ def assemble_reverse_held_trajectory(
     reversed_parts = []
     for name, path in source:
         segment = path[::-1].copy()
-        segment[:, 7:] = held_hand
+        segment[:, spec.arm_dof:] = held_hand
         reversed_parts.append((f"reverse_{name}", segment))
     parts = []
     previous = current
@@ -162,6 +163,7 @@ def plan_held_reverse_route(
             not isinstance(trial_scene.get("mesh"), dict) or
             not isinstance(trial_scene["mesh"].get("target"), dict)):
         raise ValueError("reverse route needs this attempt's trial scene")
+    spec = planner_end_effector_spec(planner)
     key = validate_se3(current_key_pose_robot, name="current held key pose")
     original = validate_se3(original_key_pose_robot,
                             name="original tabletop key pose")
@@ -173,7 +175,7 @@ def plan_held_reverse_route(
         executed_lift_trajectory=executed_lift_trajectory, limits=limits,
         arm_velocity_rad_s=arm_velocity_rad_s, traj_dt_s=traj_dt_s)
     current = np.asarray(current_q, dtype=np.float64)
-    held_hand = current[7:].copy()
+    held_hand = current[spec.arm_dof:].copy()
     held_relation = np.linalg.inv(key) @ validate_se3(
         planner.fk_wrist(current), name="current held wrist FK")
     wrist = _egress_audit_wrist_samples(planner=planner, parts=parts)
@@ -206,10 +208,12 @@ def plan_held_reverse_route(
     mesh_offset = np.linalg.inv(original) @ cart2se3(
         np.asarray(target["pose"], dtype=np.float64))
     target["pose"] = se32cart(release_key @ mesh_offset).tolist()
+    clear_view = (XARM_CLEAR_VIEW if spec.robot_arm == "xarm"
+                  else FR3_CLEAR_VIEW)
     retract = planner.plan_js_to_init(
-        scene, held_path[-1, :7],
-        start_hand_qpos=planner_end_effector_spec(planner).open_q,
-        goal_arm_qpos=np.asarray(FR3_CLEAR_VIEW))
+        scene, held_path[-1, :spec.arm_dof],
+        start_hand_qpos=spec.open_q,
+        goal_arm_qpos=np.asarray(clear_view))
     if retract is None:
         raise ValueError("reverse release has no open-hand clear-view path")
     retract = _joint_path(

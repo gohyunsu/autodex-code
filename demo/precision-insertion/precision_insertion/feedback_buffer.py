@@ -19,6 +19,7 @@ from typing import Callable
 import numpy as np
 
 from .key_perception import KeyPoseObservation
+from .end_effector import end_effector_spec
 from .live_robot_state import (
     FeedbackTimeAlignmentUnavailable, FrankaStateUnavailable,
     LiveRobotState,
@@ -136,9 +137,10 @@ class ExposureStateBuffer:
         # The bounded request interval can include FoundPose inference. Its
         # duration is not a camera/robot timestamp error.
         reference = segment[0]
+        spec = end_effector_spec(reference.end_effector)
         for row in segment:
             if (np.max(np.abs(row.arm_qvel)) > self.max_arm_velocity_rad_s or
-                    np.max(np.abs(row.full_q[:7] - reference.full_q[:7])) >
+                    np.max(np.abs(row.full_q[:spec.arm_dof] - reference.full_q[:spec.arm_dof])) >
                     self.max_arm_hold_drift_rad or
                     np.max(np.abs(row.hand_raw_measured -
                                   reference.hand_raw_measured)) >
@@ -209,9 +211,10 @@ class ExposureStateBuffer:
                 self.max_bracket_span_s):
             raise ValueError("raw exposure feedback bracket is too wide")
         reference = segment[0]
+        spec = end_effector_spec(reference.end_effector)
         for row in segment:
             if (np.max(np.abs(row.arm_qvel)) > self.max_arm_velocity_rad_s or
-                    np.max(np.abs(row.full_q[:7] - reference.full_q[:7])) >
+                    np.max(np.abs(row.full_q[:spec.arm_dof] - reference.full_q[:spec.arm_dof])) >
                     self.max_arm_hold_drift_rad or
                     np.max(np.abs(row.hand_raw_measured -
                                   reference.hand_raw_measured)) >
