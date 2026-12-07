@@ -1,7 +1,9 @@
 """Relocate a recorded alignment experiment after a Franka base move.
 
-The camera reference frame is unchanged between hand-eye solutions, so
-C2R_new @ inv(C2R_old) maps old Franka-base coordinates into the new base.
+The camera reference frame is unchanged between hand-eye solutions. ``C2R``
+maps robot coordinates into that common camera/world frame, so old Franka
+coordinates are re-expressed in the new base with
+``inv(C2R_new) @ C2R_old``.
 """
 
 from __future__ import annotations
@@ -57,7 +59,7 @@ def _write_json(path: Path, payload: dict) -> None:
 def robot_base_change(c2r_old, c2r_new) -> np.ndarray:
     old = _se3(c2r_old, name="old C2R")
     new = _se3(c2r_new, name="new C2R")
-    return _se3(new @ np.linalg.inv(old), name="robot-base change")
+    return _se3(np.linalg.inv(new) @ old, name="robot-base change")
 
 
 def transform_pose(transform, pose) -> np.ndarray:
@@ -194,7 +196,7 @@ def materialize_relocated_assets(
     provenance = {
         "schema": RELOCATION_SCHEMA,
         "created_at_s": time.time(),
-        "method": "C2R_new_times_inverse_C2R_old",
+        "method": "inverse_C2R_new_times_C2R_old",
         "assumption": "camera_world_frame_is_unchanged",
         "old_c2r_path": str(old_c2r_path),
         "old_c2r_sha256": _sha256(old_c2r_path),

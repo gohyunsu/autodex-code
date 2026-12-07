@@ -2,8 +2,9 @@
 
 This experiment reuses the four upright key positions that completed the
 earlier 12-trial campaign. The old and new hand-eye solutions share the same
-camera/world calibration. Preparation reexpresses every old robot-frame point
-with T_new_robot_from_old_robot = C2R_new @ inverse(C2R_old). It transforms the
+camera/world calibration. Since C2R maps robot coordinates into the common
+camera/world frame, preparation reexpresses every old robot-frame point with
+T_new_robot_from_old_robot = inverse(C2R_new) @ C2R_old. It transforms the
 support plane, four key positions, and the 1/3/5 mm socket targets. Original
 records remain unchanged.
 
@@ -17,6 +18,8 @@ records remain unchanged.
 Both use the same four positions, three repeats per position, table/0/000,
 Franka + Robotiq 2F-85, a fresh socket measurement per trial, disabled task
 labels, and separate force-limit logging.
+
+This fixed vertical-socket ablation explicitly uses `table_constrained_body` with the latest Franka hand--eye and the corrected support plane. The general unconstrained 6D socket mode remains available outside this launcher.
 
 ## Local-only runtime and commands
 

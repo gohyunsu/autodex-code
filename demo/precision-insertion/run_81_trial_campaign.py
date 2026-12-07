@@ -276,7 +276,8 @@ def prepare_socket_for_slot(
     env.update({
         "PRECISION_SYSTEM_PROFILE": str(system_profile),
         "PRECISION_END_EFFECTOR": "robotiq_2f85",
-        "PRECISION_ATTACH_CAMERAS": "0",
+        "PRECISION_ATTACH_CAMERAS":
+            os.environ.get("PRECISION_ATTACH_CAMERAS", "0"),
         # Every slot uses the same capture basename ("measurement"). Keep
         # its crash-persistent local trace under this slot's unique root so a
         # prior attempt cannot collide with a later unattended retry.
@@ -557,11 +558,11 @@ def run_slot(
             condition["experiment_profile"],
         "PRECISION_END_EFFECTOR": "robotiq_2f85",
         "PRECISION_SKIP_LABELING": "1",
-        # The dedicated capture4 daemon is currently idle between trials
-        # (READY, controller=None).  Each campaign invocation therefore owns
-        # and arms the four-camera stream for its session instead of assuming
-        # that a separate teleoperation controller is still running.
-        "PRECISION_ATTACH_CAMERAS": "0",
+        # Preserve an explicit deployment choice.  The ordinary campaign owns
+        # and arms capture4, while a workstation with a commissioned persistent
+        # stream can attach read-only without stealing its controller lease.
+        "PRECISION_ATTACH_CAMERAS":
+            os.environ.get("PRECISION_ATTACH_CAMERAS", "0"),
         # Grasp identity stays fixed; MV-GoTrack owns only the continuously
         # measured held-key pose and pre-insertion axis/XY correction.
         "PRECISION_XY_ESTIMATOR": condition["xy_estimator"],

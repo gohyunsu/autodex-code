@@ -45,9 +45,12 @@ def test_robot_base_change_reexpresses_same_world_point():
     ])
     new = _pose(rotation, (.1, -.2, .3))
     transform = robot_base_change(np.eye(4), new)
-    assert transform == pytest.approx(new)
-    assert transform_point(transform, [1., 0., 0.]) == pytest.approx(
-        new[:3, :3] @ [1., 0., 0.] + new[:3, 3])
+    assert transform == pytest.approx(np.linalg.inv(new))
+    old_point = np.asarray([1., 0., 0.])
+    new_point = transform_point(transform, old_point)
+    # Both robot-frame coordinates map to the same common world point.
+    new_point_world = new[:3, :3] @ new_point + new[:3, 3]
+    assert new_point_world == pytest.approx(old_point)
 
 
 def test_relocation_transforms_plane_and_catalog_consistently():
