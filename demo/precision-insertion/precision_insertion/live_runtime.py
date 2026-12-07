@@ -140,7 +140,7 @@ def inspect_live_inputs(
 ) -> dict:
     """Check current v8 inputs without cameras, CUDA or robot construction."""
     if xy_estimator not in {
-            "vlm", "tracked_tip", "sam_half_ellipse", "mvgotrack"}:
+            "none", "vlm", "tracked_tip", "sam_half_ellipse", "mvgotrack"}:
         raise ValueError("unknown failed-trial XY estimator")
     if same_trial_alignment_source not in {"endpoint", "partial_shape"}:
         raise ValueError("unknown same-trial alignment source")
@@ -405,7 +405,7 @@ def run_integrated_live_session(
     if options.label_mode == "evidence_fused":
         raise ValueError("current cylinder live loop needs vlm_only or manual labels")
     if options.xy_estimator not in {
-            "vlm", "tracked_tip", "sam_half_ellipse", "mvgotrack"}:
+            "none", "vlm", "tracked_tip", "sam_half_ellipse", "mvgotrack"}:
         raise ValueError("unknown next-trial XY estimator")
     if options.same_trial_alignment_source not in {"endpoint", "partial_shape"}:
         raise ValueError("unknown same-trial alignment source")
@@ -417,6 +417,10 @@ def run_integrated_live_session(
             not math.isfinite(options.same_trial_xy_tolerance_m) or
             options.same_trial_xy_tolerance_m <= 0):
         raise ValueError("same-trial XY tolerance must be positive metres")
+    if (options.xy_estimator == "none" and
+            options.same_trial_xy_tolerance_m is not None):
+        raise ValueError(
+            "disabled XY estimation cannot enable same-trial correction")
     if (not math.isfinite(options.same_trial_max_step_m) or
             options.same_trial_max_step_m <= 0):
         raise ValueError("same-trial XY step must be positive metres")

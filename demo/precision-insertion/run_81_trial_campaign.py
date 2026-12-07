@@ -36,6 +36,29 @@ POSES = (("upright", "table/0/000"),
 UPRIGHT_POSES = (("upright", "table/0/000"),)
 POSE_CANDIDATES = dict(POSES)
 ARCHIVE_SUCCESS = "archived_verified_source_deleted"
+ALIGNMENT_CONDITIONS = {
+    "mvgotrack": {
+        "experiment_profile": "mvgotrack_axis_alignment_capture4.env.sh",
+        "xy_estimator": "mvgotrack",
+        "held_key_tracking": "mvgotrack_continuous_6d",
+        "preinsertion_correction": "mvgotrack_socket_axis_xy_and_tilt",
+    },
+    "nominal_direct": {
+        "experiment_profile":
+            "alignment_ablation_nominal_direct_capture4.env.sh",
+        "xy_estimator": "none",
+        "held_key_tracking": "disabled",
+        "preinsertion_correction": "disabled_direct_nominal_insertion",
+    },
+    "sam_half_ellipse": {
+        "experiment_profile":
+            "alignment_ablation_sam_half_ellipse_capture4.env.sh",
+        "xy_estimator": "sam_half_ellipse",
+        "held_key_tracking": "disabled",
+        "preinsertion_correction":
+            "saved_preinsert_multiview_sam_half_ellipse_xy_and_tilt",
+    },
+}
 
 
 def _atomic_json(path: Path, payload: dict) -> None:
@@ -517,16 +540,21 @@ def run_slot(
     slot: dict, campaign_root: Path, *, system_profile: Path,
     endpoint_catalog: Path | None = None,
     record_video: bool = True,
+    alignment_condition: str = "mvgotrack",
 ) -> dict:
     stamp = time.strftime("%Y%m%d_%H%M%S")
     campaign_tag = slot.get("campaign_tag", "campaign81")
     tag = (f"{campaign_tag}_s{slot['slot_index']:03d}_{slot['position_id']}_"
            f"{slot['pose_name']}_n{slot['repeat']}_{stamp}")
+    condition = ALIGNMENT_CONDITIONS.get(alignment_condition)
+    if condition is None:
+        raise ValueError(
+            f"unknown alignment condition: {alignment_condition}")
     env = dict(os.environ)
     env.update({
         "PRECISION_SYSTEM_PROFILE": str(system_profile),
         "PRECISION_EXPERIMENT_PROFILE":
-            "mvgotrack_axis_alignment_capture4.env.sh",
+            condition["experiment_profile"],
         "PRECISION_END_EFFECTOR": "robotiq_2f85",
         "PRECISION_SKIP_LABELING": "1",
         # The dedicated capture4 daemon is currently idle between trials
@@ -536,7 +564,7 @@ def run_slot(
         "PRECISION_ATTACH_CAMERAS": "0",
         # Grasp identity stays fixed; MV-GoTrack owns only the continuously
         # measured held-key pose and pre-insertion axis/XY correction.
-        "PRECISION_XY_ESTIMATOR": "mvgotrack",
+        "PRECISION_XY_ESTIMATOR": condition["xy_estimator"],
         "PRECISION_FORCE_LIMIT_ACTION": "release_and_continue",
         "PRECISION_KEY_ALREADY_PLACED": "1",
         "PRECISION_EXTRACT_AFTER_SUCCESS": "1",
@@ -582,9 +610,10 @@ def run_slot(
         "log_path": str(log_path),
         "evidence": collect_slot_evidence(run_dir, receipt_dir),
         "execution_contract": {
+            "alignment_condition": alignment_condition,
             "vlm_labeling": "disabled",
-            "held_key_tracking": "mvgotrack_continuous_6d",
-            "preinsertion_correction": "mvgotrack_socket_axis_xy_and_tilt",
+            "held_key_tracking": condition["held_key_tracking"],
+            "preinsertion_correction": condition["preinsertion_correction"],
             "force_limit_action": "release_and_continue",
             "fresh_socket_session": True,
             "camera_stream_ownership": "per_trial_controller",
@@ -890,6 +919,10 @@ def main(argv=None) -> int:
         "--endpoint-catalog", type=Path,
         help="explicit screened catalog used by every campaign slot")
     parser.add_argument(
+        "--alignment-condition", choices=tuple(ALIGNMENT_CONDITIONS),
+        help=("alignment implementation required by this campaign; when "
+              "omitted, use its manifest contract or legacy mvgotrack"))
+    parser.add_argument(
         "--max-launch-retries", type=int, default=3,
         help=("maximum launch failures for one slot in this invocation; "
               "historical failures never prevent resume"))
@@ -948,6 +981,8 @@ def main(argv=None) -> int:
                 root, center_x=args.center_x, center_y=args.center_y,
                 spacing_m=args.spacing_m, poses=poses,
                 campaign_tag=campaign_tag)
+            if args.alignment_condition is not None:
+                manifest["alignment_condition"] = args.alignment_condition
             if args.import_completed_from is not None:
                 source_path = args.import_completed_from.expanduser().resolve()
                 source = json.loads(source_path.read_text(encoding="utf-8"))
@@ -966,6 +1001,17 @@ def main(argv=None) -> int:
         if (manifest.get("schema") not in {SCHEMA, LEGACY_SCHEMA} or
                 len(manifest.get("slots", ())) != expected_trials):
             raise ValueError("invalid precision-insertion campaign manifest")
+        manifest_alignment = manifest.get(
+            "alignment_condition", "mvgotrack")
+        if manifest_alignment not in ALIGNMENT_CONDITIONS:
+            raise ValueError(
+                f"unknown manifest alignment condition: {manifest_alignment}")
+        if (args.alignment_condition is not None and
+                args.alignment_condition != manifest_alignment):
+            raise ValueError(
+                "CLI alignment condition differs from campaign manifest")
+        alignment_condition = (
+            args.alignment_condition or manifest_alignment)
         if reconcile_pending_candidate_policy(manifest):
             manifest["updated_at_s"] = time.time()
             _atomic_json(manifest_path, manifest)
@@ -1024,7 +1070,8 @@ def main(argv=None) -> int:
                 result = run_slot(
                     slot, root, system_profile=args.system_profile,
                     endpoint_catalog=args.endpoint_catalog,
-                    record_video=args.video_recording)
+                    record_video=args.video_recording,
+                    alignment_condition=alignment_condition)
                 launches_this_invocation += 1
                 archive_required = (
                     args.archive_between_trials and args.video_recording)

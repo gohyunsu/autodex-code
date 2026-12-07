@@ -291,7 +291,8 @@ def test_historical_launch_failures_do_not_exhaust_new_resume(tmp_path,
     cleanups = []
 
     def fake_run(slot, campaign_root, *, system_profile,
-                     endpoint_catalog=None, record_video=True):
+                     endpoint_catalog=None, record_video=True,
+                     alignment_condition="mvgotrack"):
         calls.append(slot["slot_index"])
         return {"completed_physical_trial": False,
                 "evidence": {"recording_receipt": str(

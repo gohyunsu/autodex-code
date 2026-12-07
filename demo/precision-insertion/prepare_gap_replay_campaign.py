@@ -23,7 +23,7 @@ def main(argv=None) -> int:
     sync.add_argument("--output", type=Path, required=True)
     prepare = sub.add_parser("prepare")
     prepare.add_argument("--position-catalog", type=Path, required=True)
-    prepare.add_argument("--gap-mm", type=int, choices=(3, 5), required=True)
+    prepare.add_argument("--gap-mm", type=int, choices=(1, 3, 5), required=True)
     prepare.add_argument("--campaign-root", type=Path, required=True)
     prepare.add_argument("--repeats", type=int, default=3)
     prepare.add_argument("--campaign-tag")

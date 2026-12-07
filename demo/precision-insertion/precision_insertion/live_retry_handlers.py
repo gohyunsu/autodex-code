@@ -67,6 +67,21 @@ class LiveGroundedRetryHandlers:
 
     def assess_for_next_trial(self, runner, decision: SessionDecision) -> None:
         self._require(runner, decision, "assess_saved_preinsert_xy")
+        if self.xy_estimator == "none":
+            diagnostic_index = runner._retry_assessment_index
+            diagnostic_path = self._report(
+                runner, "xy_retry_assessments", diagnostic_index)
+            diagnostic_path.parent.mkdir(parents=True, exist_ok=True)
+            diagnostic_path.write_text(json.dumps({
+                "schema": "precision_insertion_xy_diagnostic_disabled_v1",
+                "attempt_id": runner.active_attempt.attempt_id,
+                "candidate_id": decision.candidate_id,
+                "reason": "preinsertion_alignment_disabled",
+            }, indent=2) + "\n", encoding="utf-8")
+            runner._retry_assessment_index += 1
+            self._unavailable(
+                runner, "preinsertion_alignment_disabled", diagnostic_path)
+            return
         if runner._postlift_report_path is None:
             raise ValueError("retry needs this attempt's saved post-lift plan")
         diagnostic_index = runner._retry_assessment_index

@@ -18,7 +18,7 @@ import time
 POSITION_SCHEMA = "precision_insertion_key_position_catalog_v1"
 CAMPAIGN_SCHEMA = "precision_insertion_zerodex_campaign_v2"
 FIXED_CANDIDATE = "table/0/000"
-SUPPORTED_REPLAY_GAPS_MM = (3, 5)
+SUPPORTED_REPLAY_GAPS_MM = (1, 3, 5)
 
 
 def _sha256(path: Path) -> str:
