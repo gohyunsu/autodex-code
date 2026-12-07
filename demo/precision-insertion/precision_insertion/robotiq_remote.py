@@ -102,16 +102,30 @@ class RobotiqRemote:
         # transaction for every feedback-sampler tick.  The lock is required
         # because the sampler and the motion-completion loop share this SUB
         # socket, just as they share the command socket above.
-        try:
-            with self._state_lock:
-                packed = self._state.recv()
-        except zmq.Again as exc:
-            raise TimeoutError(
-                "Capture4 Robotiq state stream timed out") from exc
-        response = msgpack.unpackb(packed, raw=False)
-        if response.get("type") == "gripper_error":
-            raise RuntimeError(response.get(
+        deadline = time.monotonic() + self.timeout_ms / 1000.0
+        last_error: str | None = None
+        while True:
+            try:
+                with self._state_lock:
+                    packed = self._state.recv()
+            except zmq.Again as exc:
+                detail = f"; last device error: {last_error}" if last_error else ""
+                raise TimeoutError(
+                    f"Capture4 Robotiq state stream timed out{detail}") from exc
+            response = msgpack.unpackb(packed, raw=False)
+            if response.get("type") != "gripper_error":
+                break
+            # Capture4 publishes one error packet when a single Modbus poll
+            # misses its 11-byte reply.  The next 50 Hz status packet normally
+            # contains the valid state.  Do not turn that one dropped serial
+            # sample into a robot-episode abort; keep the existing timeout as
+            # the bound for a genuinely unavailable gripper.
+            last_error = str(response.get(
                 "error", "Capture4 Robotiq state stream failed"))
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    "Capture4 Robotiq state stream remained unavailable; "
+                    f"last device error: {last_error}")
         if response.get("type") != "gripper_state":
             raise RuntimeError("Capture4 Robotiq state stream is malformed")
         state = self._state_body(response)

@@ -112,6 +112,7 @@ def test_feedback_reads_capture4_published_state_not_command_port():
             raise AssertionError("feedback must not poll the command port")
 
     client = object.__new__(RobotiqRemote)
+    client.timeout_ms = 3000
     client._state_lock = threading.Lock()
     client._state = PublishedState()
     client._command = ForbiddenCommand()
@@ -123,3 +124,30 @@ def test_feedback_reads_capture4_published_state_not_command_port():
     assert state["requested_position"] == 120
     np.testing.assert_allclose(state["qpos"], robotiq_q_from_position(118))
     np.testing.assert_allclose(state["action"], robotiq_q_from_position(120))
+
+
+def test_feedback_skips_one_transient_capture4_serial_error():
+    packets = iter((
+        {"type": "gripper_error", "time_ns": 122_000_000_000,
+         "error": "serial response timeout: got 0/11 bytes ()"},
+        {"type": "gripper_state", "time_ns": 123_000_000_000,
+         "state": {"activated": True, "go_to": False,
+                   "object_state": 2, "requested_position": 255,
+                   "position": 166}},
+    ))
+
+    class PublishedState:
+        def recv(self):
+            return msgpack.packb(next(packets), use_bin_type=True)
+
+    client = object.__new__(RobotiqRemote)
+    client.timeout_ms = 3000
+    client._state_lock = threading.Lock()
+    client._state = PublishedState()
+    client._last_command_position = 0
+
+    state = client.get_data()
+
+    assert state["time_ns"] == 123_000_000_000
+    assert state["object_state"] == 2
+    np.testing.assert_allclose(state["qpos"], robotiq_q_from_position(166))

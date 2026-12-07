@@ -630,6 +630,37 @@ def run_slot(
     }
     result["completed_physical_trial"] = completed_physical_trial(
         result["evidence"])
+    result["retry_allowed"] = True
+    if process.returncode != 0:
+        archives = sorted(run_dir.glob(
+            "trial_preflights/*/planned_trajectories.npz"))
+        if archives:
+            recovery_log = log_dir / f"{tag}.held_recovery.log"
+            recovery_started = time.time()
+            with recovery_log.open("x", encoding="utf-8") as stream:
+                recovered = subprocess.run([
+                    sys.executable, str(HERE / "recover_interrupted_pickup.py"),
+                    str(archives[-1]), "--auto-from-path",
+                ], cwd=REPO, env=env, stdout=stream,
+                   stderr=subprocess.STDOUT, text=True)
+            result["automatic_held_key_recovery"] = {
+                "attempted": True,
+                "completed": recovered.returncode == 0,
+                "exit_code": recovered.returncode,
+                "trajectory_archive": str(archives[-1]),
+                "log_path": str(recovery_log),
+                "started_at_s": recovery_started,
+                "completed_at_s": time.time(),
+            }
+            result["retry_allowed"] = recovered.returncode == 0
+        else:
+            # The complete path archive is written before physical pickup.
+            # A failure without it therefore has no held-key motion to undo.
+            result["automatic_held_key_recovery"] = {
+                "attempted": False,
+                "completed": True,
+                "reason": "no_physical_pickup_archive",
+            }
     return result
 
 
@@ -1134,6 +1165,17 @@ def main(argv=None) -> int:
                         write_aggregate_report(manifest, root)
                         return 3
                     break
+                if not result.get("retry_allowed", True):
+                    slot["status"] = "needs_attention"
+                    manifest["status"] = "needs_attention"
+                    manifest["recovery_failure"] = {
+                        "slot_index": slot["slot_index"],
+                        **result.get("automatic_held_key_recovery", {}),
+                    }
+                    manifest["updated_at_s"] = time.time()
+                    _atomic_json(manifest_path, manifest)
+                    write_aggregate_report(manifest, root)
+                    return 3
                 slot["status"] = "pending"
                 manifest["updated_at_s"] = time.time()
                 _atomic_json(manifest_path, manifest)
