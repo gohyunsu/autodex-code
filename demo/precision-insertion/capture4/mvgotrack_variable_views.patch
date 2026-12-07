@@ -1,0 +1,22 @@
+--- a/deploy/live_tracker.py
++++ b/deploy/live_tracker.py
+@@ -1802,2 +1802,4 @@
+         cfg = tracker_config(not args.no_bitmap_staging, output / "adapter_runtime")
++        if len(cameras) == 1:
++            cfg["min_views"] = 1
+         native_ok = NATIVE_OK_STATUSES.get(str(cfg.get("fusion_backend", "triangulate")), frozenset({"ok"}))
+@@ -2049,1 +2051,2 @@
+-    p.add_argument("--cameras", nargs=4, help="four camera serials (default: run_4view's spread selection)")
++    p.add_argument("--cameras", nargs="+",
++                   help="one or more camera serials (default: calibrated spread selection)")
+--- a/deploy/run_4view.py
++++ b/deploy/run_4view.py
+@@ -169,2 +169,8 @@
+-    cv2.imwrite(str(output), np.vstack([np.hstack(panels[:2]), np.hstack(panels[2:])]))
++    if not panels:
++        raise RuntimeError("Cannot render tracker preview without camera panels")
++    columns = min(2, len(panels))
++    rows = [np.hstack(panels[start:start + columns]) for start in range(0, len(panels), columns)]
++    if len(rows) > 1 and rows[-1].shape[1] < rows[0].shape[1]:
++        rows[-1] = cv2.copyMakeBorder(rows[-1], 0, 0, 0, rows[0].shape[1] - rows[-1].shape[1], cv2.BORDER_CONSTANT)
++    cv2.imwrite(str(output), np.vstack(rows))

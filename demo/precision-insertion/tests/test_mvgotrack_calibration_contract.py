@@ -118,3 +118,41 @@ def test_unused_camera_and_json_format_do_not_change_tracker_world(tmp_path):
 
     assert calibration_identity(calibration, CAMERAS) == baseline
     assert manager.calibration_identity(calibration) == baseline
+
+
+def test_tracker_camera_subset_is_independent_from_perception_views(
+        tmp_path, monkeypatch):
+    from precision_insertion.mvgotrack_runtime import MVGoTrackRuntimeConfig
+
+    calibration = _calibration(tmp_path / "calibration")
+    monkeypatch.setenv("PRECISION_CALIB_DIR", str(calibration))
+    monkeypatch.setenv(
+        "PRECISION_CAPTURE4_CAMERA_IDS", ",".join(CAMERAS))
+    monkeypatch.setenv(
+        "PRECISION_MVGOTRACK_CAMERA_IDS", CAMERAS[-1])
+
+    config = MVGoTrackRuntimeConfig.from_environment()
+
+    assert config.camera_ids == (CAMERAS[-1],)
+    assert config.expected_calibration_session.split(":")[1] == CAMERAS[-1]
+
+
+def test_capture4_command_uses_selected_camera_subset(tmp_path, monkeypatch):
+    manager = _manager()
+    remote = tmp_path / "remote"
+    _calibration(remote / "cam_param")
+    monkeypatch.setattr(manager, "ROOT", remote)
+    selected = (CAMERAS[-1], CAMERAS[0])
+    args = SimpleNamespace(
+        endpoint="tcp://capture4:5591", mesh=tmp_path / "key.obj",
+        object="key", init_pose=tmp_path / "pose.txt",
+        session=tmp_path / "session", cameras=selected)
+
+    command = manager._tracker_command(args)
+
+    camera_index = command.index("--cameras")
+    parameter_index = command.index("--cam-param")
+    assert tuple(command[camera_index + 1:parameter_index]) == selected
+    identity_index = command.index("--calib-session")
+    assert command[identity_index + 1] == manager.calibration_identity(
+        remote / "cam_param", selected)

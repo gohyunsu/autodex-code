@@ -622,6 +622,10 @@ def run_slot(
         "evidence": collect_slot_evidence(run_dir, receipt_dir),
         "execution_contract": {
             "alignment_condition": alignment_condition,
+            "tracker_camera_ids": [
+                value.strip() for value in env.get(
+                    "PRECISION_MVGOTRACK_CAMERA_IDS", "").split(",")
+                if value.strip()],
             "vlm_labeling": "disabled",
             "held_key_tracking": condition["held_key_tracking"],
             "preinsertion_correction": condition["preinsertion_correction"],

@@ -33,25 +33,42 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _camera_subset_sha256(path: Path) -> str:
+def _normalize_cameras(values) -> tuple[str, ...]:
+    cameras = tuple(values or CAMERAS)
+    if not cameras or len(set(cameras)) != len(cameras):
+        raise ValueError("tracker cameras must be a nonempty unique list")
+    unknown = sorted(set(cameras) - set(CAMERAS))
+    if unknown:
+        raise ValueError(f"uncommissioned tracker cameras: {unknown}")
+    return cameras
+
+
+def _argument_cameras(args) -> tuple[str, ...]:
+    return _normalize_cameras(getattr(args, "cameras", CAMERAS))
+
+
+def _camera_subset_sha256(path: Path, camera_ids=CAMERAS) -> str:
+    camera_ids = _normalize_cameras(camera_ids)
     values = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(values, dict):
         raise ValueError(f"camera calibration is not a mapping: {path}")
-    missing = [camera for camera in CAMERAS if camera not in values]
+    missing = [camera for camera in camera_ids if camera not in values]
     if missing:
         raise ValueError(f"camera calibration lacks {missing}: {path}")
     payload = json.dumps(
-        {camera: values[camera] for camera in CAMERAS},
+        {camera: values[camera] for camera in camera_ids},
         sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
 
-def calibration_identity(cam_param: Path | None = None) -> str:
+def calibration_identity(cam_param: Path | None = None,
+                         camera_ids=CAMERAS) -> str:
     """Identify the exact camera world used by tracker input and output."""
+    camera_ids = _normalize_cameras(camera_ids)
     root = ROOT / "cam_param" if cam_param is None else Path(cam_param)
-    intrinsic = _camera_subset_sha256(root / "intrinsics.json")
-    extrinsic = _camera_subset_sha256(root / "extrinsics.json")
-    cameras = ",".join(CAMERAS)
+    intrinsic = _camera_subset_sha256(root / "intrinsics.json", camera_ids)
+    extrinsic = _camera_subset_sha256(root / "extrinsics.json", camera_ids)
+    cameras = ",".join(camera_ids)
     return f"precision_calib_v1:{cameras}:{intrinsic}:{extrinsic}"
 
 
@@ -79,6 +96,18 @@ def _spawn(name: str, command: list[str]) -> int:
     environment["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
     environment["CUDA_VISIBLE_DEVICES"] = "0"
     environment["EGL_DEVICE_ID"] = "0"
+    # Match MV-GoTrack's commissioned launch wrappers.  These vendored
+    # modules are part of the checkout, not pip packages, and must remain on
+    # PYTHONPATH when the experiment manager starts live_tracker.py directly.
+    import_roots = (
+        SOURCE,
+        SOURCE / "external" / "bop_toolkit",
+        SOURCE / "external" / "dinov2",
+    )
+    inherited = environment.get("PYTHONPATH", "")
+    environment["PYTHONPATH"] = os.pathsep.join(
+        [*(str(path) for path in import_roots),
+         *([inherited] if inherited else [])])
     process = subprocess.Popen(
         command, stdin=subprocess.DEVNULL, stdout=log,
         stderr=subprocess.STDOUT, start_new_session=True, env=environment)
@@ -129,6 +158,7 @@ def _write_active_tracker(args) -> None:
         "mesh": str(Path(args.mesh).resolve()),
         "mesh_sha256": _file_sha256(args.mesh),
         "session": str(Path(args.session).resolve()),
+        "camera_ids": list(_argument_cameras(args)),
         "started_at_s": time.time(),
     }
     path = STATE / ACTIVE_TRACKER
@@ -172,6 +202,7 @@ def _write_active_multi(args, objects: list[dict]) -> None:
         "mode": "multi",
         "objects": objects,
         "session": str(Path(args.session).resolve()),
+        "camera_ids": list(_argument_cameras(args)),
         "started_at_s": time.time(),
     }
     path = STATE / ACTIVE_TRACKER
@@ -182,8 +213,11 @@ def _write_active_multi(args, objects: list[dict]) -> None:
     temporary.replace(path)
 
 
-def _same_multi_geometry(active: dict | None, objects: list[dict]) -> bool:
+def _same_multi_geometry(active: dict | None, objects: list[dict],
+                         camera_ids) -> bool:
     if active is None or active.get("mode") != "multi":
+        return False
+    if tuple(active.get("camera_ids", CAMERAS)) != _normalize_cameras(camera_ids):
         return False
     prior = active.get("objects")
     if not isinstance(prior, list) or len(prior) != len(objects):
@@ -211,29 +245,36 @@ def _reinit_mesh(args) -> Path | None:
     active = _active_tracker()
     if (active is None or active.get("mode", "single") != "single" or
             active["object"] != args.object or
-            active["mesh_sha256"] != _file_sha256(args.mesh)):
+            active["mesh_sha256"] != _file_sha256(args.mesh) or
+            tuple(active.get("camera_ids", CAMERAS)) !=
+            _argument_cameras(args)):
         return None
     path = Path(active["mesh"])
     return path if path.is_file() else None
 
 
 def _ensure_stream() -> None:
+    if os.environ.get("PRECISION_MVGOTRACK_MANAGE_STREAM", "1") != "1":
+        return
     if _pid("stream") is None:
         _spawn("stream", [
             str(PYTHON), str(ROOT / "mvgotrack_stream.py"),
-            "--cameras", *CAMERAS, "--port", "5484"])
+            "--cameras", *CAMERAS, "--port", "5484",
+            "--bind", os.environ.get(
+                "PRECISION_MVGOTRACK_STREAM_BIND", "127.0.0.1")])
 
 
 def _tracker_command(args) -> list[str]:
+    cameras = _argument_cameras(args)
     endpoint = args.endpoint.replace("147.46.219.136", "0.0.0.0")
     return [
         str(PYTHON), str(SOURCE / "deploy/live_tracker.py"),
         "--source", "stream", "--endpoint", endpoint,
         "--mesh", str(args.mesh), "--object", args.object,
         "--init-pose", str(args.init_pose),
-        "--cameras", *CAMERAS,
+        "--cameras", *cameras,
         "--cam-param", str(ROOT / "cam_param"),
-        "--calib-session", calibration_identity(),
+        "--calib-session", calibration_identity(camera_ids=cameras),
         "--pc-json", str(ROOT / "pc.json"),
         "--control-file", str(STATE / "tracker.control.json"),
         "--output", str(Path(args.session) / "tracker_output"),
@@ -243,14 +284,15 @@ def _tracker_command(args) -> list[str]:
 
 
 def _multi_tracker_command(args) -> list[str]:
+    cameras = _argument_cameras(args)
     endpoint = args.endpoint.replace("147.46.219.136", "0.0.0.0")
     return [
         str(PYTHON), str(SOURCE / "deploy/live_tracker.py"),
         "--source", "stream", "--endpoint", endpoint,
         "--objects", str(args.objects),
-        "--cameras", *CAMERAS,
+        "--cameras", *cameras,
         "--cam-param", str(ROOT / "cam_param"),
-        "--calib-session", calibration_identity(),
+        "--calib-session", calibration_identity(camera_ids=cameras),
         "--pc-json", str(ROOT / "pc.json"),
         "--control-file", str(STATE / "tracker.control.json"),
         "--output", str(Path(args.session) / "tracker_output"),
@@ -263,7 +305,8 @@ def start_multi(args) -> None:
     _ensure_stream()
     objects = _multi_specs(args.objects)
     active = _active_tracker()
-    if _pid("tracker") is not None and _same_multi_geometry(active, objects):
+    if (_pid("tracker") is not None and
+            _same_multi_geometry(active, objects, _argument_cameras(args))):
         _reinitialize_multi(objects)
         _write_active_multi(args, objects)
         return
@@ -302,10 +345,13 @@ def main() -> int:
     start.add_argument("--mesh", type=Path, required=True)
     start.add_argument("--init-pose", type=Path, required=True)
     start.add_argument("--endpoint", required=True)
+    start.add_argument("--cameras", nargs="+", default=CAMERAS)
     multi = sub.add_parser("start-multi")
     multi.add_argument("--session", type=Path, required=True)
     multi.add_argument("--objects", type=Path, required=True)
     multi.add_argument("--endpoint", required=True)
+    multi.add_argument("--cameras", nargs="+", default=CAMERAS)
+    sub.add_parser("start-stream")
     sub.add_parser("stop")
     sub.add_parser("status")
     args = parser.parse_args()
@@ -313,6 +359,8 @@ def main() -> int:
         start_or_reinit(args)
     elif args.action == "start-multi":
         start_multi(args)
+    elif args.action == "start-stream":
+        _ensure_stream()
     elif args.action == "stop":
         _stop("tracker")
         _stop("stream")

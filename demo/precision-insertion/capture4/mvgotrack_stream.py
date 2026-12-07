@@ -134,11 +134,12 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cameras", nargs="+", required=True)
     parser.add_argument("--port", type=int, default=5484)
+    parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--jpeg-quality", type=int, default=90)
     args = parser.parse_args()
     frames = LatestFrames(list(args.cameras), args.jpeg_quality)
     frames.start()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(frames))
+    server = ThreadingHTTPServer((args.bind, args.port), handler(frames))
     try:
         server.serve_forever()
     finally:

@@ -111,8 +111,9 @@ def calibration_identity(
 ) -> str:
     """Return the world-frame identity shared with capture4's tracker."""
     root = Path(calibration_dir).expanduser().resolve()
-    if len(camera_ids) < 2 or len(set(camera_ids)) != len(camera_ids):
-        raise ValueError("MV-GoTrack calibration needs unique camera IDs")
+    if not camera_ids or len(set(camera_ids)) != len(camera_ids):
+        raise ValueError(
+            "MV-GoTrack calibration needs at least one unique camera ID")
     intrinsic = _camera_subset_sha256(root / "intrinsics.json", camera_ids)
     extrinsic = _camera_subset_sha256(root / "extrinsics.json", camera_ids)
     cameras = ",".join(camera_ids)
@@ -209,8 +210,10 @@ class MVGoTrackRuntimeConfig:
                 Path(os.environ["PRECISION_CALIB_DIR"]).expanduser().resolve()),
             camera_ids=tuple(filter(None, (
                 value.strip() for value in os.environ.get(
-                    "PRECISION_CAPTURE4_CAMERA_IDS",
-                    ",".join(DEFAULT_CAPTURE4_CAMERAS)).split(",")))),
+                    "PRECISION_MVGOTRACK_CAMERA_IDS",
+                    os.environ.get(
+                        "PRECISION_CAPTURE4_CAMERA_IDS",
+                        ",".join(DEFAULT_CAPTURE4_CAMERAS))).split(",")))),
             reinitialize_at_checkpoint=(os.environ.get(
                 "PRECISION_MVGOTRACK_CHECKPOINT_REINIT", "1") == "1"),
         )
@@ -266,8 +269,11 @@ class MVGoTrackRuntime:
         self.config.validate()
 
     def _ssh(self, *arguments: str, check: bool = True) -> subprocess.CompletedProcess:
-        command = ["ssh", "-p", str(self.config.ssh_port),
-                   self.config.ssh_host, *map(str, arguments)]
+        if self.config.ssh_host == "local":
+            command = list(map(str, arguments))
+        else:
+            command = ["ssh", "-p", str(self.config.ssh_port),
+                       self.config.ssh_host, *map(str, arguments)]
         result = subprocess.run(
             command, check=False, text=True, capture_output=True,
             timeout=max(10., self.config.timeout_s + 5.))
@@ -279,6 +285,11 @@ class MVGoTrackRuntime:
         return result
 
     def _scp(self, source: Path, destination: str) -> None:
+        if self.config.ssh_host == "local":
+            target = Path(destination)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+            return
         subprocess.run(
             ["scp", "-P", str(self.config.ssh_port), str(source),
              f"{self.config.ssh_host}:{destination}"],
@@ -322,7 +333,8 @@ class MVGoTrackRuntime:
             "--object", self._tracked_object,
             "--mesh", str(self._remote_mesh),
             "--init-pose", str(remote_pose),
-            "--endpoint", self.config.endpoint)
+            "--endpoint", self.config.endpoint,
+            "--cameras", *self.config.camera_ids)
         local_log.write_text(result.stdout, encoding="utf-8")
         optimized = self._manager_result(result.stdout)
         optimized_frame = (None if optimized is None else
@@ -447,6 +459,7 @@ class MVGoTrackRuntime:
             "pose_world": observation.pose_world.tolist(),
             "source_capture_dir": str(observation.source_capture_dir),
             "tracker_endpoint": self.config.endpoint,
+            "tracker_camera_ids": list(self.config.camera_ids),
             "expected_calibration_session": (
                 self.config.expected_calibration_session),
         }
@@ -476,7 +489,8 @@ class MVGoTrackRuntime:
                 "--object", observation.key_object,
                 "--mesh", str(remote / mesh.name),
                 "--init-pose", str(remote / pose.name),
-                "--endpoint", self.config.endpoint)
+                "--endpoint", self.config.endpoint,
+                "--cameras", *self.config.camera_ids)
         (local / "manager_stdout.txt").write_text(
             result.stdout, encoding="utf-8")
         optimized_frame = self._manager_frame_index(result.stdout)

@@ -48,10 +48,19 @@ scp -P "$PORT" \
   "$HERE/capture4/mvgotrack_stream.py" \
   "$HERE/capture4/manage_mvgotrack.py" \
   "$HERE/capture4/mvgotrack_capture4.patch" \
+  "$HERE/capture4/mvgotrack_variable_views.patch" \
   "$HOST:$REMOTE/"
 ssh -p "$PORT" "$HOST" \
   "grep -q MVGOTRACK_ANY_GPU '$REMOTE/MV-GoTrack/deploy/live_tracker.py' || \
-   (cd '$REMOTE/MV-GoTrack' && patch -p1 < '$REMOTE/mvgotrack_capture4.patch')"
+   (cd '$REMOTE/MV-GoTrack' && patch -p1 < '$REMOTE/mvgotrack_capture4.patch'); \
+   if ! grep -q 'nargs=\"+\"' '$REMOTE/MV-GoTrack/deploy/live_tracker.py' || \
+      ! grep -q 'cfg\[\"min_views\"\] = 1' '$REMOTE/MV-GoTrack/deploy/live_tracker.py' || \
+      ! grep -q 'columns = min(2, len(panels))' '$REMOTE/MV-GoTrack/deploy/run_4view.py'; then \
+     (cd '$REMOTE/MV-GoTrack' && patch --forward --batch -p1 < '$REMOTE/mvgotrack_variable_views.patch') || true; \
+   fi; \
+   grep -q 'nargs=\"+\"' '$REMOTE/MV-GoTrack/deploy/live_tracker.py'; \
+   grep -q 'cfg\[\"min_views\"\] = 1' '$REMOTE/MV-GoTrack/deploy/live_tracker.py'; \
+   grep -q 'columns = min(2, len(panels))' '$REMOTE/MV-GoTrack/deploy/run_4view.py'"
 ssh -p "$PORT" "$HOST" \
   "chmod 755 '$REMOTE/manage_mvgotrack.py' '$REMOTE/mvgotrack_stream.py' && \
    printf '%s\n' '{\"capture4\":{\"ip\":\"127.0.0.1\",\"cam_list\":[\"26053248\",\"25322639\",\"25305462\",\"25322642\"]}}' > '$REMOTE/pc.json' && \
