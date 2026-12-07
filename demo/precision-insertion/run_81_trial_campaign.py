@@ -738,6 +738,23 @@ def discard_incomplete_attempt_recording(receipt_path: Path,
         }
 
 
+def has_pending_required_archives(manifest: dict) -> bool:
+    """Return whether resume actually needs the explicit post-run NAS step."""
+    for slot in manifest["slots"]:
+        if slot.get("status") != "completed":
+            continue
+        launch = next((row for row in reversed(slot.get("launch_attempts", ()))
+                       if row.get("completed_physical_trial") is True), None)
+        if launch is None:
+            continue
+        if (launch.get("execution_contract", {}).get(
+                "post_trial_archive_required") is True and
+                launch.get("post_trial_archive", {}).get("status") !=
+                ARCHIVE_SUCCESS):
+            return True
+    return False
+
+
 def reconcile_required_archives(manifest: dict, nas_root: Path) -> tuple[bool, list]:
     """Retry interrupted post-trial archives before the next physical slot."""
     changed = False
@@ -1022,8 +1039,14 @@ def main(argv=None) -> int:
             write_aggregate_report(manifest, root)
             print(json.dumps(summarize(manifest), indent=2))
             return 0
-        archive_changed, archive_failures = reconcile_required_archives(
-            manifest, args.nas_root.expanduser().resolve())
+        # No Path.resolve(), stat or uploader call touches NAS in a normal
+        # local-only campaign.  Reconciliation is entered only for a previous
+        # video trial whose manifest explicitly requires post-run archival.
+        if has_pending_required_archives(manifest):
+            archive_changed, archive_failures = reconcile_required_archives(
+                manifest, args.nas_root.expanduser().resolve())
+        else:
+            archive_changed, archive_failures = False, []
         if archive_changed:
             manifest["updated_at_s"] = time.time()
             _atomic_json(manifest_path, manifest)

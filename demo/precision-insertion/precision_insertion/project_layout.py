@@ -25,7 +25,6 @@ DEFAULT_LEGACY_ASSET_ROOTS = (
 )
 
 _RUNTIME_PATH_VARIABLES = (
-    "PRECISION_NAS_PROJECT_ROOT",
     "PRECISION_SHARED_ROOT",
     "PRECISION_STAGE_ROOT",
     "PRECISION_RUN_OUTPUT_ROOT",
@@ -45,12 +44,16 @@ _RUNTIME_PATH_VARIABLES = (
 )
 
 
+def _configured_root_no_io(value: str | Path) -> Path:
+    """Normalize one configured absolute root without touching its mount."""
+    return Path(os.path.abspath(os.path.expanduser(str(value))))
+
+
 def _legacy_asset_roots(values: Mapping[str, str]) -> tuple[Path, ...]:
     raw = values.get("PRECISION_LEGACY_ASSET_ROOTS")
     selected = ((part for part in raw.split(os.pathsep) if part) if raw
                 else (str(path) for path in DEFAULT_LEGACY_ASSET_ROOTS))
-    return tuple(Path(part).expanduser().resolve(strict=False)
-                 for part in selected)
+    return tuple(_configured_root_no_io(part) for part in selected)
 
 
 def _classify_path(path: Path, *, allowed: Path, mount: Path,
@@ -106,9 +109,8 @@ def path_is_on_nas(
     """Return whether a resolved path is below the configured NAS mount."""
     values = os.environ if environ is None else environ
     path = Path(value).expanduser().resolve(strict=False)
-    mount = Path(values.get(
-        "PRECISION_NAS_MOUNT_ROOT", "/mnt/paradex2"
-    )).expanduser().resolve(strict=False)
+    mount = _configured_root_no_io(values.get(
+        "PRECISION_NAS_MOUNT_ROOT", "/mnt/paradex2"))
     return path == mount or mount in path.parents
 
 
@@ -149,10 +151,9 @@ def runtime_namespace_report(
     allowed_value = values.get("PRECISION_ALLOWED_NAS_ROOT")
     if not allowed_value:
         return None
-    allowed = Path(allowed_value).expanduser().resolve(strict=False)
-    mount = Path(values.get(
-        "PRECISION_NAS_MOUNT_ROOT", "/mnt/paradex2"
-    )).expanduser().resolve(strict=False)
+    allowed = _configured_root_no_io(allowed_value)
+    mount = _configured_root_no_io(values.get(
+        "PRECISION_NAS_MOUNT_ROOT", "/mnt/paradex2"))
     legacy_roots = _legacy_asset_roots(values)
     entries, violations, legacy_references = [], [], []
     for name in _RUNTIME_PATH_VARIABLES:
@@ -193,10 +194,9 @@ def runtime_json_namespace_report(
     allowed_value = values.get("PRECISION_ALLOWED_NAS_ROOT")
     if not allowed_value:
         return None
-    allowed = Path(allowed_value).expanduser().resolve(strict=False)
-    mount = Path(values.get(
-        "PRECISION_NAS_MOUNT_ROOT", "/mnt/paradex2"
-    )).expanduser().resolve(strict=False)
+    allowed = _configured_root_no_io(allowed_value)
+    mount = _configured_root_no_io(values.get(
+        "PRECISION_NAS_MOUNT_ROOT", "/mnt/paradex2"))
     legacy_roots = _legacy_asset_roots(values)
     references = 0
     unique: dict[str, dict] = {}
@@ -258,6 +258,10 @@ def runtime_json_namespace_report(
         "absolute_path_references": references,
         "unique_absolute_paths": len(unique),
         "references_by_source": source_counts,
+        "nas_path_references": [
+            row for row in unique.values() if row["storage"] == "nas"],
+        "all_runtime_paths_local": not any(
+            row["storage"] == "nas" for row in unique.values()),
         "violations": violations,
         "legacy_path_references": legacy_references,
         "all_nas_paths_within_allowed_root": not violations,

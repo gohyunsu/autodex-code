@@ -226,6 +226,13 @@ def main(argv: list[str] | None = None) -> int:
             "runtime JSON path resolves outside the allowed NAS namespace: "
             f"{first['source']}:{first['field']}={first['path']}")
     if (config_namespace is not None and
+            os.environ.get("PRECISION_REQUIRE_LOCAL_RUNTIME_INPUTS") == "1" and
+            not config_namespace["all_runtime_paths_local"]):
+        first = config_namespace["nas_path_references"][0]
+        parser.error(
+            "live runtime JSON must not read NAS: "
+            f"{first['path']}")
+    if (config_namespace is not None and
             config_namespace["legacy_path_references"]):
         first = config_namespace["legacy_path_references"][0]
         parser.error(

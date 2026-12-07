@@ -22,8 +22,10 @@ if [[ -n ${PRECISION_EXPERIMENT_PROFILE:-} ]]; then
   source "$precision_experiment_profile"
   unset precision_experiment_profile
 fi
+# PRECISION_NAS_PROJECT_ROOT is maintenance-only. Live launch deliberately
+# does not resolve or inspect it; staging and publication are separate commands.
 for precision_path_var in \
-  PRECISION_NAS_PROJECT_ROOT PRECISION_SHARED_ROOT PRECISION_STAGE_ROOT \
+  PRECISION_SHARED_ROOT PRECISION_STAGE_ROOT \
   PRECISION_RUN_OUTPUT_ROOT PRECISION_RECORDING_RECEIPT_ROOT \
   PRECISION_DEV_ROOT PRECISION_SAM_CHECKPOINT; do
   precision_require_allowed_nas_path \

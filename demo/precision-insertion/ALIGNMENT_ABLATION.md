@@ -18,9 +18,22 @@ Both use the same four positions, three repeats per position, table/0/000,
 Franka + Robotiq 2F-85, a fresh socket measurement per trial, disabled task
 labels, and separate force-limit logging.
 
-## Commands
+## Local-only runtime and commands
 
-Preparation and static checks do not move the robot:
+Live commission/run never reads or writes NAS. Models, FoundPose
+representations, meshes, candidates, calibration, campaign state, snapshots,
+timing and force records resolve below `~/precision_insertion_project` (or the
+source checkout). Capture frames are transported inline; optional capture4
+recordings remain on capture4 local NVMe. NAS publication is a separate
+post-run operation.
+
+Refresh the immutable local snapshot once before an experiment. This is the
+only action below that reads NAS, and it stages key plus 1/3/5 mm socket
+assets on the main PC's NVMe:
+
+    bash demo/precision-insertion/run_alignment_ablation_replay.sh 1 stage-local
+
+Preparation and static checks do not move the robot and do not access NAS:
 
     bash demo/precision-insertion/run_alignment_ablation_replay.sh 1 prepare
     bash demo/precision-insertion/run_alignment_ablation_replay.sh 1 check
@@ -37,5 +50,7 @@ Resume either condition; the commissioned trial remains credited:
     bash demo/precision-insertion/run_alignment_ablation_replay.sh 1 run sam_half_ellipse
 
 Use both to run the conditions sequentially. Continuous video is off by
-default. Set PRECISION_ABLATION_RECORD_VIDEO=1 to opt in. Four-view checkpoint
-images and force-quality artifacts remain recorded.
+default. Set `PRECISION_ABLATION_RECORD_VIDEO=1` to opt in; that recording also
+stays local during the campaign. Four-view checkpoint images and force-quality
+artifacts remain recorded. The launcher rejects an active runtime variable or
+an absolute path embedded in launch/catalog/robot JSON if it resolves to NAS.

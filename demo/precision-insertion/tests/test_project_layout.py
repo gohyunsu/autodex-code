@@ -86,6 +86,8 @@ def test_runtime_json_namespace_audits_nested_absolute_paths(tmp_path):
     assert report["unique_absolute_paths"] == 3
     assert report["references_by_source"] == {"launch_config": 3}
     assert report["all_nas_paths_within_allowed_root"] is False
+    assert report["all_runtime_paths_local"] is False
+    assert len(report["nas_path_references"]) == 2
     assert report["violations"][0]["field"] == "nested[0].bad"
 
 

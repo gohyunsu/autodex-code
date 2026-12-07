@@ -356,6 +356,20 @@ def test_reconcile_refreshes_legacy_completed_slot_from_disk(tmp_path):
     assert "evidence" not in slot
 
 
+def test_local_only_campaign_does_not_need_archive_reconciliation(tmp_path):
+    module = _campaign_module()
+    manifest = module.new_manifest(
+        tmp_path, center_x=.4, center_y=-.3, spacing_m=.1)
+    assert module.has_pending_required_archives(manifest) is False
+    slot = manifest["slots"][0]
+    slot["status"] = "completed"
+    slot["launch_attempts"] = [{
+        "completed_physical_trial": True,
+        "execution_contract": {"post_trial_archive_required": False},
+    }]
+    assert module.has_pending_required_archives(manifest) is False
+
+
 def test_completed_trial_archive_is_retried_before_new_motion(tmp_path,
                                                               monkeypatch):
     module = _campaign_module()
@@ -369,6 +383,7 @@ def test_completed_trial_archive_is_retried_before_new_motion(tmp_path,
         "evidence": {"recording_receipt": str(tmp_path / "receipt.json")},
         "post_trial_archive": {"status": "archive_error_source_preserved"},
     }]
+    assert module.has_pending_required_archives(manifest) is True
     monkeypatch.setattr(module, "archive_recording_after_trial", lambda *_: {
         "status": module.ARCHIVE_SUCCESS,
     })

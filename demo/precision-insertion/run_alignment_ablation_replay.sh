@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 
 if [[ $# -lt 2 || $# -gt 3 ]]; then
-  echo "usage: $0 {1|3|5} {prepare|check|commission|run|status} [nominal_direct|sam_half_ellipse|both]" >&2
+  echo "usage: $0 {1|3|5} {stage-local|prepare|check|commission|run|status} [nominal_direct|sam_half_ellipse|both]" >&2
   exit 2
 fi
 GAP=$1
@@ -34,6 +34,7 @@ NOMINAL=$RELOCATION/socket_targets/gap${GAP}/proprio_nominal.json
 RELOCATION_TARGET=$RELOCATION/socket_targets/gap${GAP}/proprio_relocation_target_compensated.json
 ROBOT_CONFIG=$STAGE/franka_runtime.json
 RELATION=$PROJECT/runtime/grasp_relations/robotiq_2f85/precision_key_cylinder_r15_h80/table_1_000_physical_20261201.npz
+LOCAL_ARCHIVE_ROOT=$PROJECT/postrun_archive_staging
 
 export PRECISION_GAP_MM=$GAP
 export PRECISION_ANALYTIC_GRASP_RELATION=$RELATION
@@ -67,6 +68,15 @@ prepare_assets() {
 }
 
 case "$ACTION" in
+  stage-local)
+    # This is the only action allowed to read NAS.  Live commission/run never
+    # invokes the materializer and uses only the resulting local NVMe snapshot.
+    PRECISION_NAS_PROJECT_ROOT=/mnt/paradex2/hyunsu/precision_insertion \
+      "$PY" "$SCRIPT_DIR/materialize_zerodex_local_runtime.py" \
+        --source-shared \
+          /mnt/paradex2/hyunsu/precision_insertion/runtime/active_shared_data \
+        --destination-shared "$SHARED" --gaps-mm 1,3,5
+    ;;
   prepare)
     prepare_assets
     ;;
@@ -103,7 +113,7 @@ case "$ACTION" in
       if [[ $ACTION == commission ]]; then
         extra=(--stop-after-completed 1)
       fi
-      "$PY" "$SCRIPT_DIR/run_81_trial_campaign.py" resume         --campaign-root "$PAIR_ROOT/$condition"         --system-profile "$SYSTEM_PROFILE"         --endpoint-catalog "$CATALOG"         --alignment-condition "$condition"         --no-archive-between-trials "${video_args[@]}" "${extra[@]}"         --socket-nominal-calibration "$NOMINAL"         --socket-relocation-target-calibration "$RELOCATION_TARGET"         --socket-relocation-threshold-mm 10         --socket-relocation-robot-config "$ROBOT_CONFIG"         --socket-relocation-shared-root "$SHARED"
+      "$PY" "$SCRIPT_DIR/run_81_trial_campaign.py" resume         --campaign-root "$PAIR_ROOT/$condition"         --system-profile "$SYSTEM_PROFILE"         --endpoint-catalog "$CATALOG"         --alignment-condition "$condition"         --no-archive-between-trials --nas-root "$LOCAL_ARCHIVE_ROOT" "${video_args[@]}" "${extra[@]}"         --socket-nominal-calibration "$NOMINAL"         --socket-relocation-target-calibration "$RELOCATION_TARGET"         --socket-relocation-threshold-mm 10         --socket-relocation-robot-config "$ROBOT_CONFIG"         --socket-relocation-shared-root "$SHARED"
     done
     ;;
   status)
