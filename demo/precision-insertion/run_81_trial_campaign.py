@@ -569,11 +569,9 @@ def run_slot(
         "PRECISION_FORCE_LIMIT_ACTION": "release_and_continue",
         "PRECISION_KEY_ALREADY_PLACED": "1",
         "PRECISION_EXTRACT_AFTER_SUCCESS": "1",
-        # Keep the extracted key on the visible table.  The standalone reset
-        # default (80 mm hover) can bounce this slender cylinder completely
-        # outside all four views; 20 mm remains above the commissioned table
-        # geometry while making the following fresh perception recoverable.
-        "PRECISION_EXTRACTION_DROP_CLEARANCE_M": ".020",
+        # Keep the extracted upright key just above the measured tabletop
+        # before opening.  A 20 mm hover can tip or bounce the key away.
+        "PRECISION_EXTRACTION_DROP_CLEARANCE_M": ".002",
         "PRECISION_INITIAL_CANDIDATE": slot["candidate_id"],
         "PRECISION_FIXED_CANDIDATE": "1",
         "PRECISION_CAMPAIGN_TARGET_POSE": slot["pose_name"],
