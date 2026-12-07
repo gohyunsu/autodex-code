@@ -4,6 +4,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import json
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -13,6 +14,7 @@ DEMO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DEMO))
 
 from precision_insertion.campaign_key_normalization import (  # noqa: E402
+    CampaignKeyNormalizer,
     campaign_pose_error,
 )
 
@@ -192,6 +194,61 @@ def test_campaign_records_distinct_lying_orientations():
         measured_pose_robot=x_pose, target_pose_robot=y_pose,
         pose_name="lying_y")
     assert result["axis_error_deg"] == pytest.approx(90.)
+
+
+def test_campaign_normalizer_reuses_tracking_support_release(
+        tmp_path, monkeypatch):
+    module = sys.modules[CampaignKeyNormalizer.__module__]
+    target = np.eye(4)
+    target[0, 3] = .1
+    captured = {}
+
+    monkeypatch.setattr(
+        module, "campaign_target_pose",
+        lambda **_kwargs: ("000", target.copy()))
+    monkeypatch.setattr(
+        module, "plan_original_pose_restoration",
+        lambda **kwargs: (
+            captured.update(kwargs) or SimpleNamespace(status="unavailable"),
+            {}))
+    report = tmp_path / "report"
+    report.mkdir()
+    monkeypatch.setattr(
+        module, "write_repose_preflight_artifacts",
+        lambda **_kwargs: report)
+
+    runner = SimpleNamespace(
+        shared_root=tmp_path, mode=object(), calibration=object(),
+        catalog={}, output_dir=tmp_path)
+    normalizer = CampaignKeyNormalizer(
+        live=SimpleNamespace(opened=SimpleNamespace(runner=runner)),
+        planner=object(), executor=object(), clear_view=object(),
+        read_state=object(), limits=SimpleNamespace(),
+        motion_interlock=lambda: True,
+        capture_parameters={"max_key_state_skew_s": .1},
+        return_parameters={
+            "release_height_m": 0.0,
+            "minimum_release_key_clearance_m": .005,
+        },
+        landing_parameters={
+            "max_pose_error_deg": 10.,
+            "minimum_rest_socket_clearance_m": .005,
+            "minimum_board_edge_clearance_m": 0.,
+        },
+        pose_name="upright", center_xy_robot_m=(.1, 0.))
+    monkeypatch.setattr(
+        normalizer, "_measured_pose", lambda *_args: np.eye(4))
+    observed = SimpleNamespace(
+        observation=SimpleNamespace(
+            pose_world=np.eye(4), capture_id="key_001"),
+        state=SimpleNamespace(
+            full_q=np.zeros(13), sample_timestamp_s=1.))
+
+    with pytest.raises(RuntimeError, match="campaign key placement unavailable"):
+        normalizer(observed)
+
+    assert captured["release_height_m"] == 0.0
+    assert captured["release_height_candidates_m"] is None
 
 
 def test_campaign_binds_attempt_from_sibling_episode_store(tmp_path):

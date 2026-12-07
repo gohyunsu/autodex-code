@@ -234,8 +234,15 @@ class CampaignKeyNormalizer:
             max_state_skew_s=self.capture_parameters["max_key_state_skew_s"],
             target_pose_stem=stem, target_xy_robot_m=(0., 0.),
             target_pose_robot=target,
-            release_height_m=0.005,
-            release_height_candidates_m=(0.005, 0.010, 0.015, 0.020),
+            # Match the ordinary tracking/reset path: carry the key to the
+            # supported tabletop pose, descend with force feedback, open
+            # only at support contact, and then execute the planned vertical
+            # exit. Campaign normalization must not turn this into an
+            # airborne 5/10/15/20 mm drop because an upright cylinder can
+            # tip after release even when the planned SE(3) target is exact.
+            release_height_m=float(
+                self.return_parameters["release_height_m"]),
+            release_height_candidates_m=None,
             release_height_cm=self.restoration_height_cm,
             max_pose_error_deg=self.landing_parameters["max_pose_error_deg"],
             minimum_rest_socket_clearance_m=self.landing_parameters[
