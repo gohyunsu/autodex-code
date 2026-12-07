@@ -321,6 +321,18 @@ def prepare_socket_for_slot(
     if record["relocation_required"]:
         relocation_output = root / "relocation.json"
         relocation_log = root / "relocation.log"
+        relocation_env = dict(env)
+        # The socket relocation helper resolves nvcc from the system CUDA
+        # toolkit, while the ordinary live trial resolves the conda toolkit.
+        # Sharing Torch's default extension directory makes those two
+        # processes overwrite each other's build metadata and recompiles all
+        # cuRobo kernels at every slot. Keep a stable, local cache dedicated
+        # to relocation; it is runtime state and never touches the NAS.
+        relocation_env["TORCH_EXTENSIONS_DIR"] = os.environ.get(
+            "PRECISION_SOCKET_RELOCATION_TORCH_EXTENSIONS_DIR",
+            str(Path.home() / ".cache" / "torch_extensions" /
+                "precision_socket_relocation"),
+        )
         relocation_command = [
             sys.executable, str(HERE / "plan_socket_relocation.py"),
             "--current-calibration", str(calibration),
@@ -334,7 +346,7 @@ def prepare_socket_for_slot(
         ]
         with relocation_log.open("x", encoding="utf-8") as stream:
             relocated = subprocess.run(
-                relocation_command, cwd=REPO, env=env, stdout=stream,
+                relocation_command, cwd=REPO, env=relocation_env, stdout=stream,
                 stderr=subprocess.STDOUT, text=True)
         record.update({
             "relocation_output": str(relocation_output),
