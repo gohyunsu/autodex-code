@@ -254,7 +254,9 @@ def materialize_relocated_assets(
 
 
 def prepare_ablation_pair(*, pair_root: Path, position_catalog_path: Path,
-                          gap_mm: int, repeats: int = 3) -> dict:
+                          gap_mm: int, repeats: int = 3,
+                          grasp_relation_path: Path | None = None,
+                          upright_adaptation: str = "top_down_pad") -> dict:
     pair_root = pair_root.expanduser().resolve()
     catalog_path = position_catalog_path.expanduser().resolve()
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
@@ -263,6 +265,22 @@ def prepare_ablation_pair(*, pair_root: Path, position_catalog_path: Path,
     if len(positions) != 4 or repeats != 3:
         raise ValueError(
             "the commissioned ablation is exactly four positions x three repeats")
+    if upright_adaptation != "top_down_pad":
+        raise ValueError("the upright campaign requires top_down_pad")
+    grasp_contract = {
+        "end_effector": "robotiq_2f85",
+        "fixed_candidate": FIXED_CANDIDATE,
+        "upright_adaptation": upright_adaptation,
+        "approach": "top_down_with_horizontal_parallel_jaw_closing",
+    }
+    if grasp_relation_path is not None:
+        relation = grasp_relation_path.expanduser().resolve()
+        if not relation.is_file():
+            raise FileNotFoundError(f"grasp relation does not exist: {relation}")
+        grasp_contract.update({
+            "relation_path": str(relation),
+            "relation_sha256": _sha256(relation),
+        })
     if pair_root.exists() and any(pair_root.iterdir()):
         raise FileExistsError(f"ablation pair root is not empty: {pair_root}")
     pair_root.mkdir(parents=True, exist_ok=True)
@@ -280,6 +298,7 @@ def prepare_ablation_pair(*, pair_root: Path, position_catalog_path: Path,
         manifest["comparison_pair_root"] = str(pair_root)
         manifest["position_replay_policy"] = (
             "same_physical_world_positions_reexpressed_in_new_franka_base")
+        manifest["grasp_contract"] = deepcopy(grasp_contract)
         _write_json(root / "campaign.json", manifest)
         snapshot = deepcopy(catalog)
         snapshot["snapshot_source_path"] = str(catalog_path)
@@ -296,6 +315,7 @@ def prepare_ablation_pair(*, pair_root: Path, position_catalog_path: Path,
         "gap_mm": gap_mm,
         "conditions": list(CONDITIONS),
         "fixed_candidate": FIXED_CANDIDATE,
+        "grasp_contract": grasp_contract,
         "positions": len(positions),
         "repeats_per_position": repeats,
         "trials_per_condition": len(positions) * repeats,

@@ -78,17 +78,23 @@ def test_relocation_transforms_plane_and_catalog_consistently():
 def test_ablation_pair_has_identical_twelve_trial_designs(tmp_path):
     catalog_path = tmp_path / "positions.json"
     catalog_path.write_text(json.dumps(_catalog()))
+    relation = tmp_path / "relation.npz"
+    relation.write_bytes(b"fixed top-down grasp")
     pair = prepare_ablation_pair(
         pair_root=tmp_path / "pair",
-        position_catalog_path=catalog_path, gap_mm=1, repeats=3)
+        position_catalog_path=catalog_path, gap_mm=1, repeats=3,
+        grasp_relation_path=relation)
     assert tuple(pair["conditions"]) == CONDITIONS
     assert pair["trials_per_condition"] == 12
+    assert pair["grasp_contract"]["upright_adaptation"] == "top_down_pad"
+    assert pair["grasp_contract"]["relation_path"] == str(relation.resolve())
     manifests = []
     for condition in CONDITIONS:
         manifest = json.loads((
             tmp_path / "pair" / condition / "campaign.json").read_text())
         assert manifest["alignment_condition"] == condition
         assert manifest["expected_trials"] == 12
+        assert manifest["grasp_contract"] == pair["grasp_contract"]
         manifests.append(manifest)
     assert [
         (row["position_id"], row["repeat"],

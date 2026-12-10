@@ -67,7 +67,7 @@ prepare_assets() {
     "$PY" "$SCRIPT_DIR/prepare_alignment_ablation.py" relocate       --old-c2r "$HOME/calibration/zerodex_capture4/handeye/20261118_233621/solution/C2R.npy"       --new-c2r "$HOME/shared_data/handeye_calibration_jisoo/20261204_225313_franka/0/C2R.npy"       --old-calibration-dir "$HOME/calibration/zerodex_capture4/extrinsic/20261118_232125/solution_filtered"       --new-calibration-dir "$HOME/shared_data/handeye_calibration_jisoo/20261204_225313_franka/0/cam_param"       --source-table-plane "$PROJECT/calibration/table_plane/current/table_plane.json"       --source-position-catalog "$PROJECT/campaigns/replay_positions/gap1_upright_executed_positions.json"       --source-socket-targets-root "$PROJECT/runtime/socket_targets"       --output-root "$RELOCATION"
   fi
   if [[ ! -f $PAIR_ROOT/pair_manifest.json ]]; then
-    "$PY" "$SCRIPT_DIR/prepare_alignment_ablation.py" prepare-pair       --pair-root "$PAIR_ROOT" --position-catalog "$POSITION_CATALOG"       --gap-mm "$GAP" --repeats 3
+    "$PY" "$SCRIPT_DIR/prepare_alignment_ablation.py" prepare-pair       --pair-root "$PAIR_ROOT" --position-catalog "$POSITION_CATALOG"       --gap-mm "$GAP" --repeats 3 --grasp-relation "$RELATION"       --upright-adaptation top_down_pad
   fi
 }
 

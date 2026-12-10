@@ -159,6 +159,31 @@ def reconcile_pending_candidate_policy(manifest: dict) -> bool:
     return changed
 
 
+def validate_grasp_contract(manifest: dict) -> None:
+    """Bind a replay campaign to its commissioned physical upright grasp."""
+    contract = manifest.get("grasp_contract")
+    if contract is None:
+        return
+    if (contract.get("end_effector") != "robotiq_2f85" or
+            contract.get("fixed_candidate") != "table/0/000" or
+            contract.get("upright_adaptation") != "top_down_pad"):
+        raise ValueError(
+            "campaign grasp contract is not the commissioned top-down grasp")
+    relation = Path(os.environ.get(
+        "PRECISION_ANALYTIC_GRASP_RELATION", "")).expanduser()
+    if not relation.is_file():
+        raise FileNotFoundError("campaign grasp relation is not configured")
+    if str(relation.resolve()) != contract.get("relation_path"):
+        raise ValueError(
+            "configured grasp relation differs from campaign contract")
+    if _sha256(relation) != contract.get("relation_sha256"):
+        raise ValueError(
+            "configured grasp relation hash differs from campaign contract")
+    if (os.environ.get("PRECISION_SAVED_GRASP_UPRIGHT_ADAPTATION") !=
+            "top_down_pad"):
+        raise ValueError("campaign requires top_down_pad upright adaptation")
+
+
 def import_completed_slots(manifest: dict, source: dict, *,
                            source_path: Path) -> int:
     """Reuse matching completed physical trials without copying artifacts.
@@ -1078,6 +1103,8 @@ def main(argv=None) -> int:
                 "CLI alignment condition differs from campaign manifest")
         alignment_condition = (
             args.alignment_condition or manifest_alignment)
+        if args.mode != "status":
+            validate_grasp_contract(manifest)
         if reconcile_pending_candidate_policy(manifest):
             manifest["updated_at_s"] = time.time()
             _atomic_json(manifest_path, manifest)

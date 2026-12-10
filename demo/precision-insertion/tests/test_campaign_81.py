@@ -49,6 +49,26 @@ def _grid_preflight_module():
     return module
 
 
+def test_grasp_contract_binds_top_down_relation(tmp_path, monkeypatch):
+    module = _campaign_module()
+    relation = tmp_path / "relation.npz"
+    relation.write_bytes(b"commissioned top-down relation")
+    manifest = {"grasp_contract": {
+        "end_effector": "robotiq_2f85",
+        "fixed_candidate": "table/0/000",
+        "upright_adaptation": "top_down_pad",
+        "relation_path": str(relation.resolve()),
+        "relation_sha256": module._sha256(relation),
+    }}
+    monkeypatch.setenv("PRECISION_ANALYTIC_GRASP_RELATION", str(relation))
+    monkeypatch.setenv(
+        "PRECISION_SAVED_GRASP_UPRIGHT_ADAPTATION", "top_down_pad")
+    module.validate_grasp_contract(manifest)
+    manifest["grasp_contract"]["relation_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="relation hash"):
+        module.validate_grasp_contract(manifest)
+
+
 def test_campaign_finishes_position_before_advancing():
     module = _campaign_module()
     slots = module.build_slots(.4, -.3, .1)

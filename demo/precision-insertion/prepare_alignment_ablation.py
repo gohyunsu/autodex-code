@@ -31,6 +31,10 @@ def main(argv=None) -> int:
     pair.add_argument("--position-catalog", type=Path, required=True)
     pair.add_argument("--gap-mm", type=int, choices=(1, 3, 5), required=True)
     pair.add_argument("--repeats", type=int, default=3)
+    pair.add_argument("--grasp-relation", type=Path)
+    pair.add_argument(
+        "--upright-adaptation", default="top_down_pad",
+        choices=("top_down_pad",))
     args = parser.parse_args(argv)
     if args.command == "relocate":
         result = materialize_relocated_assets(
@@ -45,7 +49,9 @@ def main(argv=None) -> int:
         result = prepare_ablation_pair(
             pair_root=args.pair_root,
             position_catalog_path=args.position_catalog,
-            gap_mm=args.gap_mm, repeats=args.repeats)
+            gap_mm=args.gap_mm, repeats=args.repeats,
+            grasp_relation_path=args.grasp_relation,
+            upright_adaptation=args.upright_adaptation)
     print(json.dumps(result, indent=2))
     return 0
 
