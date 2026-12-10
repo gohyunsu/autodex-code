@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Mapping
 import numpy as np
 
 from autodex.utils.conversion import se32cart
+from autodex.utils.tabletop_geometry import table_surface_z
 
 from .assets import AssetPaths
 from .config import TaskMode
@@ -19,6 +20,63 @@ from .symmetry import load_axial_symmetry, snap_axisymmetric_tabletop_pose
 
 if TYPE_CHECKING:
     from .calibration import SessionCalibration
+
+
+def _support_height_tabletop_stem(
+    pose_robot: np.ndarray,
+    *,
+    object_root: Path,
+    object_name: str,
+    support_surface_z_m: float,
+) -> str:
+    """Choose the v8 tabletop class whose CAD-centre height is nearest.
+
+    FoundPose occasionally returns the correct cylinder centre but the wrong
+    D-infinity tabletop representative (an upright key with a horizontal
+    axis). Axis-only snapping then turns a visibly upright key into a lying
+    planning scene. The v8 tabletop transforms already encode the two
+    physical support heights, so use that independent geometric observation
+    to select the class. This is a nearest-class decision, not an admission
+    threshold or a new failure condition.
+    """
+    pose = validate_se3(pose_robot, name="observed cylinder pose")
+    symmetry = load_axial_symmetry(object_root, object_name)
+    observed_center_z = float(
+        (pose[:3, :3] @ symmetry.center_local + pose[:3, 3])[2])
+    observed_height = observed_center_z - float(support_surface_z_m)
+    tabletop_dir = (Path(object_root) / object_name / "processed_data" /
+                    "info" / "tabletop")
+    rows = []
+    for path in sorted(tabletop_dir.glob("*.npy")):
+        template = validate_se3(
+            np.load(path, allow_pickle=False),
+            name=f"tabletop height template {path.stem}")
+        template_height = float(
+            (template[:3, :3] @ symmetry.center_local +
+             template[:3, 3])[2])
+        rows.append((abs(observed_height - template_height), path.stem))
+    if not rows:
+        raise FileNotFoundError(f"{object_name}: v8 tabletop poses missing")
+    return min(rows)[1]
+
+
+def _force_tabletop_stem_preserving_center(
+    pose_robot: np.ndarray,
+    *,
+    object_root: Path,
+    object_name: str,
+    stem: str,
+) -> np.ndarray:
+    pose = validate_se3(pose_robot, name="observed cylinder pose").copy()
+    symmetry = load_axial_symmetry(object_root, object_name)
+    center_robot = pose[:3, :3] @ symmetry.center_local + pose[:3, 3]
+    template = validate_se3(np.load(
+        Path(object_root) / object_name / "processed_data" / "info" /
+        "tabletop" / f"{stem}.npy", allow_pickle=False),
+        name=f"support-height tabletop {stem}")
+    pose[:3, :3] = template[:3, :3]
+    pose[:3, 3] = center_robot - pose[:3, :3] @ symmetry.center_local
+    return validate_se3(pose, name="support-height cylinder pose")
 
 
 def add_fixed_mesh_fixtures(
@@ -155,6 +213,18 @@ def build_trial_scene_from_session(
             robot_pose[:3, :3] = template[:3, :3]
             robot_pose[:3, 3] = (
                 physical_center - robot_pose[:3, :3] @ symmetry.center_local)
+        else:
+            # Resolve the discrete upright/lying quotient with support height
+            # before the ordinary axis/yaw snap. When both agree this is a
+            # no-op. When they disagree, support height prevents an upright
+            # cylinder from entering the lying-key reorientation branch.
+            support_stem = _support_height_tabletop_stem(
+                robot_pose, object_root=paths.object_root,
+                object_name=mode.key_object,
+                support_surface_z_m=table_surface_z(calibration.board))
+            robot_pose = _force_tabletop_stem_preserving_center(
+                robot_pose, object_root=paths.object_root,
+                object_name=mode.key_object, stem=support_stem)
         robot_pose = snap_axisymmetric_tabletop_pose(
             robot_pose, object_root=paths.object_root,
             object_name=mode.key_object,

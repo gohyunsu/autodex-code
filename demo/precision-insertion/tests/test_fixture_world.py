@@ -313,6 +313,53 @@ def test_forced_cylinder_tabletop_class_preserves_physical_center(
         atol=1e-12)
 
 
+def test_cylinder_scene_uses_support_height_when_axis_class_is_wrong(
+        tmp_path, monkeypatch):
+    """An upright centre must not enter the lying-key reorientation branch."""
+    mode = select_mode("cylinder", 20)
+    session, _ = _session(tmp_path, mode)
+    object_root = tmp_path / "object_processing"
+    name = _object(object_root, name=mode.key_object)
+    tabletop = (object_root / name / "processed_data" / "info" /
+                "tabletop")
+    upright = np.eye(4)
+    upright[:3, :3] = np.diag([1.0, -1.0, -1.0])
+    upright[2, 3] = .08
+    lying = np.asarray([[0., 0., 1., 0.], [0., 1., 0., 0.],
+                        [-1., 0., 0., .015], [0., 0., 0., 1.]])
+    np.save(tabletop / "000.npy", upright)
+    np.save(tabletop / "001.npy", lying)
+
+    # FoundPose supplied a horizontal axis, but its physical CAD centre is at
+    # the upright support height above the measured table.
+    observed = lying.copy()
+    center = np.asarray([0., 0., .04])
+    expected_center = np.asarray([.52, -.01, .043 + .04])
+    observed[:3, 3] = expected_center - observed[:3, :3] @ center
+    captured = {}
+
+    def make_scene(pose_world, transform, _name, *, obj_root,
+                   tabletop_geometry):
+        captured["pose_robot"] = np.linalg.inv(transform) @ pose_world
+        return {
+            "mesh": {"target": {
+                "pose": se32cart(captured["pose_robot"]).tolist(),
+                "file_path": "key.obj"}},
+            "cuboid": {"table": table_cuboid(tabletop_geometry)},
+        }
+
+    monkeypatch.setattr("src.execution.scene_cfg.pose_world_to_scene_cfg",
+                        make_scene)
+    build_trial_scene_from_session(
+        mode=mode, shared_root=tmp_path, calibration=session,
+        key_pose_world=observed)
+    result = captured["pose_robot"]
+    np.testing.assert_allclose(result[:3, :3] @ center + result[:3, 3],
+                               expected_center, atol=1e-12)
+    np.testing.assert_allclose(abs(result[:3, 2] @ np.asarray([0., 0., 1.])),
+                               1.0, atol=1e-12)
+
+
 def test_trial_scene_rejects_wrong_socket_mode_or_changed_mesh(tmp_path, monkeypatch):
     mode = select_mode("square", 1.5)
     session, mesh = _session(tmp_path, mode)
