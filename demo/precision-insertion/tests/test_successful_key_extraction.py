@@ -16,6 +16,7 @@ def test_extraction_regrasps_withdraws_returns_releases_and_clears(
     monkeypatch.setattr(
         extraction, "is_demo_completion_checked_executor", lambda _: True)
     actions = []
+    speeds = []
 
     class Executor:
         _is_parallel_gripper = True
@@ -31,6 +32,7 @@ def test_extraction_regrasps_withdraws_returns_releases_and_clears(
             actions.append({0.: "pickup", 1.: "withdraw",
                             2.: "transfer", 3.: "post_release_lift",
                             4.: "clear"}[value])
+            speeds.append(speed)
 
         def _close_parallel_gripper(self):
             actions.append("close")
@@ -63,10 +65,16 @@ def test_extraction_regrasps_withdraws_returns_releases_and_clears(
     plan_folder.mkdir()
     radial_report = plan_folder / "report.json"
     radial_report.write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(
-        seated_recovery, "_plan",
-        lambda attempt, withdrawal_travel_m, planner,
-        drop_bottom_clearance_m: (radial_report, paths))
+    plan_options = {}
+
+    def plan_extraction(attempt, withdrawal_travel_m, planner,
+                        drop_bottom_clearance_m):
+        plan_options.update(
+            withdrawal_travel_m=withdrawal_travel_m,
+            drop_bottom_clearance_m=drop_bottom_clearance_m)
+        return radial_report, paths
+
+    monkeypatch.setattr(seated_recovery, "_plan", plan_extraction)
 
     state = SimpleNamespace(to_record=lambda: {"measured": True})
     clear = SimpleNamespace(
@@ -83,6 +91,11 @@ def test_extraction_regrasps_withdraws_returns_releases_and_clears(
     output = callback.execute(live=live, runner=runner, result=result)
     assert actions == ["pickup", "close", "withdraw", "transfer",
                        "release", "post_release_lift", "clear", "stop"]
+    assert plan_options == {
+        "withdrawal_travel_m": .100,
+        "drop_bottom_clearance_m": .020,
+    }
+    assert speeds[-1] == .20
     assert output.is_file()
     assert executor._holding_object is False
 

@@ -390,8 +390,9 @@ def test_unlabeled_terminal_reset_uses_fresh_pose_without_recording_label(
     landed = ReturnedKeyCapture(
         observation, state, tmp_path / "terminal_key_capture")
 
-    def capture(_runner, _launch, decision):
+    def capture(_runner, _launch, decision, *, allow_socket_overlap=False):
         assert decision.action == "session_success"
+        assert allow_socket_overlap is True
         events.append("capture_actual_pose")
         return landed
 
@@ -407,10 +408,22 @@ def test_unlabeled_terminal_reset_uses_fresh_pose_without_recording_label(
         "scope": "recovery_route_only_not_insertion_success_label",
     }
 
-    output = bound.reset_unlabeled_terminal(
-        runner, runner.current_decision())
+    class EmptyExtraction:
+        def execute(self, **_kwargs):
+            events.append("attempt_default_extraction")
+            output = tmp_path / "empty_extraction.json"
+            output.write_text(
+                '{"status":"seated_key_not_found_left_for_fresh_perception"}\n',
+                encoding="utf-8")
+            return output
 
-    assert events == ["capture_actual_pose", "restore_from_actual_pose"]
+    output = bound.reset_unlabeled_terminal(
+        runner, runner.current_decision(),
+        successful_extraction=EmptyExtraction(), result=object())
+
+    assert events == [
+        "attempt_default_extraction", "capture_actual_pose",
+        "restore_from_actual_pose"]
     assert runner.events == []
     record = json.loads(output.read_text(encoding="utf-8"))
     assert record["status"] == "restored_to_original_tabletop_pose"
@@ -424,6 +437,59 @@ def test_unlabeled_terminal_reset_uses_fresh_pose_without_recording_label(
     ).read_text(encoding="utf-8"))
     assert started["poststroke_release"]["path"] == str(release)
     assert started["scope"].endswith("not_task_outcome")
+
+
+
+def test_unlabeled_terminal_reset_falls_back_when_seated_plan_is_unavailable(
+        tmp_path, monkeypatch):
+    bound, runner, events = _setup(tmp_path)
+    runner.decision = SessionDecision(
+        "session_success", "motion_only_episode_complete", "table/0/3")
+    runner._attempt_dir = tmp_path / "attempts" / "attempt_001"
+    runner._attempt_dir.mkdir(parents=True)
+    release = runner._attempt_dir / "socket_release_execution.json"
+    release.write_text('{"released":true}\n', encoding="utf-8")
+    state = replace(
+        _state(), sample_timestamp_s=19.95,
+        arm_timestamp_s=19.95, hand_timestamp_s=19.95)
+    bound.read_state = lambda: state
+    bound.live.clear_view.verify_state = lambda measured, **_kwargs: measured
+    observation = SimpleNamespace(
+        capture_id="terminal_reset_002", pose_world=np.eye(4),
+        acquisition_interval_s=(30., 31.))
+    landed = ReturnedKeyCapture(
+        observation, state, tmp_path / "terminal_key_capture")
+    bound._capture_landing = lambda *_args, **_kwargs: (
+        events.append("capture_actual_pose") or landed)
+    restoration = tmp_path / "restoration_execution.json"
+    restoration.write_text('{"completed":true}\n', encoding="utf-8")
+    bound.restore_until_original = lambda *_args: (
+        events.append("restore_from_actual_pose") or
+        (landed, (restoration,)))
+    bound._terminal_bore_occupancy = lambda *_args: {
+        "schema": "precision_insertion_recovery_bore_occupancy_v1",
+        "intersects_bore": False,
+        "scope": "recovery_route_only_not_insertion_success_label",
+    }
+
+    class UnavailableExtraction:
+        def execute(self, **_kwargs):
+            events.append("attempt_default_extraction")
+            raise RuntimeError(
+                "no complete seated-key extraction plan:\n[]")
+
+    output = bound.reset_unlabeled_terminal(
+        runner, runner.current_decision(),
+        successful_extraction=UnavailableExtraction(), result=object())
+
+    assert events == [
+        "attempt_default_extraction", "capture_actual_pose",
+        "restore_from_actual_pose"]
+    record = json.loads(output.read_text(encoding="utf-8"))
+    assert record["status"] == "restored_to_original_tabletop_pose"
+    assert record["extraction_execution"] is None
+    assert record["extraction_plan_failure"].startswith(
+        "no complete seated-key extraction plan:")
 
 
 def test_restore_reorients_at_observed_xy_before_original_xy_relocation(

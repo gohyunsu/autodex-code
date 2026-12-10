@@ -116,8 +116,17 @@ class LiveHeldReturnHandlers:
                     f"{name} limits missing {sorted(missing)} or unknown "
                     f"{sorted(unknown)}")
 
-    def _capture_landing(self, runner, launch, decision):
+    def _capture_landing(
+            self, runner, launch, decision, *, allow_socket_overlap=False):
         capture_id = self.capture_id_factory()
+        parameters = dict(self.capture_parameters)
+        if allow_socket_overlap:
+            # The commissioned extraction has already closed empty. A key on
+            # the rim can legitimately overlap the projected socket in every
+            # view, so retain those views for the ordinary multiview CAD fit.
+            # This changes only the recovery capture; normal tabletop captures
+            # keep the configured socket-mask veto.
+            parameters["maximum_socket_mask_overlap_fraction"] = 0.999
         with timed("recovery.key_capture", phase="recovery", kind="camera",
                    capture_id=capture_id):
             return capture_returned_key_for_reset(
@@ -136,7 +145,7 @@ class LiveHeldReturnHandlers:
                 image_hw=launch.image_hw, key_prompt=self.key_prompt,
                 view_limits=launch.view_limits,
                 expected_action=decision.action,
-                **dict(self.capture_parameters))
+                **parameters)
 
     def restore_until_original(self, runner, decision, landed, launch):
         """Correct a misplaced key inside the same failed physical attempt."""
@@ -449,8 +458,62 @@ class LiveHeldReturnHandlers:
                     "physical_reset_after_unlabeled_trial_not_task_outcome"),
             }, stream, indent=2, sort_keys=True, allow_nan=False)
             stream.write("\n")
+        # Always attempt the already commissioned socket extraction first.
+        # A released key can be seated in the bore or standing on the rim; in
+        # either case its SAM mask legitimately overlaps the socket projection.
+        # Asking tabletop perception to classify that image before extraction
+        # makes the socket-exclusion gate prevent the recovery that would clear
+        # the overlap. The extractor has its own measured Robotiq contact check
+        # and returns to clear view after an empty close.
+        if successful_extraction is None or result is None:
+            raise RuntimeError(
+                "no-label terminal reset needs the existing extractor")
+        extraction_path = None
+        extraction_plan_failure = None
+        try:
+            extraction_path = Path(successful_extraction.execute(
+                live=self.live, runner=runner, result=result)).resolve()
+        except RuntimeError as exc:
+            # The commissioned seated-key extractor plans every motion before
+            # touching the robot. If no complete seated extraction exists, the
+            # released key may instead be standing on the rim/table. In that
+            # one pre-motion case, continue with fresh multiview pose and the
+            # usual collision-aware tabletop restoration. Runtime errors after
+            # extraction starts are deliberately not swallowed.
+            if not str(exc).startswith(
+                    "no complete seated-key extraction plan:"):
+                raise
+            extraction_plan_failure = str(exc)
+        extraction = (
+            None if extraction_path is None else
+            json.loads(extraction_path.read_text(encoding="utf-8")))
+        if extraction is not None and extraction.get("status") != (
+                "seated_key_not_found_left_for_fresh_perception"):
+            record = {
+                "schema": "precision_insertion_unlabeled_terminal_reset_v1",
+                "attempt_id": runner.active_attempt.attempt_id,
+                "candidate_id": runner.active_attempt.candidate_id,
+                "status": "existing_seated_key_extraction_completed",
+                "key_capture_id": None,
+                "key_evidence_dir": None,
+                "key_pose_world": None,
+                "recovery_route": None,
+                "extraction_execution": str(extraction_path),
+                "restoration_evidence_paths": [],
+                "completed_at_s": time.time(),
+                "scope": (
+                    "default_extraction_before_fresh_perception_"
+                    "not_task_outcome_label"),
+            }
+            with output.open("x", encoding="utf-8") as stream:
+                json.dump(record, stream, indent=2, sort_keys=True,
+                          allow_nan=False)
+                stream.write("\n")
+            return output
+
         launch = self.live.cameras.launch
-        landed = self._capture_landing(runner, launch, decision)
+        landed = self._capture_landing(
+            runner, launch, decision, allow_socket_overlap=True)
         route = self._terminal_bore_occupancy(
             runner, landed.observation.pose_world)
         route_path = folder / "unlabeled_terminal_recovery_route.json"
@@ -470,43 +533,6 @@ class LiveHeldReturnHandlers:
             json.dump(route_record, stream, indent=2, sort_keys=True,
                       allow_nan=False)
             stream.write("\n")
-
-        extraction_path = None
-        if route["intersects_bore"]:
-            if successful_extraction is None or result is None:
-                raise RuntimeError(
-                    "bore-occupied no-label reset needs the existing extractor")
-            extraction_path = Path(successful_extraction.execute(
-                live=self.live, runner=runner, result=result)).resolve()
-            extraction = json.loads(
-                extraction_path.read_text(encoding="utf-8"))
-            if extraction.get("status") != (
-                    "seated_key_not_found_left_for_fresh_perception"):
-                record = {
-                    "schema": "precision_insertion_unlabeled_terminal_reset_v1",
-                    "attempt_id": runner.active_attempt.attempt_id,
-                    "candidate_id": runner.active_attempt.candidate_id,
-                    "status": "existing_seated_key_extraction_completed",
-                    "key_capture_id": landed.observation.capture_id,
-                    "key_evidence_dir": str(landed.key_evidence_dir),
-                    "key_pose_world": np.asarray(
-                        landed.observation.pose_world, dtype=float).tolist(),
-                    "recovery_route": str(route_path),
-                    "extraction_execution": str(extraction_path),
-                    "restoration_evidence_paths": [],
-                    "completed_at_s": time.time(),
-                    "scope": (
-                        "fresh_multiview_key_pose_geometry_routed_reset_"
-                        "not_task_outcome_label"),
-                }
-                with output.open("x", encoding="utf-8") as stream:
-                    json.dump(record, stream, indent=2, sort_keys=True,
-                              allow_nan=False)
-                    stream.write("\n")
-                return output
-            # Empty close: the existing extractor has returned to clear view.
-            # Reobserve instead of assuming where the key is.
-            landed = self._capture_landing(runner, launch, decision)
 
         landed, restoration_logs = self.restore_until_original(
             runner, decision, landed, launch)
@@ -528,6 +554,7 @@ class LiveHeldReturnHandlers:
             "recovery_route": str(route_path),
             "extraction_execution": (
                 str(extraction_path) if extraction_path is not None else None),
+            "extraction_plan_failure": extraction_plan_failure,
             "completed_at_s": time.time(),
             "scope": (
                 "fresh_multiview_key_pose_collision_aware_reset_"

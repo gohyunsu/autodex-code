@@ -368,7 +368,8 @@ class StockSuccessfulKeyExtraction:
 
     def __init__(self, *, executor, planner, read_state,
                  path_limits: PathAuditLimits,
-                 drop_bottom_clearance_m: float = .080):
+                 drop_bottom_clearance_m: float = .020,
+                 withdrawal_travel_m: float = .100):
         if not is_demo_completion_checked_executor(executor):
             raise TypeError("successful extraction needs the session FR3 executor")
         self.executor = executor
@@ -376,9 +377,13 @@ class StockSuccessfulKeyExtraction:
         self.read_state = read_state
         self.path_limits = path_limits
         self.drop_bottom_clearance_m = float(drop_bottom_clearance_m)
+        self.withdrawal_travel_m = float(withdrawal_travel_m)
         if (not math.isfinite(self.drop_bottom_clearance_m) or
                 self.drop_bottom_clearance_m <= 0):
             raise ValueError("extraction drop clearance must be positive")
+        if (not math.isfinite(self.withdrawal_travel_m) or
+                self.withdrawal_travel_m <= 0):
+            raise ValueError("extraction withdrawal travel must be positive")
         self._prepared: _PreparedExtraction | None = None
 
     def prepare(self, *, runner, release_plan_path: Path,
@@ -428,7 +433,8 @@ class StockSuccessfulKeyExtraction:
         with timed("trial.extraction.radial_plan", phase="trial",
                    kind="planning", attempt_id=attempt.attempt_id):
             report_path, paths = _plan(
-                folder, withdrawal_travel_m=.060, planner=self.planner,
+                folder, withdrawal_travel_m=self.withdrawal_travel_m,
+                planner=self.planner,
                 drop_bottom_clearance_m=self.drop_bottom_clearance_m)
         report_sha256 = _sha(report_path)
         output = report_path.parent / "execution.json"
@@ -545,7 +551,10 @@ class StockSuccessfulKeyExtraction:
             with timed("trial.extraction.clear_view", phase="trial",
                        kind="motion", attempt_id=attempt.attempt_id):
                 follow("post_release_lift", hand_q=0.0)
-                follow("open_retract", hand_q=0.0)
+                # The 50 Hz physical follower cannot track the planner's 100
+                # waypoint/s empty-arm retract. Use the commissioned clear-view
+                # home rate only for this final, object-free segment.
+                follow("open_retract", hand_q=0.0, speed=.20)
                 final = live.clear_view.verify_state(
                     self.read_state(), phase="successful_extraction_clear_view")
             stopped = self.executor.stop_and_acknowledge()

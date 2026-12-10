@@ -542,9 +542,10 @@ def _execute(attempt: Path, report_path: Path,
         phase = "release_above_original_xy"
         executor.release(None, open_to_init=True)
         executor._holding_object = False
-        for name in ("post_release_lift", "open_retract"):
-            phase = name
-            follow(paths[name], hand_q=0.0)
+        phase = "post_release_lift"
+        follow(paths[phase], hand_q=0.0)
+        phase = "open_retract"
+        follow(paths[phase], hand_q=0.0, speed=.20)
         stopped = executor.stop_and_acknowledge()
         record = {
             "schema": EXECUTION_SCHEMA,

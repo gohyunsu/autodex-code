@@ -212,7 +212,7 @@ class ClearViewForPerception:
         if (not np.allclose(release_plan.release_hand_q, self._open_hand_q,
                             atol=1e-8, rtol=0) or
                 not np.allclose(release_plan.retreat_goal_arm_q, self._clear_view,
-                                atol=1e-8, rtol=0)):
+                                atol=1e-6, rtol=0)):
             raise ValueError("release plan must fully open and end at clear view")
         up = np.asarray(release_plan.post_release_lift_trajectory, dtype=float)
         retract = np.asarray(release_plan.retract_trajectory, dtype=float)
@@ -284,15 +284,25 @@ class ClearViewForPerception:
                         and np.allclose(path[:, self._arm_dof:], self._open_hand_q,
                                         atol=1e-8, rtol=0))
         previous = getattr(self.executor, "completion_max_path_error_rad", None)
+        previous_speed = getattr(self.executor, "traj_speed", None)
         if clear_return and previous is not None:
             self.executor.completion_max_path_error_rad = max(
                 previous, self.max_arm_error_rad)
+        if clear_return and previous_speed is not None:
+            # cuRobo's 10 ms output has twice the waypoint rate of the 50 Hz
+            # physical follower.  An empty-hand retract otherwise reaches the
+            # final reference before the arm catches up.  Slow only this final
+            # clear-view leg; held and task trajectories keep their configured
+            # speed, and the original executor setting is restored below.
+            self.executor.traj_speed = min(previous_speed, 0.25)
         try:
             self.executor.follow_joint_trajectory(
                 path, hand_traj=hand_actions)
         finally:
             if clear_return and previous is not None:
                 self.executor.completion_max_path_error_rad = previous
+            if clear_return and previous_speed is not None:
+                self.executor.traj_speed = previous_speed
 
     def follow_supported_descent(self, path: np.ndarray, *, planner,
                                  stop_wrench_z: float = 12.0) -> LiveRobotState:

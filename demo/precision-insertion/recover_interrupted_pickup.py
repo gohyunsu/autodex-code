@@ -139,11 +139,11 @@ def main() -> int:
             for index in range(segment_index, -1, -1):
                 path = segments[index][1]
                 prefix = path[:waypoint + 1] if index == segment_index else path
-                executor._follow(prefix[::-1], speed=0.6)
+                executor._follow(prefix[::-1, :7], speed=0.6)
         elif lift is not None:
             print(f"[recovery] reverse lift; start error={start_error:.6f} rad",
                   flush=True)
-            executor._follow(lift[::-1], speed=0.6)
+            executor._follow(lift[::-1, :7], speed=0.6)
         else:
             print(f"[recovery] squeeze endpoint; start error={start_error:.6f} rad",
                   flush=True)
@@ -153,7 +153,7 @@ def main() -> int:
         executor._holding_object = False
 
         print("[recovery] reverse pickup approach", flush=True)
-        executor._follow(pickup[::-1], speed=0.6)
+        executor._follow(pickup[::-1, :7], speed=0.6)
         print("[recovery] complete", flush=True)
         return 0
     finally:

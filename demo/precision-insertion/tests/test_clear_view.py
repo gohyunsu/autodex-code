@@ -146,17 +146,20 @@ def test_held_waypoint_accepts_blocked_fingers_but_checks_arm_and_open_release()
 def test_only_empty_hand_clear_view_retract_uses_clear_view_endpoint_tolerance():
     guard, actual, _ = _fixture()
     guard.executor.completion_max_path_error_rad = .04
+    guard.executor.traj_speed = 1.0
     guard.executor._convert = lambda _q: np.full(6, 1000.)
     observed = []
-    guard.executor.follow_joint_trajectory = lambda *_a, **_k: observed.append(
-        guard.executor.completion_max_path_error_rad)
+    guard.executor.follow_joint_trajectory = lambda *_a, **_k: observed.append((
+        guard.executor.completion_max_path_error_rad,
+        guard.executor.traj_speed))
     start = np.r_[actual["arm"], INSPIRE_INIT]
     clear = np.r_[FR3_CLEAR_VIEW, INSPIRE_INIT]
     guard._follow_autodex(np.vstack([start, clear]))
-    assert observed == [.05]
+    assert observed == [(.05, .25)]
     assert guard.executor.completion_max_path_error_rad == .04
+    assert guard.executor.traj_speed == 1.0
     guard._follow_autodex(np.vstack([start, start + .01]))
-    assert observed[-1] == .04
+    assert observed[-1] == (.04, 1.0)
 
 
 def test_supported_descent_uses_stock_force_stop_and_keeps_hand_closed_if_early():
@@ -202,7 +205,7 @@ def test_failed_trial_release_opens_ascends_then_retracts_before_recapture():
         "nominal_release_exit_path_pass_drop_unobserved",
         np.vstack([low, high]), np.vstack([high, parked]),
         {"sampled_clear": True}, (), INSPIRE_INIT.copy(),
-        np.asarray(FR3_CLEAR_VIEW).copy())
+        np.asarray(FR3_CLEAR_VIEW, dtype=np.float32).astype(float))
 
     def open_hand(q):
         assert np.array_equal(q, INSPIRE_INIT)

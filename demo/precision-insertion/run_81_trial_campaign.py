@@ -609,9 +609,10 @@ def run_slot(
         "PRECISION_FORCE_LIMIT_ACTION": "release_and_continue",
         "PRECISION_KEY_ALREADY_PLACED": "1",
         "PRECISION_EXTRACT_AFTER_SUCCESS": "1",
-        # Keep the extracted upright key just above the measured tabletop
-        # before opening.  A 20 mm hover can tip or bounce the key away.
-        "PRECISION_EXTRACTION_DROP_CLEARANCE_M": ".002",
+        # Release at the commissioned 20 mm bottom clearance. This preserves
+        # the upright reset while avoiding the near-table lateral transfer
+        # collision observed with the former 2 mm setting.
+        "PRECISION_EXTRACTION_DROP_CLEARANCE_M": ".020",
         "PRECISION_INITIAL_CANDIDATE": slot["candidate_id"],
         "PRECISION_FIXED_CANDIDATE": "1",
         "PRECISION_CAMPAIGN_TARGET_POSE": slot["pose_name"],

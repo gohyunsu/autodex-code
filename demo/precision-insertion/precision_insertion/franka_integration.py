@@ -624,7 +624,10 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
                             path_limits=release_limits,
                             drop_bottom_clearance_m=float(os.environ.get(
                                 "PRECISION_EXTRACTION_DROP_CLEARANCE_M",
-                                ".080")))
+                                ".020")),
+                            withdrawal_travel_m=float(os.environ.get(
+                                "PRECISION_EXTRACTION_WITHDRAWAL_M",
+                                ".100")))
                     release_kwargs = {
                         "executor": core.executor,
                         "planner": core.planner,
