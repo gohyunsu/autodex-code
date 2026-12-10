@@ -48,8 +48,11 @@ def prepare(root: Path, catalog_path: Path,
     pair_path = root / "experiment_manifest.json"
     if pair_path.is_file():
         return json.loads(pair_path.read_text(encoding="utf-8"))
-    if root.exists() and any(root.iterdir()):
-        raise FileExistsError(f"view-ablation root is not empty: {root}")
+    unexpected = ([] if not root.exists() else [
+        path for path in root.iterdir() if path.name != "service.log"])
+    if unexpected:
+        raise FileExistsError(
+            f"view-ablation root contains prior results: {root}")
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     source_campaign = json.loads(
         source_campaign_path.read_text(encoding="utf-8"))

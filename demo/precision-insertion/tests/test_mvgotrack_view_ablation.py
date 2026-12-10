@@ -44,7 +44,10 @@ def test_view_ablation_replays_same_positions_and_grasp(tmp_path):
     source.write_text(json.dumps({"grasp_contract": grasp}),
                       encoding="utf-8")
 
-    result = module.prepare(tmp_path / "experiment", catalog, source)
+    experiment = tmp_path / "experiment"
+    experiment.mkdir()
+    (experiment / "service.log").write_text("runner started\n")
+    result = module.prepare(experiment, catalog, source)
 
     assert result["ordered_conditions"] == [
         "two_view_25322642_26053248",
