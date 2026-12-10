@@ -385,6 +385,19 @@ class FrankaExecutor:
         self._last_hand_action = q.copy()
         return q
 
+    def _require_parallel_grasp_contact(self) -> None:
+        """Refuse a lift when the measured close did not stop on an object."""
+        state = dict(self._last_parallel_grasp_state or {})
+        if self._is_robotiq:
+            if int(state.get("object_state", -1)) != 2:
+                raise RuntimeError(
+                    "Robotiq close did not stop on an object "
+                    f"(position={state.get('position')}, "
+                    f"requested_position={state.get('requested_position')}, "
+                    f"object_state={state.get('object_state')})")
+        elif self._is_stock_gripper and state.get("gripper_grasping") is not True:
+            raise RuntimeError("Franka gripper close did not report an object grasp")
+
     def set_speed_profile_planner(self, planner) -> None:
         """Bind the live planner used to FK generic trajectory endpoints.
 
@@ -1302,6 +1315,7 @@ class FrankaExecutor:
         t_grasp = time.perf_counter()
         if self._is_parallel_gripper:
             measured_grasp_q = self._close_parallel_gripper()
+            self._require_parallel_grasp_contact()
         else:
             for i in range(1, 51):
                 t = i / 50.0

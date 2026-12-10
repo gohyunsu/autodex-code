@@ -30,7 +30,7 @@ def _client(states):
 
 
 def test_open_joint_maps_to_rpr_zero_and_uses_profile_registers():
-    final = {"position": 0, "requested_position": 0,
+    final = {"position": 3, "requested_position": 0,
              "object_state": 3, "go_to": True}
     client = _client([final])
 
@@ -55,13 +55,42 @@ def test_close_until_contact_returns_measured_not_requested_joint():
 
 
 def test_close_records_full_close_without_mislabeling_contact():
-    empty = {"position": 255, "requested_position": 255,
+    empty = {"position": 230, "requested_position": 255,
              "object_state": 3, "go_to": True}
     client = _client([empty])
 
     client.close_until_contact()
 
     assert client.last_close_state == empty
+
+
+def test_close_ignores_stale_terminal_open_status_after_command():
+    stale_open = {"position": 3, "requested_position": 0,
+                  "object_state": 3, "go_to": True}
+    moving = {"position": 100, "requested_position": 255,
+              "object_state": 0, "go_to": True}
+    contact = {"position": 166, "requested_position": 255,
+               "object_state": 2, "go_to": True}
+    client = _client([stale_open, moving, contact])
+
+    measured = client.close_until_contact()
+
+    np.testing.assert_allclose(measured, robotiq_q_from_position(166))
+    assert client.last_close_state == contact
+
+
+def test_open_ignores_stale_terminal_closed_status_after_command():
+    stale_closed = {"position": 255, "requested_position": 255,
+                    "object_state": 3, "go_to": True}
+    moving = {"position": 100, "requested_position": 0,
+              "object_state": 0, "go_to": True}
+    opened = {"position": 0, "requested_position": 0,
+              "object_state": 3, "go_to": True}
+    client = _client([stale_closed, moving, opened])
+
+    state = client.move(np.asarray([0.0]))
+
+    assert state == opened
 
 
 def test_feedback_and_motion_requests_share_one_req_socket_serially():
@@ -93,6 +122,25 @@ def test_feedback_and_motion_requests_share_one_req_socket_serially():
 
     assert answers == [{"ok": True}, {"ok": True}]
     assert sorted(client._command.types) == ["ping", "read_state"]
+
+
+def test_activate_returns_completed_remote_state():
+    client = object.__new__(RobotiqRemote)
+    client._last_command_position = 0
+    client._request = lambda payload: {
+        "ok": True,
+        "state": {
+            "activated": True, "activation_state": 3, "fault": 0,
+            "position": 0, "requested_position": 0,
+            "object_state": 3,
+        },
+    } if payload == {"type": "activate"} else None
+
+    state = client.activate()
+
+    assert state["activation_state"] == 3
+    assert state["fault"] == 0
+    assert client._last_command_position == 0
 
 
 def test_feedback_reads_capture4_published_state_not_command_port():

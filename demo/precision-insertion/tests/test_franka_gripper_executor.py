@@ -86,3 +86,24 @@ def test_stock_gripper_daemon_error_is_not_silently_accepted(monkeypatch):
 
     with pytest.raises(RuntimeError, match="gripper unavailable"):
         executor._move_hand(np.array([.04, .04]))
+
+
+def test_robotiq_empty_close_is_not_accepted_as_object_grasp():
+    executor = _executor(gripper=False)
+    executor._is_parallel_gripper = True
+    executor._is_robotiq = True
+    executor._last_parallel_grasp_state = {
+        "position": 255, "requested_position": 255, "object_state": 3}
+
+    with pytest.raises(RuntimeError, match="did not stop on an object"):
+        executor._require_parallel_grasp_contact()
+
+
+def test_robotiq_contact_close_is_accepted_as_object_grasp():
+    executor = _executor(gripper=False)
+    executor._is_parallel_gripper = True
+    executor._is_robotiq = True
+    executor._last_parallel_grasp_state = {
+        "position": 166, "requested_position": 255, "object_state": 2}
+
+    executor._require_parallel_grasp_contact()

@@ -75,10 +75,27 @@ client = RobotiqRemote(timeout_ms=3000)
 try:
     client.ping()
     state = client.read_state()
+    if (not bool(state.get("activated", False)) or
+            int(state.get("activation_state", -1)) != 3 or
+            int(state.get("fault", -1)) != 0):
+        print(
+            "Robotiq is connected but not ready; activating: "
+            f"activation_state={state.get('activation_state')} "
+            f"fault={state.get('fault')}")
+        state = client.activate()
+    if (not bool(state.get("activated", False)) or
+            int(state.get("activation_state", -1)) != 3 or
+            int(state.get("fault", -1)) != 0):
+        raise RuntimeError(
+            "Robotiq activation did not reach ready state: "
+            f"activation_state={state.get('activation_state')} "
+            f"fault={state.get('fault')}")
     print(
         "Robotiq feedback ready: "
         f"position={state.get('position')} "
-        f"object_state={state.get('object_state')}")
+        f"object_state={state.get('object_state')} "
+        f"activation_state={state.get('activation_state')} "
+        f"fault={state.get('fault')}")
 except Exception as exc:
     print(f"Robotiq feedback unavailable: {type(exc).__name__}: {exc}")
     raise SystemExit(1)

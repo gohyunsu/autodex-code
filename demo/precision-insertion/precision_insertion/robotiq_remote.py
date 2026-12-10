@@ -96,6 +96,14 @@ class RobotiqRemote:
     def ping(self) -> dict[str, Any]:
         return self._request({"type": "ping"})
 
+    def activate(self) -> dict[str, Any]:
+        """Reset/activate on the serial owner and return completed status."""
+        response = self._request({"type": "activate"})
+        state = self._state_body(response)
+        self._last_command_position = int(state.get(
+            "requested_position", self._last_command_position))
+        return state
+
     def read_state(self) -> dict[str, Any]:
         # Capture4 already polls the serial device and publishes status at
         # 50 Hz.  Reading that stream avoids issuing a second Modbus
@@ -149,6 +157,38 @@ class RobotiqRemote:
         self._last_command_position = int(position)
         return self._state_body(response)
 
+    @staticmethod
+    def _motion_finished_for_target(state: dict[str, Any], target: int) -> bool:
+        """Return true only for a terminal status belonging to this command.
+
+        The RS-485 server writes the command registers and immediately reads
+        one status packet. On the real 2F-85 that first packet can still
+        describe the preceding command (for example, fully open with
+        object_state == 3 immediately after requesting a close). Matching
+        requested_position prevents that stale packet from being mistaken
+        for completion. A normal target completion must also report the
+        requested physical position; contact states are already terminal.
+        """
+        try:
+            requested = int(state.get("requested_position", -1))
+            position = int(state.get("position", -1))
+            object_state = int(state.get("object_state", -1))
+        except (TypeError, ValueError):
+            return False
+        if requested != int(target):
+            return False
+        if object_state in (1, 2):
+            return True
+        if object_state != 3:
+            return False
+        # The commissioned gripper reports rPO=3 at its mechanical open stop
+        # and rPO=230 at its mechanical closed stop for rPR=255. These are
+        # device endpoints, not object contact; callers still distinguish
+        # object_state 2 (held object) from object_state 3 (empty/full travel).
+        if int(target) == 255:
+            return position >= 225
+        return abs(position - int(target)) <= 5
+
     def move(self, q: np.ndarray, *, speed: int | None = None,
              force: int | None = None,
              wait: bool = True, timeout_s: float = 5.0) -> dict[str, Any]:
@@ -161,11 +201,7 @@ class RobotiqRemote:
             return state
         deadline = time.monotonic() + float(timeout_s)
         while True:
-            # object_state 1/2 means contact while opening/closing; 3 means the
-            # requested position was reached.  Either is a completed Robotiq
-            # motion, whereas object_state 0 with go_to=true is still moving.
-            if not bool(state.get("go_to", False)) or int(
-                    state.get("object_state", 0)) in (1, 2, 3):
+            if self._motion_finished_for_target(state, target):
                 return state
             if time.monotonic() >= deadline:
                 raise TimeoutError("Robotiq motion did not finish within timeout")
@@ -181,8 +217,7 @@ class RobotiqRemote:
             force=self.force if force is None else force)
         deadline = time.monotonic() + float(timeout_s)
         while True:
-            if int(state.get("object_state", 0)) in (1, 2, 3) or not bool(
-                    state.get("go_to", False)):
+            if self._motion_finished_for_target(state, 255):
                 self.last_close_state = dict(state)
                 return robotiq_q_from_position(state["position"])
             if time.monotonic() >= deadline:
