@@ -39,6 +39,10 @@ export PRECISION_MVGOTRACK_ENDPOINT=tcp://127.0.0.1:5591
 export PRECISION_MVGOTRACK_SSH_HOST=local
 export PRECISION_MVGOTRACK_REMOTE_MANAGER=$WORKSTATION_ROOT/manage_mvgotrack.py
 export PRECISION_MVGOTRACK_REMOTE_SESSION_ROOT=$WORKSTATION_ROOT/sessions
+# The optimized background-prefetch path can remain paused after a live
+# reinitialization on this workstation. Use the same persistent HTTP stream
+# through the tracker's synchronous decoder for every view-count condition.
+export PRECISION_MVGOTRACK_NO_PREFETCH=1
 # Snapshot acquisition remains on capture4. SAM3/FoundPose command and PUB
 # sockets terminate locally so capture4's shared GPU is not part of the run.
 export PRECISION_INIT_DAEMON_IPS=${PRECISION_INIT_DAEMON_IPS:-127.0.0.1}

@@ -267,7 +267,7 @@ def _ensure_stream() -> None:
 def _tracker_command(args) -> list[str]:
     cameras = _argument_cameras(args)
     endpoint = args.endpoint.replace("147.46.219.136", "0.0.0.0")
-    return [
+    command = [
         str(PYTHON), str(SOURCE / "deploy/live_tracker.py"),
         "--source", "stream", "--endpoint", endpoint,
         "--mesh", str(args.mesh), "--object", args.object,
@@ -281,12 +281,15 @@ def _tracker_command(args) -> list[str]:
         "--engine", "auto", "--min-score", "0",
         "--max-workspace-m", "0", "--max-jump-m", "0",
     ]
+    if os.environ.get("PRECISION_MVGOTRACK_NO_PREFETCH", "0") == "1":
+        command.append("--no-prefetch")
+    return command
 
 
 def _multi_tracker_command(args) -> list[str]:
     cameras = _argument_cameras(args)
     endpoint = args.endpoint.replace("147.46.219.136", "0.0.0.0")
-    return [
+    command = [
         str(PYTHON), str(SOURCE / "deploy/live_tracker.py"),
         "--source", "stream", "--endpoint", endpoint,
         "--objects", str(args.objects),
@@ -299,6 +302,9 @@ def _multi_tracker_command(args) -> list[str]:
         "--engine", "off", "--min-score", "0",
         "--max-workspace-m", "0", "--max-jump-m", "0",
     ]
+    if os.environ.get("PRECISION_MVGOTRACK_NO_PREFETCH", "0") == "1":
+        command.append("--no-prefetch")
+    return command
 
 
 def start_multi(args) -> None:

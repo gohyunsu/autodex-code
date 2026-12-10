@@ -101,3 +101,28 @@ def test_valid_shared_memory_slot_is_encoded(monkeypatch):
             extension == ".jpg" and value is frame and parameters == [7],
             np.asarray([1, 2, 3], dtype=np.uint8)))
     assert stream.encode_frame(frame, [7]) == b"\x01\x02\x03"
+
+
+def test_tracker_command_can_disable_background_prefetch(tmp_path, monkeypatch):
+    manager = _load(
+        "capture4_mvgotrack_manager_prefetch", "capture4/manage_mvgotrack.py")
+    monkeypatch.setattr(manager, "ROOT", tmp_path)
+    monkeypatch.setattr(manager, "SOURCE", tmp_path / "MV-GoTrack")
+    monkeypatch.setattr(manager, "PYTHON", tmp_path / "python")
+    monkeypatch.setattr(
+        manager, "calibration_identity", lambda camera_ids: "calibration")
+    args = SimpleNamespace(
+        object="key", mesh=tmp_path / "key.obj",
+        session=tmp_path / "session", init_pose=tmp_path / "pose.txt",
+        endpoint="tcp://127.0.0.1:5591", cameras=["25322642"])
+
+    monkeypatch.delenv("PRECISION_MVGOTRACK_NO_PREFETCH", raising=False)
+    assert "--no-prefetch" not in manager._tracker_command(args)
+
+    monkeypatch.setenv("PRECISION_MVGOTRACK_NO_PREFETCH", "1")
+    single = manager._tracker_command(args)
+    multi_args = SimpleNamespace(
+        objects=tmp_path / "objects.json", session=tmp_path / "session",
+        endpoint="tcp://127.0.0.1:5591", cameras=["25322642"])
+    assert single.count("--no-prefetch") == 1
+    assert manager._multi_tracker_command(multi_args).count("--no-prefetch") == 1
