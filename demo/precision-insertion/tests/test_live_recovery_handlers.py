@@ -419,3 +419,78 @@ def test_unlabeled_terminal_reset_uses_fresh_pose_without_recording_label(
     ).read_text(encoding="utf-8"))
     assert started["poststroke_release"]["path"] == str(release)
     assert started["scope"].endswith("not_task_outcome")
+
+
+def test_restore_reorients_at_observed_xy_before_original_xy_relocation(
+        tmp_path, monkeypatch):
+    bound, runner, _events = _setup(tmp_path)
+    runner.shared_root = tmp_path / "shared"
+    runner.mode = SimpleNamespace()
+    runner.calibration = SimpleNamespace()
+    runner.catalog = {}
+    runner._attempt_dir = tmp_path / "attempt_001"
+    runner._attempt_dir.mkdir()
+    runner.output_dir = tmp_path / "run"
+    runner.output_dir.mkdir()
+    bound.limits = SimpleNamespace(goal_position_tolerance_m=.001)
+    bound.execute_restoration = lambda *_args: (
+        runner._attempt_dir / "execution.json")
+    (runner._attempt_dir / "execution.json").write_text(
+        '{"completed":true}\n', encoding="utf-8")
+
+    original = np.eye(4)
+    original[:3, 3] = [.31, .06, .10]
+    landed_pose = np.eye(4)
+    landed_pose[:3, 3] = [.56, -.04, .06]
+    center_local = np.asarray([0., 0., .04])
+    runner.reset_landing_geometry = lambda **_kwargs: {
+        "classification": {"stem": "001"},
+        "target_pose_stem": "000",
+        "original_T_robot_key": original,
+        "landed_T_robot_key": landed_pose,
+        "original_center_xy_robot_m": (.31, .06),
+        "key_center_local_m": tuple(center_local),
+        "center_xy_displacement_m": .267,
+    }
+    captured = {}
+    plan = SimpleNamespace(
+        status="nominal_reset_preflight_pass_drop_unobserved",
+        selected_seed={"seed_id": "table/0/3"})
+
+    def fake_plan(**kwargs):
+        captured.update(kwargs)
+        return plan, {"mesh": {}}
+
+    def fake_write(*, output_dir, **_kwargs):
+        output_dir.mkdir(parents=True)
+        (output_dir / "report.json").write_text(
+            '{"status":"ok"}\n', encoding="utf-8")
+        return output_dir
+
+    monkeypatch.setattr(
+        live_recovery_handlers, "plan_original_pose_restoration", fake_plan)
+    monkeypatch.setattr(
+        live_recovery_handlers, "original_center_release_xy",
+        lambda **_kwargs: (0., 0.))
+    monkeypatch.setattr(
+        live_recovery_handlers, "write_repose_preflight_artifacts",
+        fake_write)
+    monkeypatch.setattr(
+        live_recovery_handlers, "verify_repose_execution_evidence",
+        lambda **_kwargs: {"release_completed_at_s": 42.})
+    landed = ReturnedKeyCapture(
+        SimpleNamespace(pose_world=np.eye(4), capture_id="reset_001"),
+        _state(), tmp_path / "capture")
+
+    execution, completed = bound._restore_original(
+        runner, runner.current_decision(), landed, 0)
+
+    expected_center = (
+        landed_pose[:3, :3] @ center_local + landed_pose[:3, 3])
+    planned = np.asarray(captured["target_pose_robot"])
+    planned_center = planned[:3, :3] @ center_local + planned[:3, 3]
+    assert planned_center[:2] == pytest.approx(expected_center[:2])
+    assert captured["release_height_candidates_m"] == (
+        .005, .010, .015, .020)
+    assert execution == runner._attempt_dir / "execution.json"
+    assert completed == 42.

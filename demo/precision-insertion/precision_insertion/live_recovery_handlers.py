@@ -165,6 +165,28 @@ class LiveHeldReturnHandlers:
         geometry = runner.reset_landing_geometry(
             key_observation=landed.observation,
             max_pose_error_deg=self.landing_parameters["max_pose_error_deg"])
+        source_stem = str(geometry["classification"]["stem"])
+        target_stem = str(geometry["target_pose_stem"])
+        target_pose_robot = np.asarray(
+            geometry["original_T_robot_key"], dtype=float).copy()
+        release_height_candidates_m = (0.0,)
+        if source_stem != target_stem:
+            # Match the commissioned campaign normalizer: do not ask one
+            # rigid grasp to both reorient a lying cylinder and translate it
+            # across the table. First change only the tabletop class at the
+            # currently observed physical centre. The next fresh capture in
+            # restore_until_original then performs the upright-to-upright XY
+            # relocation. This also keeps the socket-near pickup local.
+            center_local = np.asarray(
+                geometry["key_center_local_m"], dtype=float)
+            landed_pose = np.asarray(
+                geometry["landed_T_robot_key"], dtype=float)
+            landed_center = (
+                landed_pose[:3, :3] @ center_local + landed_pose[:3, 3])
+            target_offset = target_pose_robot[:3, :3] @ center_local
+            target_pose_robot[:2, 3] = (
+                landed_center[:2] - target_offset[:2])
+            release_height_candidates_m = (.005, .010, .015, .020)
         with timed("recovery.restore_plan", phase="recovery", kind="planning",
                    restoration_index=index):
             plan, scene = plan_original_pose_restoration(
@@ -181,6 +203,9 @@ class LiveHeldReturnHandlers:
                     original_center_xy_robot_m=(
                         geometry["original_center_xy_robot_m"]),
                     key_center_local_m=geometry["key_center_local_m"]),
+                target_pose_robot=target_pose_robot,
+                release_height_m=release_height_candidates_m[0],
+                release_height_candidates_m=release_height_candidates_m,
                 release_height_cm=self.restoration_height_cm,
                 max_pose_error_deg=self.landing_parameters["max_pose_error_deg"],
                 minimum_rest_socket_clearance_m=(
@@ -193,8 +218,6 @@ class LiveHeldReturnHandlers:
                 limits=self.limits,
                 preferred_candidate_key=tuple(
                     runner.active_attempt.candidate_id.split("/")))
-        if plan.status != "nominal_reset_preflight_pass_drop_unobserved":
-            raise RuntimeError(f"original-pose restoration unavailable: {plan.status}")
         folder = Path(runner._attempt_dir) / "reset_restoration" / f"{index:03d}"
         inputs = folder / "inputs"
         inputs.mkdir(parents=True, exist_ok=False)
@@ -212,6 +235,10 @@ class LiveHeldReturnHandlers:
                 "catalog": runner.output_dir / "endpoint_catalog.json",
                 "key_pose_world": key_file, "live_start_q": state_file,
                 "limits": limits_file}) / "report.json"
+        if plan.status != "nominal_reset_preflight_pass_drop_unobserved":
+            raise RuntimeError(
+                f"original-pose restoration unavailable: {plan.status}; "
+                f"report={report}")
         with timed("recovery.restore_motion", phase="recovery", kind="motion",
                    restoration_index=index):
             execution = Path(self.execute_restoration(
