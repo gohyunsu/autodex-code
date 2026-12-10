@@ -30,24 +30,21 @@ export PRECISION_ANALYTIC_GRASP_RELATION=$RELATION
 export PRECISION_SAVED_GRASP_UPRIGHT_ADAPTATION=top_down_pad
 export PRECISION_END_EFFECTOR=robotiq_2f85
 export PRECISION_SOCKET_PERCEPTION_MODE=${PRECISION_SOCKET_PERCEPTION_MODE:-ignore_sil_loss}
-# capture4 owns only read-only camera streaming. The healthy workstation RTX
-# 3090 owns MV-GoTrack while capture4 awaits a driver reload/reboot.
-export PRECISION_MVGOTRACK_ROOT=$WORKSTATION_ROOT
-export PRECISION_MVGOTRACK_PYTHON=$PY
-export PRECISION_MVGOTRACK_MANAGE_STREAM=0
-export PRECISION_MVGOTRACK_ENDPOINT=tcp://127.0.0.1:5591
-export PRECISION_MVGOTRACK_SSH_HOST=local
-export PRECISION_MVGOTRACK_REMOTE_MANAGER=$WORKSTATION_ROOT/manage_mvgotrack.py
-export PRECISION_MVGOTRACK_REMOTE_SESSION_ROOT=$WORKSTATION_ROOT/sessions
-# The optimized background-prefetch path can remain paused after a live
-# reinitialization on this workstation. Use the same persistent HTTP stream
-# through the tracker's synchronous decoder for every view-count condition.
-export PRECISION_MVGOTRACK_NO_PREFETCH=1
+# capture4's matching NVIDIA userspace/kernel stack is healthy after reboot.
+# Keep image acquisition and MV-GoTrack on that host; the main PC sends the
+# accepted initializer and consumes only the metric pose stream.
+export PRECISION_MVGOTRACK_ENDPOINT=tcp://147.46.219.136:5591
+export PRECISION_MVGOTRACK_SSH_HOST=$CAPTURE_HOST
+export PRECISION_MVGOTRACK_SSH_PORT=$CAPTURE_PORT
+export PRECISION_MVGOTRACK_REMOTE_MANAGER=$CAPTURE_ROOT/manage_mvgotrack.py
+export PRECISION_MVGOTRACK_REMOTE_SESSION_ROOT=$CAPTURE_ROOT/sessions
 # Snapshot acquisition remains on capture4. SAM3/FoundPose command and PUB
 # sockets terminate locally so capture4's shared GPU is not part of the run.
 export PRECISION_INIT_DAEMON_IPS=${PRECISION_INIT_DAEMON_IPS:-127.0.0.1}
 export PRECISION_REMOTE_CAMERA_ALLOW_PARTIAL=1
-export PRECISION_ATTACH_CAMERAS=${PRECISION_ATTACH_CAMERAS:-1}
+# Each trial owns the stock capture stream from perception through tracking.
+# This avoids depending on an unrelated long-lived owner on the shared PC.
+export PRECISION_ATTACH_CAMERAS=${PRECISION_ATTACH_CAMERAS:-0}
 export PYTHONUNBUFFERED=1
 export PYTHONPATH="$ROOT/autodex/planner/src:$ROOT:$SCRIPT_DIR:$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 
