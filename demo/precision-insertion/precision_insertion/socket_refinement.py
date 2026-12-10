@@ -18,7 +18,7 @@ from .board_socket_fit import (
 from .calibration import (
     SocketCaptureRefinement, _file_sha256, _json_native,
 )
-from .geometry import validate_se3
+from .geometry import normalize_se3, validate_se3
 from .perception_evidence import SocketCaptureEvidence
 from .session_bootstrap import SocketCaptureInput
 
@@ -153,7 +153,7 @@ def refine_socket_capture(
             (perception_mode == "iou" and
              float(selection["sil_loss"]) > loss_limit)):
         raise ValueError("stock socket IoU/silhouette refinement did not pass")
-    pose = validate_se3(refined, name="stock refined socket pose")
+    pose = normalize_se3(refined, name="stock refined socket pose")
 
     from autodex.perception.pose_select import compute_cross_view_iou
 

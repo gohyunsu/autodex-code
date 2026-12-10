@@ -23,6 +23,22 @@ def validate_se3(value, *, name: str = "pose") -> np.ndarray:
     return pose.copy()
 
 
+def normalize_se3(value, *, name: str = "pose") -> np.ndarray:
+    """Project a numerically near-rigid transform onto exact SE(3).
+
+    Optimizer outputs can satisfy the normal pose tolerance while retaining
+    tiny scale/shear errors. Polar projection removes only that numerical
+    residue; ``validate_se3`` still rejects transforms that are not already
+    near a proper rigid transform.
+    """
+    pose = validate_se3(value, name=name)
+    u, _singular, vh = np.linalg.svd(pose[:3, :3])
+    correction = np.eye(3, dtype=np.float64)
+    correction[2, 2] = np.linalg.det(u @ vh)
+    pose[:3, :3] = u @ correction @ vh
+    return validate_se3(pose, name=name)
+
+
 def _unit_axis(value) -> np.ndarray:
     axis = np.asarray(value, dtype=np.float64)
     if axis.shape != (3,) or not np.all(np.isfinite(axis)):

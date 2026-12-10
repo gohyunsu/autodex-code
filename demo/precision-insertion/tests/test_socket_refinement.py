@@ -125,6 +125,23 @@ def test_stock_ignore_sil_loss_accepts_zero_reporting_threshold(
     assert row.refinement_gate == "stock_ignore_sil_loss"
 
 
+def test_stock_refinement_projects_numerical_rotation_residue_to_so3(
+        tmp_path, monkeypatch):
+    refined = np.eye(4)
+    refined[:3, :3] = np.diag([1.00000007, 1.00000003, 1.00000003])
+    capture, admission, stock, raw_mesh, _ = _setup(
+        tmp_path, monkeypatch,
+        stock_result=(refined, {
+            "best_serial": "cam_a", "n_candidates": 2, "n_masks": 2,
+            "sil_loss": .0005}))
+    row = refine_socket_capture(
+        capture=capture, admission=admission, init_orchestrator=stock,
+        socket_object="socket", raw_mesh=raw_mesh, minimum_refined_iou=.8)
+    rotation = row.pose_world[:3, :3]
+    assert np.allclose(rotation.T @ rotation, np.eye(3), atol=1e-12)
+    assert np.isclose(np.linalg.det(rotation), 1.0, atol=1e-12)
+
+
 def test_rejects_stock_failure_or_changed_renderer_mesh(tmp_path, monkeypatch):
     capture, admission, stock, raw_mesh, _ = _setup(
         tmp_path, monkeypatch, stock_result=(None, {"sil_reject": True}))
