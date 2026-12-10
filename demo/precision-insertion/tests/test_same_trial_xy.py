@@ -832,6 +832,8 @@ def test_corrected_axial_falls_back_from_20mm_collision_to_10mm(
 
     mode = select_mode("cylinder", 5)
     pose = np.eye(4)
+    measured_wrist = pose.copy()
+    measured_wrist[:3, 3] = [.004, -.003, .002]
 
     def targets_for_depth(**kwargs):
         depth = kwargs["target_depth_m"]
@@ -871,12 +873,11 @@ def test_corrected_axial_falls_back_from_20mm_collision_to_10mm(
 
     def endpoint(**kwargs):
         depth = kwargs["verification_depth_m"]
-        target = targets_for_depth(target_depth_m=depth)
         return {
             "endpoint_pass": depth == .010,
             "verification_depth_m": depth,
-            "T_socket_key_tested":
-                target.T_robot_key_verification.tolist(),
+            "T_socket_key_tested": kwargs[
+                "T_socket_key_override"].tolist(),
         }
 
     monkeypatch.setattr(same_trial, "screen_grasp_endpoint", endpoint)
@@ -893,11 +894,13 @@ def test_corrected_axial_falls_back_from_20mm_collision_to_10mm(
         same_trial, "plan_held_transfer_and_axial",
         lambda **kwargs: planning_calls.append(kwargs) or planned)
     report_path = same_trial.plan_corrected_axial_handoff(
-        runner=runner, planner=SimpleNamespace(fk_wrist=lambda _q: pose),
+        runner=runner,
+        planner=SimpleNamespace(fk_wrist=lambda _q: measured_wrist),
         path_limits=SimpleNamespace(minimum_hand_clearance_m=0.),
-        read_state=lambda: state, total_xy_m=(0., 0.),
-        residual_xy_m=(0., 0.), residual_source="metric_multiview",
-        fallback_depth_m=.010,
+        read_state=lambda: state, total_xy_m=(.006, -.004),
+        residual_xy_m=(.0002, -.0001),
+        residual_source="mvgotrack_relative_6d_pose",
+        fallback_depth_m=.010, axis_raise_m=.0015,
         observations=[], shifts=[], final_preinsert_bundle=final)
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["target_depth_m"] == .010
@@ -908,4 +911,14 @@ def test_corrected_axial_falls_back_from_20mm_collision_to_10mm(
         "endpoint_rejected", "sampled_planning_pass"]
     assert len(planning_calls) == 1
     np.testing.assert_allclose(planning_calls[0]["socket_pose_robot"], pose)
+    planned_targets = planning_calls[0]["targets"]
+    np.testing.assert_allclose(
+        planned_targets.T_robot_hand_preinsert, measured_wrist)
+    np.testing.assert_allclose(
+        planned_targets.T_robot_hand_entry[:3, 3] -
+        planned_targets.T_robot_hand_preinsert[:3, 3],
+        planned_targets.T_robot_key_entry[:3, 3] -
+        planned_targets.T_robot_key_preinsert[:3, 3])
+    assert report["axial_start_pose_source"] == (
+        "measured_wrist_after_static_socket_tracking")
     assert verify_guarded_axial_handoff(report_path)["target_depth_m"] == .010

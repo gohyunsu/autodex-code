@@ -1051,8 +1051,34 @@ def plan_corrected_axial_handoff(*, runner, planner,
     else:
         provisional = _shifted_targets(
             original, socket, total, residual, axis_raise_m)
-        relation = np.linalg.inv(
-            provisional.T_robot_key_preinsert) @ measured_wrist
+        relation = normalize_se3(
+            np.linalg.inv(provisional.T_robot_key_preinsert) @ measured_wrist,
+            name="current measured T_key_hand")
+        # Static-socket MV-GoTrack uses the same closed-loop corrections but
+        # does not install ``_online_alignment`` (that mapping belongs to the
+        # separate moving-socket mode). Anchor the axial continuation to the
+        # measured stopped wrist here as well. Reconstructing the hand pose
+        # from accumulated Cartesian increments leaves small FK/controller
+        # residuals and makes ``start_at_preinsert`` reject an otherwise
+        # converged correction before any insertion command is sent.
+        entry_delta = (provisional.T_robot_key_entry[:3, 3] -
+                       provisional.T_robot_key_preinsert[:3, 3])
+        verification_delta = (
+            provisional.T_robot_key_verification[:3, 3] -
+            provisional.T_robot_key_preinsert[:3, 3])
+        hand_entry = measured_wrist.copy()
+        hand_entry[:3, 3] += entry_delta
+        hand_verification = measured_wrist.copy()
+        hand_verification[:3, 3] += verification_delta
+        provisional = replace(
+            provisional,
+            T_key_hand=relation,
+            T_robot_hand_preinsert=measured_wrist,
+            T_robot_hand_entry=hand_entry,
+            T_robot_hand_verification=hand_verification,
+        )
+        alignment_record["axial_start_pose_source"] = (
+            "measured_wrist_after_static_socket_tracking")
     if provisional.preinsert_clearance_m <= 0:
         raise ValueError("corrected hold has crossed the socket entry plane")
     alignment_record.update({
