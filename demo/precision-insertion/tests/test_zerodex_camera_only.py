@@ -30,11 +30,15 @@ class _ReaderStream:
             raise self.error
         return self.value
 
+    def close(self):
+        return None
+
 
 def _remote_reader(streams):
     reader = object.__new__(RemoteHttpCameraReader)
     reader.camera_names = list(streams)
-    reader._streams = streams
+    reader._base_url = "http://unused"
+    reader._stream_factory = lambda name: streams[name]
     return reader
 
 

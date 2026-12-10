@@ -64,8 +64,12 @@ class RemoteHttpCameraReader:
 
     def __init__(self, camera_names, *, base_url: str):
         self.camera_names = [str(name) for name in camera_names]
-        self._streams = {
-            name: _Stream(base_url, name) for name in self.camera_names}
+        self._base_url = str(base_url)
+        # Open a fresh HTTP stream for each snapshot request. Keeping the
+        # streams connected while FoundPose is idle lets encoded frames pile
+        # up in the TCP receive queues, so the next request would consume an
+        # old frame rather than the current camera view.
+        self._stream_factory = lambda name: _Stream(self._base_url, name)
 
     def wait_for_new_frames(self, timeout: float = 5.0):
         if not 0 < timeout <= 30:
@@ -74,13 +78,18 @@ class RemoteHttpCameraReader:
         lock = threading.Lock()
 
         def receive(name: str) -> None:
+            stream = None
             try:
-                row = self._streams[name].read(timeout_s=timeout)
+                stream = self._stream_factory(name)
+                row = stream.read(timeout_s=timeout)
                 with lock:
                     output[name] = row
             except Exception as exc:  # surfaced after all readers return
                 with lock:
                     errors.append((name, exc))
+            finally:
+                if stream is not None:
+                    stream.close()
 
         threads = [threading.Thread(target=receive, args=(name,), daemon=True)
                    for name in self.camera_names]
@@ -100,5 +109,4 @@ class RemoteHttpCameraReader:
         return output
 
     def close(self) -> None:
-        for stream in self._streams.values():
-            stream.close()
+        return None
