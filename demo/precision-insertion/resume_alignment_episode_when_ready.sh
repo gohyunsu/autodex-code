@@ -67,6 +67,26 @@ with attach_running_autodex_camera_stream(
 PY
 }
 
+robotiq_ready() {
+  "$PY" - <<'PY' >>"$LOG" 2>&1
+from precision_insertion.robotiq_remote import RobotiqRemote
+
+client = RobotiqRemote(timeout_ms=3000)
+try:
+    client.ping()
+    state = client.read_state()
+    print(
+        "Robotiq feedback ready: "
+        f"position={state.get('position')} "
+        f"object_state={state.get('object_state')}")
+except Exception as exc:
+    print(f"Robotiq feedback unavailable: {type(exc).__name__}: {exc}")
+    raise SystemExit(1)
+finally:
+    client.end()
+PY
+}
+
 log "waiting for Franka feedback; no motion command has been sent"
 while ! franka_ready; do
   # The daemon unit already owns its restart policy. `start` is a no-op while
@@ -81,6 +101,16 @@ while ! camera_ready; do
   sleep "$WAIT_SECONDS"
 done
 log "capture4 stream ready; attaching without changing its owner"
+
+# The gripper server may still answer ping while its RS-485 device returns no
+# status.  Do not enter perception/planning and then fail after arm motion;
+# wait for one real measured Robotiq sample.  This is an availability gate,
+# not a grasp or task-success threshold.
+log "waiting for measured Robotiq feedback; no motion command has been sent"
+while ! robotiq_ready; do
+  sleep "$WAIT_SECONDS"
+done
+log "Robotiq feedback ready"
 
 # The campaign runner converts a stale `running` slot back to `pending`, skips
 # completed slots, and commission mode returns after one newly completed slot.
