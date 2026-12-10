@@ -49,7 +49,11 @@ import sys
 spec = importlib.util.spec_from_file_location("feedback_probe", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-module.read_arm_feedback(host="127.0.0.1", timeout_s=2.0)
+try:
+    module.read_arm_feedback(host="127.0.0.1", timeout_s=2.0)
+except Exception as exc:
+    print(f"FR3 feedback unavailable: {type(exc).__name__}: {exc}")
+    raise SystemExit(1)
 PY
 }
 
