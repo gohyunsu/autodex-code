@@ -132,12 +132,12 @@ def test_tracker_world_pose_uses_saved_world_from_robot_direction(tmp_path):
     np.testing.assert_allclose(result["insertion_axis_socket"], [0., 0., 1.])
 
 
-def test_tracker_message_uses_native_valid_without_score_gate():
+def test_tracker_message_accepts_one_view_without_score_gate():
     row = MVGoTrackPose.from_message({
         "schema": "forgehand.tracked_pose.v1", "seq": 4,
         "object": "key", "frame": "world", "T": np.eye(4).tolist(),
         "valid": True, "status": "ok", "score": -100.,
-        "frame_ids": {"a": 1, "b": 2, "c": 3, "d": 4},
+        "frame_ids": {"25322642": 1},
         "stamp_capture": 1., "stamp_publish": 2.,
     })
     assert row.valid and row.score == -100.

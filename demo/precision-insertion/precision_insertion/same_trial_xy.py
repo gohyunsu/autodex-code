@@ -28,7 +28,7 @@ from .axis_jacobian import (
 from .endpoint import screen_grasp_endpoint
 from .end_effector import end_effector_spec, full_dof_end_effector_spec
 from .frame_provenance import verify_frame_metadata
-from .geometry import validate_se3
+from .geometry import normalize_se3, validate_se3
 from .grounded_alignment import AlignmentLimits
 from .live_robot_state import LiveRobotState
 from .observer import LabeledFrame
@@ -958,15 +958,16 @@ def plan_corrected_axial_handoff(*, runner, planner,
             None if alignment_observed else residual.tolist()),
         "residual_source": residual_source,
     }
-    socket = current_socket_pose_robot(runner)
+    socket = normalize_se3(
+        current_socket_pose_robot(runner), name="current axial T_robot_socket")
     state = read_state()
     spec = (end_effector_spec(state.end_effector)
             if hasattr(state, "end_effector") else
             full_dof_end_effector_spec(len(state.full_q)))
     if not math.isfinite(axis_raise_m):
         raise ValueError("same-trial axial drift must be finite")
-    measured_wrist = validate_se3(planner.fk_wrist(state.full_q),
-                                  name="corrected measured wrist FK")
+    measured_wrist = normalize_se3(
+        planner.fk_wrist(state.full_q), name="corrected measured wrist FK")
     if isinstance(getattr(runner, "_online_alignment", None), Mapping):
         dynamic_nominal = build_rigid_insertion_targets(
             mode=runner.mode, shared_root=runner.shared_root,
@@ -978,9 +979,13 @@ def plan_corrected_axial_handoff(*, runner, planner,
             preinsert_clearance_m=(
                 original.preinsert_clearance_m + axis_raise_m),
             T_robot_socket_override=socket)
-        tracked_key = current_tracked_key_pose_robot(
-            runner, socket, dynamic_nominal.T_robot_key_preinsert)
-        relation = np.linalg.inv(tracked_key) @ measured_wrist
+        tracked_key = normalize_se3(
+            current_tracked_key_pose_robot(
+                runner, socket, dynamic_nominal.T_robot_key_preinsert),
+            name="current tracked T_robot_key")
+        relation = normalize_se3(
+            np.linalg.inv(tracked_key) @ measured_wrist,
+            name="current tracked T_key_hand")
         nominal_provisional = build_rigid_insertion_targets(
             mode=runner.mode, shared_root=runner.shared_root,
             calibration=runner.calibration, T_key_hand=relation,
@@ -1015,6 +1020,18 @@ def plan_corrected_axial_handoff(*, runner, planner,
         key_verification = key_entry.copy()
         key_verification[:3, 3] += (
             original.target_depth_m * insertion_axis)
+        # Build the wrist stroke from the measured wrist itself. Tracker and
+        # optimizer rotations are valid near-SE(3) estimates, but composing
+        # their small numerical residue through T_key_hand can introduce a
+        # lateral/rotational discrepancy at the axial planner exact-line
+        # boundary. Translation along the measured socket axis is the same
+        # rigid motion and preserves the observed grasp relation without
+        # weakening that boundary.
+        hand_entry = measured_wrist.copy()
+        hand_entry[:3, 3] += effective_clearance * insertion_axis
+        hand_verification = hand_entry.copy()
+        hand_verification[:3, 3] += (
+            original.target_depth_m * insertion_axis)
         provisional = replace(
             nominal_provisional,
             T_key_hand=relation,
@@ -1022,8 +1039,8 @@ def plan_corrected_axial_handoff(*, runner, planner,
             T_robot_key_entry=key_entry,
             T_robot_key_verification=key_verification,
             T_robot_hand_preinsert=measured_wrist,
-            T_robot_hand_entry=key_entry @ relation,
-            T_robot_hand_verification=key_verification @ relation,
+            T_robot_hand_entry=hand_entry,
+            T_robot_hand_verification=hand_verification,
             xy_offset_socket_m=(float(tracked_tip_socket[0]),
                                 float(tracked_tip_socket[1])),
             preinsert_clearance_m=effective_clearance,
@@ -1053,10 +1070,13 @@ def plan_corrected_axial_handoff(*, runner, planner,
     def attempt_depth(depth_m: float):
         key_verification = provisional.T_robot_key_entry.copy()
         key_verification[:3, 3] += depth_m * provisional.insertion_axis_robot
+        hand_verification = provisional.T_robot_hand_entry.copy()
+        hand_verification[:3, 3] += (
+            depth_m * provisional.insertion_axis_robot)
         targets = replace(
             provisional,
             T_robot_key_verification=key_verification,
-            T_robot_hand_verification=key_verification @ relation,
+            T_robot_hand_verification=hand_verification,
         )
         endpoint = screen_grasp_endpoint(
             shared_root=runner.shared_root, mode=runner.mode,

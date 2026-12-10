@@ -66,7 +66,7 @@ class MVGoTrackPose:
                 not isinstance(value.get("object"), str) or
                 not value["object"] or type(value.get("valid")) is not bool or
                 not isinstance(value.get("status"), str) or
-                not isinstance(frame_ids, Mapping) or len(frame_ids) < 2 or
+                not isinstance(frame_ids, Mapping) or not frame_ids or
                 any(not isinstance(camera, str) or type(frame) is not int
                     for camera, frame in frame_ids.items())):
             raise ValueError("MV-GoTrack message is incomplete")
