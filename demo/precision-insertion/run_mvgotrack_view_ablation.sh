@@ -12,11 +12,10 @@ STAGE=$SHARED/AutoDex/precision_insertion/zerodex_capture4
 SYSTEM_PROFILE=$SCRIPT_DIR/config/zerodex_capture4_franka_20261204.env.sh
 CATALOG=$STAGE/recipient_gap1_endpoint_catalog_robotiq_2f85.json
 RELOCATION=$PROJECT/calibration/robot_relocation/20261204_225313_franka_corrected
-POSITION_CATALOG=$RELOCATION/gap1_upright_executed_positions.json
-EXPERIMENT_ROOT=$PROJECT/campaigns/mvgotrack_view_ablation_gap1_20261207
-NOMINAL=$RELOCATION/socket_targets/gap1/proprio_nominal.json
-RELOCATION_TARGET=$RELOCATION/socket_targets/gap1/proprio_relocation_target_compensated.json
-ROBOT_CONFIG=$STAGE/franka_runtime.json
+SOURCE_CAMPAIGN_ROOT=${PRECISION_MVGOTRACK_VIEW_SOURCE_CAMPAIGN_ROOT:-$PROJECT/campaigns/alignment_ablation_gap1_topdown_2x2_farther_20261211/nominal_direct}
+SOURCE_CAMPAIGN=$SOURCE_CAMPAIGN_ROOT/campaign.json
+POSITION_CATALOG=${PRECISION_MVGOTRACK_VIEW_POSITION_CATALOG:-$SOURCE_CAMPAIGN_ROOT/position_catalog_snapshot.json}
+EXPERIMENT_ROOT=${PRECISION_MVGOTRACK_VIEW_EXPERIMENT_ROOT:-$PROJECT/campaigns/mvgotrack_view_ablation_gap1_topdown_2x2_farther_20261211}
 RELATION=$PROJECT/runtime/grasp_relations/robotiq_2f85/precision_key_cylinder_r15_h80/table_1_000_physical_20261201.npz
 LOCAL_ARCHIVE_ROOT=$PROJECT/postrun_archive_staging
 CAPTURE_HOST=${PRECISION_MVGOTRACK_SSH_HOST:-capture4@147.46.219.136}
@@ -30,7 +29,7 @@ export PRECISION_GAP_MM=1
 export PRECISION_ANALYTIC_GRASP_RELATION=$RELATION
 export PRECISION_SAVED_GRASP_UPRIGHT_ADAPTATION=top_down_pad
 export PRECISION_END_EFFECTOR=robotiq_2f85
-export PRECISION_SOCKET_PERCEPTION_MODE=${PRECISION_SOCKET_PERCEPTION_MODE:-table_constrained_body}
+export PRECISION_SOCKET_PERCEPTION_MODE=${PRECISION_SOCKET_PERCEPTION_MODE:-ignore_sil_loss}
 # capture4 owns only read-only camera streaming. The healthy workstation RTX
 # 3090 owns MV-GoTrack while capture4 awaits a driver reload/reboot.
 export PRECISION_MVGOTRACK_ROOT=$WORKSTATION_ROOT
@@ -44,6 +43,7 @@ export PRECISION_MVGOTRACK_REMOTE_SESSION_ROOT=$WORKSTATION_ROOT/sessions
 # sockets terminate locally so capture4's shared GPU is not part of the run.
 export PRECISION_INIT_DAEMON_IPS=${PRECISION_INIT_DAEMON_IPS:-127.0.0.1}
 export PRECISION_REMOTE_CAMERA_ALLOW_PARTIAL=1
+export PRECISION_ATTACH_CAMERAS=${PRECISION_ATTACH_CAMERAS:-1}
 export PYTHONUNBUFFERED=1
 export PYTHONPATH="$ROOT/autodex/planner/src:$ROOT:$SCRIPT_DIR:$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 
@@ -54,28 +54,50 @@ require_file() {
 prepare() {
   require_file "$POSITION_CATALOG"
   "$PY" "$SCRIPT_DIR/prepare_mvgotrack_view_ablation.py" \
-    --root "$EXPERIMENT_ROOT" --position-catalog "$POSITION_CATALOG" >/dev/null
+    --root "$EXPERIMENT_ROOT" --position-catalog "$POSITION_CATALOG" \
+    --source-campaign "$SOURCE_CAMPAIGN" >/dev/null
 }
 
 conditions() {
   printf '%s|%s\n' \
     two_view_25322642_26053248 25322642,26053248 \
-    one_view_25322642 25322642
+    one_view_25322642 25322642 \
+    four_view_capture4 26053248,25322639,25305462,25322642
 }
 
 common_args=(
   --system-profile "$SYSTEM_PROFILE"
   --endpoint-catalog "$CATALOG"
   --alignment-condition mvgotrack
-  --no-video-recording
+  --video-recording
   --no-archive-between-trials
-  --nas-root "$LOCAL_ARCHIVE_ROOT"
-  --socket-nominal-calibration "$NOMINAL"
-  --socket-relocation-target-calibration "$RELOCATION_TARGET"
-  --socket-relocation-threshold-mm 10
-  --socket-relocation-robot-config "$ROBOT_CONFIG"
-  --socket-relocation-shared-root "$SHARED"
+  --max-launch-retries 3
 )
+
+source_complete() {
+  "$PY" - "$SOURCE_CAMPAIGN" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+slots = manifest.get("slots", ())
+raise SystemExit(0 if len(slots) == 12 and all(
+    row.get("status") == "completed" for row in slots) else 1)
+PY
+}
+
+wait_for_source_campaign() {
+  require_file "$SOURCE_CAMPAIGN"
+  until source_complete; do
+    echo "waiting for the 12-trial nominal-direct source campaign"
+    sleep 15
+  done
+  while systemctl --user is-active --quiet \
+      precision-nominal-direct-gap1-remaining.service; do
+    sleep 5
+  done
+}
 
 case "$ACTION" in
   deploy)
@@ -133,6 +155,12 @@ case "$ACTION" in
         "${common_args[@]}"
     done < <(conditions)
     ;;
+  unattended)
+    wait_for_source_campaign
+    "$0" deploy
+    "$0" check
+    "$0" run
+    ;;
   status)
     prepare
     while IFS='|' read -r condition cameras; do
@@ -144,7 +172,7 @@ case "$ACTION" in
     done < <(conditions)
     ;;
   *)
-    echo "usage: $0 {deploy|prepare|check|run|status}" >&2
+    echo "usage: $0 {deploy|prepare|check|run|unattended|status}" >&2
     exit 2
     ;;
 esac

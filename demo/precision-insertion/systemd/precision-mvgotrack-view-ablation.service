@@ -1,18 +1,18 @@
 [Unit]
-Description=Gap-1 MV-GoTrack two-view then one-view precision-insertion ablation
-Wants=precision-zerodex-franka.service precision-mvgotrack-camera-tunnel.service precision-workstation-init-daemon.service
-After=precision-zerodex-franka.service precision-mvgotrack-camera-tunnel.service precision-workstation-init-daemon.service
+Description=Gap-1 MV-GoTrack 2/1/4-view precision-insertion ablation
+Wants=precision-zerodex-franka.service
+After=precision-zerodex-franka.service
 
 [Service]
 Type=simple
 WorkingDirectory=/home/hyunsu/precision-moving-socket
-ExecStart=/home/hyunsu/precision-moving-socket/demo/precision-insertion/run_mvgotrack_view_ablation.sh run
+ExecStart=/home/hyunsu/precision-moving-socket/demo/precision-insertion/run_mvgotrack_view_ablation.sh unattended
 Restart=on-failure
 RestartSec=10
 KillMode=control-group
 TimeoutStopSec=30
-StandardOutput=append:/home/hyunsu/precision_insertion_project/campaigns/mvgotrack_view_ablation_gap1_20261207/service.log
-StandardError=append:/home/hyunsu/precision_insertion_project/campaigns/mvgotrack_view_ablation_gap1_20261207/service.log
+StandardOutput=append:/home/hyunsu/precision_insertion_project/campaigns/mvgotrack_view_ablation_gap1_topdown_2x2_farther_20261211/service.log
+StandardError=append:/home/hyunsu/precision_insertion_project/campaigns/mvgotrack_view_ablation_gap1_topdown_2x2_farther_20261211/service.log
 
 [Install]
 WantedBy=default.target

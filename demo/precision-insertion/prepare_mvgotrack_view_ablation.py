@@ -17,8 +17,10 @@ from precision_insertion.campaign_replay import build_replay_manifest
 CONDITIONS = (
     ("two_view_25322642_26053248", ("25322642", "26053248")),
     ("one_view_25322642", ("25322642",)),
+    ("four_view_capture4", (
+        "26053248", "25322639", "25305462", "25322642")),
 )
-SCHEMA = "precision_insertion_mvgotrack_view_ablation_v1"
+SCHEMA = "precision_insertion_mvgotrack_view_ablation_v2"
 
 
 def _sha256(path: Path) -> str:
@@ -38,15 +40,25 @@ def _write(path: Path, value: dict) -> None:
     os.replace(temporary, path)
 
 
-def prepare(root: Path, catalog_path: Path) -> dict:
+def prepare(root: Path, catalog_path: Path,
+            source_campaign_path: Path) -> dict:
     root = root.expanduser().resolve()
     catalog_path = catalog_path.expanduser().resolve()
+    source_campaign_path = source_campaign_path.expanduser().resolve()
     pair_path = root / "experiment_manifest.json"
     if pair_path.is_file():
         return json.loads(pair_path.read_text(encoding="utf-8"))
     if root.exists() and any(root.iterdir()):
         raise FileExistsError(f"view-ablation root is not empty: {root}")
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    source_campaign = json.loads(
+        source_campaign_path.read_text(encoding="utf-8"))
+    grasp_contract = source_campaign.get("grasp_contract")
+    if not isinstance(grasp_contract, dict):
+        raise ValueError("source campaign has no fixed grasp contract")
+    if (grasp_contract.get("fixed_candidate") != "table/0/000" or
+            grasp_contract.get("upright_adaptation") != "top_down_pad"):
+        raise ValueError("source campaign is not the commissioned top-down grasp")
     eligible = [row for row in catalog.get("positions", ())
                 if row.get("replay_eligible") is True]
     if len(eligible) != 4:
@@ -61,6 +73,7 @@ def prepare(root: Path, catalog_path: Path) -> dict:
             campaign_tag=f"mvgotrack_{condition}_gap1")
         manifest.update({
             "alignment_condition": "mvgotrack",
+            "grasp_contract": deepcopy(grasp_contract),
             "comparison_experiment_root": str(root),
             "tracking_view_condition": condition,
             "tracker_camera_ids": list(camera_ids),
@@ -90,9 +103,11 @@ def prepare(root: Path, catalog_path: Path) -> dict:
         "positions": 4,
         "repeats_per_position": 3,
         "trials_per_condition": 12,
-        "total_trials": 24,
+        "total_trials": 36,
         "position_catalog": str(catalog_path),
         "position_catalog_sha256": _sha256(catalog_path),
+        "source_campaign": str(source_campaign_path),
+        "source_campaign_sha256": _sha256(source_campaign_path),
         "campaigns": campaigns,
     }
     _write(pair_path, experiment)
@@ -103,9 +118,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--position-catalog", type=Path, required=True)
+    parser.add_argument("--source-campaign", type=Path, required=True)
     args = parser.parse_args()
     print(json.dumps(
-        prepare(args.root, args.position_catalog), indent=2, sort_keys=True))
+        prepare(args.root, args.position_catalog, args.source_campaign),
+        indent=2, sort_keys=True))
     return 0
 
 
