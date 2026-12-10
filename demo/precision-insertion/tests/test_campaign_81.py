@@ -339,9 +339,7 @@ def test_reconcile_completed_launches_credits_saved_physical_trial(tmp_path):
         "smooth_insertion": True,
     }))
     (attempt / "socket_release_execution.json").write_text("{}\n")
-    extraction = attempt / "successful_key_extraction_upright_plan_0"
-    extraction.mkdir()
-    (extraction / "execution.json").write_text("{}\n")
+    (attempt / "unlabeled_terminal_reset.json").write_text("{}\n")
     binding = {"key_capture_id": "key_capture"}
     (attempt / "preflight_binding.json").write_text(json.dumps(binding))
     for folder in ("lift_assessments/000", "preinsert_assessments/000",

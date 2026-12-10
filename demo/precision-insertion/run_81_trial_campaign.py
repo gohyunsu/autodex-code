@@ -427,8 +427,11 @@ def collect_slot_evidence(run_dir: Path, receipt_dir: Path) -> dict:
     attempt = _latest_attempt(run_dir)
     force_path = None if attempt is None else attempt / "insertion_force_quality.json"
     force = _read_json(force_path) if force_path is not None else None
-    extraction_paths = ([] if attempt is None else sorted(
-        attempt.glob("successful_key_extraction_upright_plan_*/execution.json")))
+    extraction_paths = ([] if attempt is None else (
+        sorted(attempt.glob(
+            "successful_key_extraction_upright_plan_*/execution.json")) +
+        ([attempt / "unlabeled_terminal_reset.json"]
+         if (attempt / "unlabeled_terminal_reset.json").is_file() else [])))
     checkpoints = {"initial_tabletop": _initial_tabletop_images(
         run_dir, attempt)}
     if attempt is not None:

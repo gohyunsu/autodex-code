@@ -356,6 +356,83 @@ class LiveHeldReturnHandlers:
             restoration_evidence_paths=restoration_logs,
             **dict(self.landing_parameters))
 
+    def reset_unlabeled_terminal(self, runner, decision: SessionDecision) -> Path:
+        """Restore the actually observed key after an unlabeled physical trial.
+
+        No outcome verdict is available in this mode. The post-stroke release
+        and clear-view motion have completed, so observe the key's current 6D
+        pose and reuse the collision-aware restoration planner. This is
+        campaign housekeeping and deliberately does not record a task label.
+        """
+        if (runner is not self.live.opened.runner or
+                not isinstance(decision, SessionDecision) or
+                decision.action != "session_success" or
+                runner.current_decision() != decision or
+                runner.active_attempt is None):
+            raise ValueError(
+                "unlabeled terminal reset needs this completed attempt")
+        if not callable(self.read_state):
+            raise RuntimeError(
+                "unlabeled terminal reset needs measured clear-view state")
+        folder = Path(runner._attempt_dir).expanduser().resolve()
+        release_path = folder / "socket_release_execution.json"
+        if not release_path.is_file():
+            raise FileNotFoundError(
+                "unlabeled terminal reset lacks post-stroke release evidence")
+        output = folder / "unlabeled_terminal_reset.json"
+        started = folder / "unlabeled_terminal_reset_started.json"
+        if output.exists() or started.exists():
+            raise FileExistsError("unlabeled terminal reset already started")
+        measured = self.live.clear_view.verify_state(
+            self.read_state(), phase="unlabeled_terminal_clear_view")
+        started_at_s = time.time()
+        with started.open("x", encoding="utf-8") as stream:
+            json.dump({
+                "schema": (
+                    "precision_insertion_unlabeled_terminal_reset_started_v1"),
+                "attempt_id": runner.active_attempt.attempt_id,
+                "candidate_id": runner.active_attempt.candidate_id,
+                "poststroke_release": {
+                    "path": str(release_path),
+                    "sha256": hashlib.sha256(
+                        release_path.read_bytes()).hexdigest(),
+                },
+                "measured_clear_view_state": measured.to_record(),
+                "started_at_s": started_at_s,
+                "scope": (
+                    "physical_reset_after_unlabeled_trial_not_task_outcome"),
+            }, stream, indent=2, sort_keys=True, allow_nan=False)
+            stream.write("\n")
+        launch = self.live.cameras.launch
+        landed = self._capture_landing(runner, launch, decision)
+        landed, restoration_logs = self.restore_until_original(
+            runner, decision, landed, launch)
+        record = {
+            "schema": "precision_insertion_unlabeled_terminal_reset_v1",
+            "attempt_id": runner.active_attempt.attempt_id,
+            "candidate_id": runner.active_attempt.candidate_id,
+            "status": (
+                "restored_to_original_tabletop_pose"
+                if restoration_logs else
+                "already_at_original_tabletop_pose"),
+            "key_capture_id": landed.observation.capture_id,
+            "key_evidence_dir": str(landed.key_evidence_dir),
+            "key_pose_world": np.asarray(
+                landed.observation.pose_world, dtype=float).tolist(),
+            "restoration_evidence_paths": [
+                str(Path(path).expanduser().resolve())
+                for path in restoration_logs],
+            "completed_at_s": time.time(),
+            "scope": (
+                "fresh_multiview_key_pose_collision_aware_reset_"
+                "not_task_outcome_label"),
+        }
+        with output.open("x", encoding="utf-8") as stream:
+            json.dump(record, stream, indent=2, sort_keys=True,
+                      allow_nan=False)
+            stream.write("\n")
+        return output
+
     def recover_corrected(self, runner, decision: SessionDecision) -> None:
         """Undo executed XY/transfer/lift, then use the usual fresh reset."""
         if (runner is not self.live.opened.runner or

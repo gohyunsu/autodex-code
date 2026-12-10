@@ -366,3 +366,56 @@ def test_released_failure_is_perceived_and_restored_without_withdrawal(
     assert runner.events[-1][0] == "landing"
     assert runner.events[-1][1]["key_observation"] is observation
     assert runner.current_decision().action == "reobserve_key_and_preflight"
+
+
+def test_unlabeled_terminal_reset_uses_fresh_pose_without_recording_label(
+        tmp_path, monkeypatch):
+    bound, runner, events = _setup(tmp_path)
+    runner.decision = SessionDecision(
+        "session_success", "motion_only_episode_complete", "table/0/3")
+    runner._attempt_dir = tmp_path / "attempts" / "attempt_001"
+    runner._attempt_dir.mkdir(parents=True)
+    release = runner._attempt_dir / "socket_release_execution.json"
+    release.write_text('{"released":true}\n', encoding="utf-8")
+    state = replace(
+        _state(), sample_timestamp_s=19.95,
+        arm_timestamp_s=19.95, hand_timestamp_s=19.95)
+    bound.read_state = lambda: state
+    bound.live.clear_view.verify_state = lambda measured, **_kwargs: measured
+    pose = np.eye(4)
+    pose[:3, 3] = [.58, -.02, .12]
+    observation = SimpleNamespace(
+        capture_id="terminal_reset_001", pose_world=pose,
+        acquisition_interval_s=(30., 31.))
+    landed = ReturnedKeyCapture(
+        observation, state, tmp_path / "terminal_key_capture")
+
+    def capture(_runner, _launch, decision):
+        assert decision.action == "session_success"
+        events.append("capture_actual_pose")
+        return landed
+
+    restoration = tmp_path / "restoration_execution.json"
+    restoration.write_text('{"completed":true}\n', encoding="utf-8")
+    bound._capture_landing = capture
+    bound.restore_until_original = lambda *_args: (
+        events.append("restore_from_actual_pose") or
+        (landed, (restoration,)))
+
+    output = bound.reset_unlabeled_terminal(
+        runner, runner.current_decision())
+
+    assert events == ["capture_actual_pose", "restore_from_actual_pose"]
+    assert runner.events == []
+    record = json.loads(output.read_text(encoding="utf-8"))
+    assert record["status"] == "restored_to_original_tabletop_pose"
+    assert record["key_capture_id"] == "terminal_reset_001"
+    assert record["key_pose_world"] == pose.tolist()
+    assert record["restoration_evidence_paths"] == [
+        str(restoration.resolve())]
+    assert record["scope"].endswith("not_task_outcome_label")
+    started = json.loads((
+        runner._attempt_dir / "unlabeled_terminal_reset_started.json"
+    ).read_text(encoding="utf-8"))
+    assert started["poststroke_release"]["path"] == str(release)
+    assert started["scope"].endswith("not_task_outcome")

@@ -845,3 +845,82 @@ def test_sam_configuration_fails_before_fr3_core_opens(
     label = "Python" if missing == "python" else "checkpoint"
     with pytest.raises(FileNotFoundError, match=f"SAM3 {label}"):
         franka_integration.factory(options)
+
+
+def test_no_label_extraction_uses_observed_terminal_reset_not_seated_planner(
+        monkeypatch, tmp_path):
+    monkeypatch.setenv("PRECISION_SKIP_LABELING", "1")
+    events = []
+    core = SimpleNamespace(
+        clear_view=object(), planner=object(), executor=object(),
+        read_state=lambda: None, sampler=None,
+        close=lambda: events.append("core_closed"))
+    monkeypatch.setattr(franka_integration, "open_franka_core", lambda _: core)
+    monkeypatch.setattr(
+        franka_integration, "_with_checkpoint_captures",
+        lambda stages, *_args, **_kwargs: {
+            name: dict(values) for name, values in stages.items()})
+    module = ModuleType("robot_pc_stages")
+    limits = object()
+    backend = SimpleNamespace()
+
+    def configure(_core, _live, _options):
+        return {
+            "shared": {"backend": backend},
+            "stages": {
+                "task": {},
+                "held_return": {
+                    "limits": limits,
+                    "record_execution": object(),
+                    "recover_corrected_hold_motion": object(),
+                },
+            },
+        }
+
+    module.configure = configure
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    force_adapter = object()
+    release = object()
+    monkeypatch.setattr(
+        franka_integration, "FrankaForceStopInsertionAdapter",
+        lambda executor: force_adapter if executor is core.executor else None)
+    monkeypatch.setattr(
+        franka_integration, "StockSocketRelease",
+        lambda **kwargs: (
+            events.append(("release", kwargs)) or release))
+    monkeypatch.setattr(
+        franka_integration, "StockSuccessfulKeyExtraction",
+        lambda **_kwargs: pytest.fail(
+            "no-label path constructed the fixed seated-key extractor"))
+
+    class FakeHeldReturn:
+        def reset_unlabeled_terminal(self, runner, decision):
+            events.append(("terminal_reset", runner, decision))
+            return tmp_path / "unlabeled_terminal_reset.json"
+
+    terminal_reset = FakeHeldReturn()
+    monkeypatch.setattr(
+        franka_integration, "LiveHeldReturnHandlers", FakeHeldReturn)
+
+    def assemble(_live, **kwargs):
+        assert kwargs["stages"]["task"]["insertion_adapter"] is force_adapter
+        assert kwargs["stages"]["task"]["release_and_clear"] is release
+        return (terminal_reset,)
+
+    monkeypatch.setattr(
+        franka_integration, "assemble_live_components", assemble)
+    options = replace(
+        _options(tmp_path, _config()), extract_after_success=True)
+    integration = franka_integration.factory(options)
+    runner = SimpleNamespace(mode=SimpleNamespace(family="cylinder"))
+    live = SimpleNamespace(
+        opened=SimpleNamespace(runner=runner),
+        cameras=SimpleNamespace(launch=SimpleNamespace(camera_ids=set())))
+    assert integration.build_components(live) == (terminal_reset,)
+    decision = SimpleNamespace(action="session_success")
+    result = SimpleNamespace(decision=decision)
+    assert integration.after_success(live, result) == (
+        tmp_path / "unlabeled_terminal_reset.json")
+    assert events[-1] == ("terminal_reset", runner, decision)
+    integration.close()
+    assert events[-1] == "core_closed"

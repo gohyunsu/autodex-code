@@ -43,6 +43,7 @@ from .stock_repose_execution import StockReposeExecutor
 from .stock_socket_release import StockSocketRelease
 from .successful_key_extraction import StockSuccessfulKeyExtraction
 from .corrected_hold_recovery import StockCorrectedHoldRecovery
+from .live_recovery_handlers import LiveHeldReturnHandlers
 from .live_runtime import LiveRuntimeIntegration, RunLiveOptions
 from .labeling import terminal_label_provider
 from .distributed_qwen import DistributedQwenBackend
@@ -318,6 +319,8 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
     sam_segmentor = None
     mvgotrack_runtime = None
     successful_extraction = None
+    unlabeled_terminal_reset = None
+    skip_labels = os.environ.get("PRECISION_SKIP_LABELING") == "1"
     sam_log = (options.run_output_dir.parent /
                f".{options.run_output_dir.name}.sam_roi_worker.{uuid4().hex}.stderr.log"
                if sam_paths is not None else None)
@@ -366,7 +369,6 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
         raise
 
     def configured_backend(launch):
-        skip_labels = os.environ.get("PRECISION_SKIP_LABELING") == "1"
         # MV-GoTrack produces metric correction without a VLM.  The
         # SAM-half-ellipse route still needs Qwen to localize the visible key
         # face, even when outcome labels are intentionally skipped.
@@ -428,6 +430,7 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
 
     def components(live):
         nonlocal successful_extraction
+        nonlocal unlabeled_terminal_reset
         nonlocal mvgotrack_runtime
         with timed("startup.robot_pc_stage_factory", phase="startup"):
             parameters = build_stages(core, live, options)
@@ -614,7 +617,7 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
                 release_limits = (stages.get("held_return", {}).get("limits")
                                   or shared.get("limits"))
                 if release_limits is not None:
-                    if options.extract_after_success:
+                    if options.extract_after_success and not skip_labels:
                         successful_extraction = StockSuccessfulKeyExtraction(
                             executor=core.executor, planner=core.planner,
                             read_state=core.read_state,
@@ -711,7 +714,7 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
             for stage, field in missing:
                 stages[stage][field] = adapter
         with timed("startup.assemble_components", phase="startup"):
-            return assemble_live_components(
+            assembled = assemble_live_components(
                 live, shared=shared,
                 stages=stages,
                 enable_robot_motion=options.enable_robot_motion,
@@ -720,6 +723,16 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
                 manual_label_provider=(
                     terminal_label_provider(options.annotator)
                     if options.label_mode == "manual" else None))
+        if options.extract_after_success and skip_labels:
+            matches = [
+                component for component in assembled
+                if isinstance(component, LiveHeldReturnHandlers)]
+            if len(matches) != 1:
+                raise RuntimeError(
+                    "no-label terminal reset needs one held-return component")
+            unlabeled_terminal_reset = matches[0]
+        return assembled
+
 
     def close() -> None:
         try:
@@ -814,6 +827,12 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
         return warmup_future
 
     def after_success(live, result):
+        if skip_labels:
+            if unlabeled_terminal_reset is None:
+                raise RuntimeError(
+                    "no-label terminal reset was requested but not assembled")
+            return unlabeled_terminal_reset.reset_unlabeled_terminal(
+                live.opened.runner, result.decision)
         if successful_extraction is None:
             raise RuntimeError(
                 "successful extraction was requested but not prepared")
