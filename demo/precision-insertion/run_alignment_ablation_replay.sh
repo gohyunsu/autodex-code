@@ -40,7 +40,10 @@ export PRECISION_GAP_MM=$GAP
 export PRECISION_ANALYTIC_GRASP_RELATION=$RELATION
 export PRECISION_SAVED_GRASP_UPRIGHT_ADAPTATION=top_down_pad
 export PRECISION_END_EFFECTOR=robotiq_2f85
-export PRECISION_SOCKET_PERCEPTION_MODE=${PRECISION_SOCKET_PERCEPTION_MODE:-table_constrained_body}
+# Estimate the socket as an unconstrained multi-view SE(3) pose. The support
+# plane remains collision geometry; it does not replace the observed socket
+# axis with the table normal.
+export PRECISION_SOCKET_PERCEPTION_MODE=${PRECISION_SOCKET_PERCEPTION_MODE:-ignore_sil_loss}
 export PYTHONUNBUFFERED=1
 export PYTHONPATH="$ROOT/autodex/planner/src:$ROOT:$SCRIPT_DIR:$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 

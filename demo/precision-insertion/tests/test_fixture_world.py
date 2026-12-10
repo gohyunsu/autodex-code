@@ -198,7 +198,12 @@ def _session(tmp_path, mode):
     mesh.parent.mkdir(parents=True)
     mesh.write_text("v 0 0 0\n", encoding="utf-8")
     frozen = _pose(x_mm=12)
-    board = {"table_surface_z_m": 0.043}
+    board = {
+        "source": "configured_table_surface",
+        "table_surface_z_m": 0.043,
+        "plane_point_robot_m": [0.0, 0.0, 0.043],
+        "normal_robot": [0.0, 0.0, 1.0],
+    }
     fixed = add_fixed_mesh_fixtures(
         {"mesh": {}, "cuboid": {"table": table_cuboid(board)}},
         {"fixture_socket": {"pose_robot": frozen, "collision_mesh": mesh}})
@@ -358,6 +363,126 @@ def test_cylinder_scene_uses_support_height_when_axis_class_is_wrong(
                                expected_center, atol=1e-12)
     np.testing.assert_allclose(abs(result[:3, 2] @ np.asarray([0., 0., 1.])),
                                1.0, atol=1e-12)
+
+
+def test_side_down_support_class_preserves_observed_long_axis(
+        tmp_path, monkeypatch):
+    """Dinf must not erase the observable in-plane cylinder direction."""
+    mode = select_mode("cylinder", 20)
+    session, _ = _session(tmp_path, mode)
+    object_root = tmp_path / "object_processing"
+    name = _object(object_root, name=mode.key_object)
+    tabletop = (object_root / name / "processed_data" / "info" /
+                "tabletop")
+    upright = np.eye(4)
+    upright[:3, :3] = np.diag([1.0, -1.0, -1.0])
+    upright[2, 3] = .08
+    lying = np.asarray([[0., 0., 1., 0.], [0., 1., 0., 0.],
+                        [-1., 0., 0., .015], [0., 0., 0., 1.]])
+    np.save(tabletop / "000.npy", upright)
+    np.save(tabletop / "001.npy", lying)
+
+    yaw = np.radians(52.7)
+    yaw_rotation = np.asarray([
+        [np.cos(yaw), -np.sin(yaw), 0.0],
+        [np.sin(yaw), np.cos(yaw), 0.0],
+        [0.0, 0.0, 1.0],
+    ])
+    observed = lying.copy()
+    observed[:3, :3] = yaw_rotation @ observed[:3, :3]
+    center = np.asarray([0., 0., .04])
+    expected_center = np.asarray([.51, -.07, .043 + .015])
+    observed[:3, 3] = expected_center - observed[:3, :3] @ center
+    captured = {}
+
+    def make_scene(pose_world, transform, _name, *, obj_root,
+                   tabletop_geometry):
+        captured["pose_robot"] = np.linalg.inv(transform) @ pose_world
+        return {
+            "mesh": {"target": {
+                "pose": se32cart(captured["pose_robot"]).tolist(),
+                "file_path": "key.obj"}},
+            "cuboid": {"table": table_cuboid(tabletop_geometry)},
+        }
+
+    monkeypatch.setattr("src.execution.scene_cfg.pose_world_to_scene_cfg",
+                        make_scene)
+    build_trial_scene_from_session(
+        mode=mode, shared_root=tmp_path, calibration=session,
+        key_pose_world=observed)
+    result = captured["pose_robot"]
+    observed_axis = observed[:3, 2]
+    result_axis = result[:3, 2]
+    assert abs(float(observed_axis @ result_axis)) == pytest.approx(
+        1.0, abs=1e-12)
+    np.testing.assert_allclose(
+        result[:3, :3] @ center + result[:3, 3], expected_center,
+        atol=1e-12)
+
+
+def test_side_down_normalization_uses_measured_tilted_support_plane(
+        tmp_path, monkeypatch):
+    """Planning removes only normal-axis tilt, not observed tangent yaw."""
+    mode = select_mode("cylinder", 20)
+    session, _ = _session(tmp_path, mode)
+    object_root = tmp_path / "object_processing"
+    name = _object(object_root, name=mode.key_object)
+    tabletop = (object_root / name / "processed_data" / "info" /
+                "tabletop")
+    upright = np.eye(4)
+    upright[:3, :3] = np.diag([1.0, -1.0, -1.0])
+    upright[2, 3] = .08
+    lying = np.asarray([[0., 0., 1., 0.], [0., 1., 0., 0.],
+                        [-1., 0., 0., .015], [0., 0., 0., 1.]])
+    np.save(tabletop / "000.npy", upright)
+    np.save(tabletop / "001.npy", lying)
+
+    normal = np.asarray([0.08, -0.04, 0.996], dtype=float)
+    normal /= np.linalg.norm(normal)
+    point = np.asarray([0.0, 0.0, 0.043])
+    session.board.update({
+        "plane_point_robot_m": point.tolist(),
+        "normal_robot": normal.tolist(),
+    })
+    tangent = np.asarray([0.62, 0.78, 0.0], dtype=float)
+    tangent -= normal * float(tangent @ normal)
+    tangent /= np.linalg.norm(tangent)
+    observed_axis = tangent + 0.03 * normal
+    observed_axis /= np.linalg.norm(observed_axis)
+    reference = np.asarray([0.0, 0.0, 1.0])
+    local_x = np.cross(reference, observed_axis)
+    local_x /= np.linalg.norm(local_x)
+    local_y = np.cross(observed_axis, local_x)
+    observed = np.eye(4)
+    observed[:3, :3] = np.column_stack((local_x, local_y, observed_axis))
+    center = np.asarray([0., 0., .04])
+    support_y = np.cross(normal, tangent)
+    expected_center = point + normal * .015 + .51 * tangent - .07 * support_y
+    observed[:3, 3] = expected_center - observed[:3, :3] @ center
+    captured = {}
+
+    def make_scene(pose_world, transform, _name, *, obj_root,
+                   tabletop_geometry):
+        captured["pose_robot"] = np.linalg.inv(transform) @ pose_world
+        return {
+            "mesh": {"target": {
+                "pose": se32cart(captured["pose_robot"]).tolist(),
+                "file_path": "key.obj"}},
+            "cuboid": {"table": table_cuboid(tabletop_geometry)},
+        }
+
+    monkeypatch.setattr("src.execution.scene_cfg.pose_world_to_scene_cfg",
+                        make_scene)
+    build_trial_scene_from_session(
+        mode=mode, shared_root=tmp_path, calibration=session,
+        key_pose_world=observed)
+    result = captured["pose_robot"]
+    result_axis = result[:3, :3] @ np.asarray([0., 0., 1.])
+    assert abs(float(result_axis @ normal)) < 1e-12
+    assert abs(float(result_axis @ tangent)) == pytest.approx(1.0, abs=1e-12)
+    np.testing.assert_allclose(
+        result[:3, :3] @ center + result[:3, 3], expected_center,
+        atol=1e-12)
 
 
 def test_trial_scene_rejects_wrong_socket_mode_or_changed_mesh(tmp_path, monkeypatch):

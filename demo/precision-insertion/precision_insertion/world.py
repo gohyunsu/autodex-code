@@ -11,12 +11,12 @@ from typing import TYPE_CHECKING, Mapping
 import numpy as np
 
 from autodex.utils.conversion import se32cart
-from autodex.utils.tabletop_geometry import table_surface_z
 
 from .assets import AssetPaths
 from .config import TaskMode
 from .geometry import validate_se3
-from .symmetry import load_axial_symmetry, snap_axisymmetric_tabletop_pose
+from .symmetry import load_axial_symmetry
+from .table_surface import session_support_plane_robot
 
 if TYPE_CHECKING:
     from .calibration import SessionCalibration
@@ -27,7 +27,8 @@ def _support_height_tabletop_stem(
     *,
     object_root: Path,
     object_name: str,
-    support_surface_z_m: float,
+    support_normal_robot: np.ndarray,
+    support_offset_robot_m: float,
 ) -> str:
     """Choose the v8 tabletop class whose CAD-centre height is nearest.
 
@@ -41,9 +42,16 @@ def _support_height_tabletop_stem(
     """
     pose = validate_se3(pose_robot, name="observed cylinder pose")
     symmetry = load_axial_symmetry(object_root, object_name)
-    observed_center_z = float(
-        (pose[:3, :3] @ symmetry.center_local + pose[:3, 3])[2])
-    observed_height = observed_center_z - float(support_surface_z_m)
+    normal = np.asarray(support_normal_robot, dtype=np.float64)
+    if (normal.shape != (3,) or not np.all(np.isfinite(normal)) or
+            float(np.linalg.norm(normal)) <= 1e-12):
+        raise ValueError("support normal must be a finite non-zero vector")
+    normal /= np.linalg.norm(normal)
+    offset = float(support_offset_robot_m)
+    if not np.isfinite(offset):
+        raise ValueError("support offset must be finite")
+    observed_center = pose[:3, :3] @ symmetry.center_local + pose[:3, 3]
+    observed_height = float(normal @ observed_center - offset)
     tabletop_dir = (Path(object_root) / object_name / "processed_data" /
                     "info" / "tabletop")
     rows = []
@@ -66,15 +74,71 @@ def _force_tabletop_stem_preserving_center(
     object_root: Path,
     object_name: str,
     stem: str,
+    support_normal_robot: np.ndarray,
 ) -> np.ndarray:
+    """Apply one support class while preserving the observed physical pose.
+
+    D-infinity quotients axial roll and end exchange. It does *not* quotient
+    the direction of a lying cylinder's long axis in the support plane. The
+    support model therefore changes only the axis component normal to the
+    measured plane; it never replaces an observed tangent direction with a
+    fixed v8 template yaw.
+    """
     pose = validate_se3(pose_robot, name="observed cylinder pose").copy()
     symmetry = load_axial_symmetry(object_root, object_name)
     center_robot = pose[:3, :3] @ symmetry.center_local + pose[:3, 3]
+    observed_axis = pose[:3, :3] @ symmetry.axis_local
+    observed_axis /= np.linalg.norm(observed_axis)
+    normal = np.asarray(support_normal_robot, dtype=np.float64)
+    if (normal.shape != (3,) or not np.all(np.isfinite(normal)) or
+            float(np.linalg.norm(normal)) <= 1e-12):
+        raise ValueError("support normal must be a finite non-zero vector")
+    normal /= np.linalg.norm(normal)
     template = validate_se3(np.load(
         Path(object_root) / object_name / "processed_data" / "info" /
         "tabletop" / f"{stem}.npy", allow_pickle=False),
         name=f"support-height tabletop {stem}")
-    pose[:3, :3] = template[:3, :3]
+    template_axis = template[:3, :3] @ symmetry.axis_local
+    template_is_upright = abs(float(template_axis[2])) >= np.sqrt(0.5)
+    if template_is_upright:
+        target_axis = normal.copy()
+    else:
+        target_axis = observed_axis - normal * float(observed_axis @ normal)
+        if float(np.linalg.norm(target_axis)) <= 1e-8:
+            # Height selected side-down while the measured axis direction is
+            # degenerate. Express the asset fallback in the measured support
+            # frame, never directly in robot world-Z.
+            reference = np.asarray([1.0, 0.0, 0.0])
+            support_x = reference - normal * float(reference @ normal)
+            if float(np.linalg.norm(support_x)) <= 1e-8:
+                reference = np.asarray([0.0, 1.0, 0.0])
+                support_x = reference - normal * float(reference @ normal)
+            support_x /= np.linalg.norm(support_x)
+            support_y = np.cross(normal, support_x)
+            target_axis = (support_x * template_axis[0] +
+                           support_y * template_axis[1])
+        target_axis /= np.linalg.norm(target_axis)
+    if symmetry.end_exchange and float(observed_axis @ target_axis) < 0.0:
+        target_axis = -target_axis
+
+    # Apply the minimum rotation that changes only the long-axis support
+    # component. The observed axial gauge remains untouched and is physically
+    # irrelevant for a D-infinity cylinder.
+    cross = np.cross(observed_axis, target_axis)
+    sine = float(np.linalg.norm(cross))
+    cosine = float(np.clip(observed_axis @ target_axis, -1.0, 1.0))
+    if sine <= 1e-12:
+        delta = np.eye(3)
+    else:
+        axis = cross / sine
+        skew = np.asarray([
+            [0.0, -axis[2], axis[1]],
+            [axis[2], 0.0, -axis[0]],
+            [-axis[1], axis[0], 0.0],
+        ])
+        delta = (np.eye(3) + sine * skew +
+                 (1.0 - cosine) * (skew @ skew))
+    pose[:3, :3] = delta @ pose[:3, :3]
     pose[:3, 3] = center_robot - pose[:3, :3] @ symmetry.center_local
     return validate_se3(pose, name="support-height cylinder pose")
 
@@ -197,38 +261,28 @@ def build_trial_scene_from_session(
     if mode.family == "cylinder":
         robot_pose = validate_se3(np.linalg.inv(c2r) @ pose_world,
                                   name="key pose_robot")
+        support_normal, support_offset = session_support_plane_robot(calibration)
         override = os.environ.get("PRECISION_KEY_TABLETOP_OVERRIDE")
         if override is not None:
             stems = {"end_down": "000", "side_down": "001"}
             if override not in stems:
                 raise ValueError(
                     "PRECISION_KEY_TABLETOP_OVERRIDE must be end_down or side_down")
-            template = validate_se3(np.load(
-                paths.key_tabletop_dir / f"{stems[override]}.npy",
-                allow_pickle=False), name=f"forced tabletop {override}")
-            symmetry = load_axial_symmetry(
-                paths.object_root, mode.key_object)
-            physical_center = (robot_pose[:3, :3] @ symmetry.center_local
-                               + robot_pose[:3, 3])
-            robot_pose[:3, :3] = template[:3, :3]
-            robot_pose[:3, 3] = (
-                physical_center - robot_pose[:3, :3] @ symmetry.center_local)
+            support_stem = stems[override]
         else:
-            # Resolve the discrete upright/lying quotient with support height
-            # before the ordinary axis/yaw snap. When both agree this is a
-            # no-op. When they disagree, support height prevents an upright
-            # cylinder from entering the lying-key reorientation branch.
+            # Resolve only the discrete upright/lying support class. The raw
+            # multiview pose still owns every observable in-plane direction.
             support_stem = _support_height_tabletop_stem(
                 robot_pose, object_root=paths.object_root,
                 object_name=mode.key_object,
-                support_surface_z_m=table_surface_z(calibration.board))
-            robot_pose = _force_tabletop_stem_preserving_center(
-                robot_pose, object_root=paths.object_root,
-                object_name=mode.key_object, stem=support_stem)
-        robot_pose = snap_axisymmetric_tabletop_pose(
+                support_normal_robot=support_normal,
+                support_offset_robot_m=support_offset)
+        robot_pose = _force_tabletop_stem_preserving_center(
             robot_pose, object_root=paths.object_root,
-            object_name=mode.key_object,
-            max_axis_error_deg=max_axis_error_deg)
+            object_name=mode.key_object, stem=support_stem,
+            support_normal_robot=support_normal)
+        # Retain the shared API without adding a cylinder pose-rejection gate.
+        _ = max_axis_error_deg
         pose_world = validate_se3(c2r @ robot_pose, name="snapped key pose_world")
     elif mode.family != "square":
         raise ValueError(f"unsupported key family: {mode.family}")
