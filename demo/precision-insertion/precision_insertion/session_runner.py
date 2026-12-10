@@ -127,6 +127,7 @@ from .trial_preflight import (
     TrialPreflight, admitted_key_pose_robot, plan_admitted_key_trial,
     write_trial_preflight_artifacts,
 )
+from .table_surface import snap_mesh_pose_to_support_plane
 from .xy_retry import XYRetryAssessment
 from .uncertainty_margin import SurfaceDeviationBounds
 
@@ -2292,15 +2293,20 @@ class SessionRunner:
         c2r = validate_se3(self.calibration.record.get("c2r"),
                            name="session C2R")
         original = admitted_key_pose_robot(self._preflight)
-        landed = validate_se3(
+        observed = validate_se3(
             np.linalg.inv(c2r) @ key_observation.pose_world,
             name="reset-landed T_robot_key")
+        mesh = _load_mesh(AssetPaths(self.shared_root, self.mode).raw_mesh(
+            self.mode.key_object))
+        landed, raw_support_distance = snap_mesh_pose_to_support_plane(
+            mesh_vertices_local=getattr(mesh, "vertices", mesh.bounds),
+            T_robot_object=observed, calibration=self.calibration)
+        landed = validate_se3(
+            landed, name="support-normalized reset-landed T_robot_key")
         classification = classify_key_tabletop_pose(
             mode=self.mode, shared_root=self.shared_root,
             pose_robot_key=landed,
             max_rotation_error_deg=max_pose_error_deg)
-        mesh = _load_mesh(AssetPaths(self.shared_root, self.mode).raw_mesh(
-            self.mode.key_object))
         center_local = np.asarray(mesh.bounds, dtype=np.float64).mean(axis=0)
         if center_local.shape != (3,) or not np.all(np.isfinite(center_local)):
             raise ValueError("key CAD has no finite physical center")
@@ -2308,7 +2314,11 @@ class SessionRunner:
         landed_xy = (landed[:3, :3] @ center_local + landed[:3, 3])[:2]
         return {
             "original_T_robot_key": original,
+            "observed_T_robot_key": observed,
             "landed_T_robot_key": landed,
+            "raw_minimum_support_plane_distance_m": raw_support_distance,
+            "support_normalization_translation_robot_m": tuple(float(v) for v in (
+                landed[:3, 3] - observed[:3, 3])),
             "classification": classification,
             "target_pose_stem": self._preflight.pose_class["stem"],
             "original_center_xy_robot_m": tuple(float(v) for v in original_xy),

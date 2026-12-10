@@ -126,3 +126,37 @@ def mesh_translation_z_on_support_plane(
     minimum_rotated_projection = float(np.min(vertices @ normal))
     return float((offset - minimum_rotated_projection -
                   float(normal[:2] @ xy)) / normal[2])
+
+
+def snap_mesh_pose_to_support_plane(
+        *, mesh_vertices_local, T_robot_object, calibration,
+) -> tuple[np.ndarray, float]:
+    """Snap an observed tabletop pose onto the measured support plane.
+
+    Multi-view pose estimation can recover the object's orientation and XY
+    while leaving a small translation error along the support normal. For an
+    observation captured after the open gripper has cleared the tabletop, the
+    physical support contact is known. Preserve the measured rotation and XY
+    and solve only the robot-frame Z translation that makes the CAD support
+    point touch the calibrated plane.
+
+    The returned scalar is the raw minimum signed mesh-to-plane distance in
+    metres. It is retained as evidence; it is not an admission threshold.
+    """
+    vertices = np.asarray(mesh_vertices_local, dtype=float)
+    pose = np.asarray(T_robot_object, dtype=float)
+    if (vertices.ndim != 2 or vertices.shape[1] != 3 or not len(vertices) or
+            not np.all(np.isfinite(vertices))):
+        raise ValueError("mesh vertices must be a finite Nx3 array")
+    if (pose.shape != (4, 4) or not np.all(np.isfinite(pose)) or
+            not np.allclose(pose[3], [0.0, 0.0, 0.0, 1.0], atol=1e-8)):
+        raise ValueError("object pose must be a finite homogeneous transform")
+    rotated = vertices @ pose[:3, :3].T
+    normal, offset = session_support_plane_robot(calibration)
+    raw_minimum_distance = float(np.min(
+        (rotated + pose[:3, 3]) @ normal) - offset)
+    snapped = pose.copy()
+    snapped[2, 3] = mesh_translation_z_on_support_plane(
+        rotated_vertices_robot=rotated,
+        translation_xy_robot=snapped[:2, 3], calibration=calibration)
+    return snapped, raw_minimum_distance

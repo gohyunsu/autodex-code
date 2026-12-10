@@ -208,7 +208,11 @@ def _runner(monkeypatch, tmp_path, *, xy_update_weight=1.0,
     monkeypatch.setattr(session_runner, "write_trial_preflight_artifacts",
                         save_report)
     calibration = SessionCalibration(
-        board={}, socket_pose_robot=np.eye(4), socket_diagnostics={},
+        board={"source": "configured_table_surface",
+               "table_surface_z_m": 0.0,
+               "plane_point_robot_m": [0.0, 0.0, 0.0],
+               "normal_robot": [0.0, 0.0, 1.0]},
+        socket_pose_robot=np.eye(4), socket_diagnostics={},
         collision_scene={}, record={
             "schema": "precision_insertion_session_calibration_v1",
             "mode": {"family": MODE.family, "gap_mm": MODE.gap_mm,

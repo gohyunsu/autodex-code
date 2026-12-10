@@ -29,6 +29,7 @@ from .path_audit import (
 )
 from .preflight import _goal_met, _path
 from .repose_path_audit import audit_repose_held_paths
+from .table_surface import session_support_plane_robot
 from .world import build_held_scene_from_trial, validated_frozen_socket_pose
 
 UPRIGHT_REPOSE_CLEARANCE_M = 0.15
@@ -146,7 +147,14 @@ def validate_repose_rest_target(
     vertices = key_mesh.vertices @ rest[:3, :3].T + rest[:3, 3]
     min_z = float(vertices[:, 2].min())
     table_z = float(table_surface_z(calibration.board))
-    if abs(min_z - table_z) > tolerance:
+    try:
+        support_normal, support_offset = session_support_plane_robot(calibration)
+        minimum_support_distance = float(
+            np.min(vertices @ support_normal) - support_offset)
+    except ValueError:
+        # Legacy ChArUco test fixtures may contain only a scalar table height.
+        minimum_support_distance = min_z - table_z
+    if abs(minimum_support_distance) > tolerance:
         raise ValueError("reset target key bottom does not match measured table")
     raw_corners = calibration.board.get("corners_robot_m")
     if board_margin > 0 and raw_corners is None and calibration.record.get(
@@ -180,6 +188,7 @@ def validate_repose_rest_target(
     if result["colliding"] or distance < clearance:
         raise ValueError("reset target key collides with or approaches socket")
     return {"key_bottom_z_m": min_z, "table_surface_z_m": table_z,
+            "minimum_support_plane_distance_m": minimum_support_distance,
             "minimum_board_edge_distance_m": board_edge_distance,
             "minimum_required_board_edge_clearance_m": board_margin,
             "key_socket_clearance_m": distance,
