@@ -63,6 +63,7 @@ class _Planner:
         self.pickup_plan = None
         self.transfer_samples = 11
         self.transfer_hand_jitter = 0.0
+        self.preferred_transfer_goal = None
 
     def set_start_state(self, q):
         self.calls.append(("start", tuple(np.asarray(q).shape)))
@@ -84,6 +85,9 @@ class _Planner:
 
     def plan_cartesian_pose(self, start, goal, *, scene_cfg, **kwargs):
         self.calls.append(("transfer", sorted(scene_cfg["mesh"])))
+        preferred = kwargs.get("preferred_goal_full_qpos")
+        self.preferred_transfer_goal = (
+            None if preferred is None else np.asarray(preferred).copy())
         if self.reject_transfer:
             return SimpleNamespace(success=False, trajectory=None,
                                    constraint_mode="test",
@@ -273,6 +277,7 @@ def test_supported_descent_ends_with_key_bottom_on_board(tmp_path, monkeypatch):
         retreat_goal_arm_q=held.descent_trajectory[-1, :7],
         minimum_release_key_clearance_m=0.001, limits=limits)
     assert release.status == "nominal_release_exit_path_pass_drop_unobserved"
+    assert release.to_record()["robot_ready"] is False
 
 
 def test_repose_transfer_finger_jitter_does_not_abort(tmp_path, monkeypatch):
@@ -318,7 +323,33 @@ def test_failed_insertion_can_plan_return_from_withdrawn_held_state(
         release_hand_q=np.zeros(6), retreat_goal_arm_q=retreat,
         minimum_release_key_clearance_m=0.001, limits=limits)
     assert release.status == "nominal_release_exit_path_pass_drop_unobserved"
-    assert release.to_record()["robot_ready"] is False
+
+
+def test_repose_transfer_uses_preferred_arm_branch_with_held_hand(
+    tmp_path, monkeypatch,
+):
+    calibration, scene, pickup, rest, limits = _fixture(tmp_path, monkeypatch)
+    planner = _Planner()
+    preferred_arm = np.linspace(-0.3, 0.3, 7)
+    held_hand = np.asarray([0.42] * 6)
+    result = plan_repose_held_chain(
+        planner=planner, pickup_plan=pickup, trial_scene=scene,
+        shared_root=tmp_path, calibration=calibration, mode=MODE,
+        T_key_hand=np.eye(4), T_robot_key_rest=rest,
+        release_height_m=0.10, minimum_rest_socket_clearance_m=0.01,
+        minimum_board_edge_clearance_m=0.01, held_hand_q=held_hand,
+        held_hand_source="commanded_nominal", limits=limits,
+        preferred_transfer_goal_arm_q=preferred_arm)
+
+    assert result.status == "sampled_held_path_pass_release_unplanned"
+    assert np.array_equal(
+        planner.preferred_transfer_goal,
+        np.concatenate([preferred_arm, held_hand]))
+    transfer_query = next(
+        row for row in result.planner_query_records
+        if row["stage"] == "held_transfer")
+    assert transfer_query["endpoint_seed_source"] == (
+        "known_good_relocation_target_branch")
 
 
 def test_failed_insertion_return_rejects_socket_drop_and_bad_start(

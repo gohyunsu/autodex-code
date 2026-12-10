@@ -192,6 +192,7 @@ def _plan_held_return_to_table(
     rest: np.ndarray, height: float, travel: float, held: np.ndarray,
     held_hand_source: str, limits: PathAuditLimits, lift: np.ndarray,
     queries: list[dict[str, Any]],
+    preferred_transfer_goal_arm_q: np.ndarray | None = None,
 ) -> ReposeHeldPreflight:
     """Share the socket-aware held transfer/descent for reset and recovery."""
     carried_scene = build_held_scene_from_trial(
@@ -209,13 +210,28 @@ def _plan_held_return_to_table(
     preplace_key[2, 3] += travel
     release_wrist = release_key @ key_hand
     preplace_wrist = preplace_key @ key_hand
+    preferred_transfer_goal = None
+    if preferred_transfer_goal_arm_q is not None:
+        spec = planner_end_effector_spec(planner)
+        preferred_arm = np.asarray(
+            preferred_transfer_goal_arm_q, dtype=np.float64)
+        if (preferred_arm.shape != (spec.arm_dof,) or
+                not np.all(np.isfinite(preferred_arm))):
+            raise ValueError(
+                f"preferred transfer goal must contain {spec.arm_dof} "
+                "finite arm joints")
+        preferred_transfer_goal = np.concatenate([preferred_arm, held])
     transfer_plan = planner.plan_cartesian_pose(
         lift[-1], preplace_wrist, scene_cfg=carried_scene,
         include_obj_obstacle=False, return_result=True, lock_hand=True,
-        timing_phase="precision_insertion_repose_preflight")
+        timing_phase="precision_insertion_repose_preflight",
+        preferred_goal_full_qpos=preferred_transfer_goal)
     queries.append({
         "stage": "held_transfer", "planner_api": "plan_cartesian_pose",
         "success": bool(transfer_plan.success),
+        "endpoint_seed_source": (
+            "known_good_relocation_target_branch"
+            if preferred_transfer_goal is not None else None),
         "constraint_mode": getattr(transfer_plan, "constraint_mode", None),
         "failure_stage": getattr(transfer_plan, "failure_stage", None),
     })
@@ -331,6 +347,7 @@ def plan_repose_held_from_state(
     minimum_rest_socket_clearance_m: float,
     minimum_board_edge_clearance_m: float, limits: PathAuditLimits,
     preplace_vertical_travel_m: float = 0.10,
+    preferred_transfer_goal_arm_q: np.ndarray | None = None,
 ) -> ReposeHeldPreflight:
     """Plan a failed trial's held-key return after an external withdrawal.
 
@@ -374,7 +391,7 @@ def plan_repose_held_from_state(
             "stage": "measured_held_start", "success": True,
             "planner_api": "measured_state_no_lift",
             "executable_lift": False,
-        }])
+        }], preferred_transfer_goal_arm_q=preferred_transfer_goal_arm_q)
 
 
 def plan_repose_held_chain(
@@ -387,6 +404,7 @@ def plan_repose_held_chain(
     limits: PathAuditLimits, lift_height_m: float = 0.10,
     preplace_vertical_travel_m: float = 0.10,
     measured_start_q: np.ndarray | None = None,
+    preferred_transfer_goal_arm_q: np.ndarray | None = None,
 ) -> ReposeHeldPreflight:
     """Plan pickup-end → held lift → high transfer → straight-down release.
 
@@ -486,4 +504,5 @@ def plan_repose_held_chain(
         calibration=calibration, mode=mode, key_hand=key_hand,
         initial=initial, rest=rest, height=height, travel=travel,
         held=held, held_hand_source=held_hand_source, limits=limits,
-        lift=lift, queries=queries)
+        lift=lift, queries=queries,
+        preferred_transfer_goal_arm_q=preferred_transfer_goal_arm_q)

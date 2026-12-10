@@ -156,6 +156,7 @@ class CampaignKeyNormalizer:
     position_tolerance_m: float = .04
     orientation_tolerance_deg: float = 30.
     restoration_height_cm: int = 12
+    preferred_transfer_goal_arm_q: np.ndarray | None = None
     check_count: int = 0
     placement_count: int = 0
 
@@ -168,6 +169,17 @@ class CampaignKeyNormalizer:
             return None
         if pose not in POSES or not x or not y:
             raise ValueError("campaign target needs pose and finite X/Y")
+        preferred_path = os.environ.get(
+            "PRECISION_CAMPAIGN_PREFERRED_TRANSFER_GOAL_ARM_Q", "").strip()
+        preferred = None
+        if preferred_path:
+            path = Path(preferred_path).expanduser().resolve()
+            preferred = np.asarray(
+                np.load(path, allow_pickle=False), dtype=np.float64)
+            if preferred.shape != (7,) or not np.all(np.isfinite(preferred)):
+                raise ValueError(
+                    "campaign preferred transfer goal must contain 7 finite "
+                    "Franka arm joints")
         return cls(
             **kwargs, pose_name=pose,
             center_xy_robot_m=(float(x), float(y)),
@@ -175,6 +187,7 @@ class CampaignKeyNormalizer:
                 "PRECISION_CAMPAIGN_POSITION_TOLERANCE_M", ".04")),
             orientation_tolerance_deg=float(os.environ.get(
                 "PRECISION_CAMPAIGN_ORIENTATION_TOLERANCE_DEG", "30")),
+            preferred_transfer_goal_arm_q=preferred,
         )
 
     def _measured_pose(self, runner, observed: ObservedLiveKey) -> np.ndarray:
@@ -222,9 +235,16 @@ class CampaignKeyNormalizer:
         inputs.mkdir(parents=True, exist_ok=False)
         np.save(inputs / "key_pose_world.npy", observed.observation.pose_world)
         np.save(inputs / "live_start_q.npy", observed.state.full_q)
+        if self.preferred_transfer_goal_arm_q is not None:
+            np.save(
+                inputs / "preferred_transfer_goal_arm_q.npy",
+                np.asarray(self.preferred_transfer_goal_arm_q, dtype=np.float64))
         (inputs / "limits.json").write_text(
             json.dumps(vars(self.limits), indent=2, sort_keys=True) + "\n",
             encoding="utf-8")
+        supported_release_height = float(
+            self.return_parameters["release_height_m"])
+        release_height_candidates = (.005, .010, .015, .020)
         plan, scene = plan_original_pose_restoration(
             planner=self.planner, shared_root=runner.shared_root,
             mode=runner.mode, calibration=runner.calibration,
@@ -240,9 +260,11 @@ class CampaignKeyNormalizer:
             # exit. Campaign normalization must not turn this into an
             # airborne 5/10/15/20 mm drop because an upright cylinder can
             # tip after release even when the planned SE(3) target is exact.
-            release_height_m=float(
-                self.return_parameters["release_height_m"]),
-            release_height_candidates_m=None,
+            release_height_m=supported_release_height,
+            # Campaign repositioning uses the already commissioned 5 mm
+            # release first, then 10/15/20 mm if its descent has no valid
+            # Franka branch. A recapture verifies the resulting tabletop pose.
+            release_height_candidates_m=release_height_candidates,
             release_height_cm=self.restoration_height_cm,
             max_pose_error_deg=self.landing_parameters["max_pose_error_deg"],
             minimum_rest_socket_clearance_m=self.landing_parameters[
@@ -252,7 +274,9 @@ class CampaignKeyNormalizer:
             minimum_release_key_clearance_m=self.return_parameters[
                 "minimum_release_key_clearance_m"],
             retreat_goal_arm_q=np.asarray(FR3_CLEAR_VIEW, dtype=np.float64),
-            limits=self.limits)
+            limits=self.limits,
+            preferred_transfer_goal_arm_q=(
+                self.preferred_transfer_goal_arm_q))
         report_dir = write_repose_preflight_artifacts(
             result=plan, trial_scene=scene, output_dir=folder / "preflight",
             source_files={

@@ -99,6 +99,7 @@ def plan_original_pose_restoration(
     target_pose_robot: np.ndarray | None = None,
     release_height_m: float = 0.0,
     release_height_candidates_m: tuple[float, ...] | None = None,
+    preferred_transfer_goal_arm_q: np.ndarray | None = None,
 ) -> tuple[ReposeTransitionPreflight, dict]:
     """Return a full pickup→place→release/exit preflight and its frozen scene.
 
@@ -262,7 +263,9 @@ def plan_original_pose_restoration(
                     minimum_rest_socket_clearance_m=minimum_rest_socket_clearance_m,
                     minimum_board_edge_clearance_m=minimum_board_edge_clearance_m,
                     held_hand_q=hold_q, held_hand_source="commanded_nominal",
-                    limits=limits)
+                    limits=limits,
+                    preferred_transfer_goal_arm_q=(
+                        preferred_transfer_goal_arm_q))
                 attempts.append({
                     **seed,
                     "release_height_m": candidate_release_height_m,

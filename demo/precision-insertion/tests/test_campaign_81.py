@@ -235,7 +235,8 @@ def test_campaign_normalizer_reuses_tracking_support_release(
             "minimum_rest_socket_clearance_m": .005,
             "minimum_board_edge_clearance_m": 0.,
         },
-        pose_name="upright", center_xy_robot_m=(.1, 0.))
+        pose_name="upright", center_xy_robot_m=(.1, 0.),
+        preferred_transfer_goal_arm_q=np.linspace(-0.3, 0.3, 7))
     monkeypatch.setattr(
         normalizer, "_measured_pose", lambda *_args: np.eye(4))
     observed = SimpleNamespace(
@@ -248,7 +249,11 @@ def test_campaign_normalizer_reuses_tracking_support_release(
         normalizer(observed)
 
     assert captured["release_height_m"] == 0.0
-    assert captured["release_height_candidates_m"] is None
+    assert captured["release_height_candidates_m"] == (
+        .005, .010, .015, .020)
+    assert np.array_equal(
+        captured["preferred_transfer_goal_arm_q"],
+        np.linspace(-0.3, 0.3, 7))
 
 
 def test_campaign_binds_attempt_from_sibling_episode_store(tmp_path):
