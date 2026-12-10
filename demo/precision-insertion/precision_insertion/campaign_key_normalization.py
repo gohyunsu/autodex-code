@@ -21,7 +21,6 @@ import numpy as np
 
 from autodex.utils.conversion import cart2se3
 from autodex.utils.robot_config import FR3_CLEAR_VIEW
-from autodex.utils.tabletop_geometry import table_surface_z
 
 from .analytic_gripper import KEY_AXIS_LOCAL, KEY_CENTER_LOCAL_M
 from .assets import AssetPaths
@@ -30,7 +29,10 @@ from .live_key_trial import ObservedLiveKey
 from .live_robot_state import LiveRobotState
 from .original_pose_restoration import plan_original_pose_restoration
 from .repose_artifacts import write_repose_preflight_artifacts
-from .table_surface import session_support_plane_robot
+from .table_surface import (
+    mesh_translation_z_on_support_plane,
+    session_support_plane_robot,
+)
 from .world import build_trial_scene_from_session
 
 
@@ -97,14 +99,16 @@ def campaign_target_pose(
         target[:3, :3] = rotation @ target[:3, :3]
     center_offset = target[:3, :3] @ KEY_CENTER_LOCAL_M
     target[:2, 3] = xy - center_offset[:2]
-    # Preserve the canonical support contact relative to z=0, then translate
-    # it to the measured table plane.  The rig's calibrated table normal is
-    # close to robot Z; the stock reset planner uses the same table z model.
+    # Put the physical mesh on the measured support plane.  Solving the full
+    # plane equation preserves board-free tilt rather than replacing it with a
+    # constant legacy table Z.
     mesh_path = AssetPaths(Path(shared_root), mode).raw_mesh(mode.key_object)
     import trimesh
     mesh = trimesh.load_mesh(mesh_path, process=False)
     rotated = np.asarray(mesh.vertices) @ target[:3, :3].T
-    target[2, 3] = float(table_surface_z(calibration.board) - rotated[:, 2].min())
+    target[2, 3] = mesh_translation_z_on_support_plane(
+        rotated_vertices_robot=rotated,
+        translation_xy_robot=target[:2, 3], calibration=calibration)
     return stem, validate_se3(target, name="campaign target T_robot_key")
 
 

@@ -101,3 +101,28 @@ def session_support_plane_robot(calibration) -> tuple[np.ndarray, float]:
     frame = support_frame_from_plane(point, normal)
     up = frame[:3, 2]
     return up, float(np.dot(frame[:3, 3], up))
+
+
+def mesh_translation_z_on_support_plane(
+        *, rotated_vertices_robot, translation_xy_robot, calibration,
+) -> float:
+    """Return the Z translation that puts a rotated mesh on the support plane.
+
+    ``rotated_vertices_robot`` contains mesh vertices after rotation but before
+    translation.  X/Y translation is already fixed by the requested object
+    centre.  Solving the plane equation for translation Z makes the minimum
+    signed mesh distance exactly zero, including for a tilted board-free plane.
+    """
+    vertices = np.asarray(rotated_vertices_robot, dtype=float)
+    xy = np.asarray(translation_xy_robot, dtype=float)
+    if (vertices.ndim != 2 or vertices.shape[1] != 3 or not len(vertices) or
+            not np.all(np.isfinite(vertices))):
+        raise ValueError("rotated mesh vertices must be a finite Nx3 array")
+    if xy.shape != (2,) or not np.all(np.isfinite(xy)):
+        raise ValueError("mesh translation XY must contain two finite values")
+    normal, offset = session_support_plane_robot(calibration)
+    if abs(float(normal[2])) < 1e-9:
+        raise ValueError("support plane cannot solve mesh translation Z")
+    minimum_rotated_projection = float(np.min(vertices @ normal))
+    return float((offset - minimum_rotated_projection -
+                  float(normal[:2] @ xy)) / normal[2])

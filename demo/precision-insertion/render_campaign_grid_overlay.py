@@ -24,17 +24,28 @@ def _plane_z(x: float, y: float, support: dict) -> float:
     ) / normal[2])
 
 
-def grid_points(manifest: dict, support: dict) -> tuple[np.ndarray, list[str]]:
-    grid = manifest["grid"]
-    center_x, center_y = map(float, grid["center_xy_robot_m"])
-    spacing = float(grid["spacing_m"])
-    points, labels = [], []
-    for row, dy in enumerate((-spacing, 0.0, spacing)):
-        for column, dx in enumerate((-spacing, 0.0, spacing)):
-            x, y = center_x + dx, center_y + dy
-            points.append((x, y, _plane_z(x, y, support)))
-            labels.append(f"r{row}c{column}")
-    return np.asarray(points, dtype=np.float64), labels
+def grid_points(
+        manifest: dict, support: dict,
+) -> tuple[np.ndarray, list[str], list[tuple[int, int]]]:
+    """Return each unique manifest target rather than assuming a 3x3 grid."""
+    unique = {}
+    for slot in manifest.get("slots", ()):
+        position_id = str(slot["position_id"])
+        xy = tuple(map(float, slot["target_center_xy_robot_m"]))
+        cell = (int(slot["grid_row"]), int(slot["grid_column"]))
+        previous = unique.get(position_id)
+        if previous is not None and previous != (cell, xy):
+            raise ValueError(f"position {position_id} has inconsistent targets")
+        unique[position_id] = (cell, xy)
+    if not unique:
+        raise ValueError("campaign has no grid positions")
+    ordered = sorted(unique.items(), key=lambda item: item[1][0])
+    points, labels, cells = [], [], []
+    for position_id, (cell, (x, y)) in ordered:
+        points.append((x, y, _plane_z(x, y, support)))
+        labels.append(position_id)
+        cells.append(cell)
+    return np.asarray(points, dtype=np.float64), labels, cells
 
 
 def project_points(points_robot: np.ndarray, serial: str,
@@ -56,15 +67,15 @@ def project_points(points_robot: np.ndarray, serial: str,
 
 
 def draw_overlay(image: np.ndarray, pixels: np.ndarray, labels: list[str],
-                 serial: str) -> np.ndarray:
+                 cells: list[tuple[int, int]], serial: str) -> np.ndarray:
     view = image.copy()
     height, width = view.shape[:2]
     # Connect only adjacent cells. These segments visualize the robot-frame
     # 100 mm grid after projection, including camera perspective.
-    for row in range(3):
-        for column in range(2):
-            for a, b in ((row * 3 + column, row * 3 + column + 1),
-                         (column * 3 + row, (column + 1) * 3 + row)):
+    for a, first in enumerate(cells):
+        for b in range(a + 1, len(cells)):
+            second = cells[b]
+            if abs(first[0] - second[0]) + abs(first[1] - second[1]) == 1:
                 cv2.line(view, tuple(np.rint(pixels[a]).astype(int)),
                          tuple(np.rint(pixels[b]).astype(int)),
                          (40, 190, 255), 4, cv2.LINE_AA)
@@ -74,7 +85,8 @@ def draw_overlay(image: np.ndarray, pixels: np.ndarray, labels: list[str],
         visible = 0 <= x < width and 0 <= y < height
         rows.append({"label": label, "pixel": [float(uv[0]), float(uv[1])],
                      "visible": bool(visible)})
-        color = ((60, 235, 100), (60, 200, 255), (255, 170, 50))[index // 3]
+        palette = ((60, 235, 100), (60, 200, 255), (255, 170, 50))
+        color = palette[cells[index][0] % len(palette)]
         cv2.circle(view, (x, y), 17, (15, 15, 15), -1, cv2.LINE_AA)
         cv2.circle(view, (x, y), 13, color, -1, cv2.LINE_AA)
         text_origin = (x + 18, y - 12)
@@ -93,7 +105,8 @@ def render(source: Path, calibration_path: Path, manifest_path: Path,
            output: Path) -> dict:
     calibration = json.loads(calibration_path.read_text(encoding="utf-8"))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    points, labels = grid_points(manifest, calibration["support_surface"])
+    points, labels, cells = grid_points(
+        manifest, calibration["support_surface"])
     output.mkdir(parents=True, exist_ok=True)
     panels, views = [], {}
     for serial in CAMERA_ORDER:
@@ -101,7 +114,7 @@ def render(source: Path, calibration_path: Path, manifest_path: Path,
         if image is None:
             raise FileNotFoundError(source / f"{serial}.png")
         pixels = project_points(points, serial, calibration)
-        overlay, rows = draw_overlay(image, pixels, labels, serial)
+        overlay, rows = draw_overlay(image, pixels, labels, cells, serial)
         path = output / f"{serial}_grid_overlay.png"
         if not cv2.imwrite(str(path), overlay):
             raise RuntimeError(f"could not write {path}")

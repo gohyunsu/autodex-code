@@ -55,6 +55,34 @@ def test_gap3_manifest_replays_same_xy_with_fixed_candidate(tmp_path):
         FIXED_CANDIDATE}
 
 
+def test_manifest_preserves_two_by_two_grid_metadata(tmp_path):
+    catalog = {
+        "schema": "precision_insertion_key_position_catalog_v1",
+        "spacing_m": .1,
+        "center_xy_robot_m": [.55, -.02],
+        "grid_source": "verified_current_key_neighborhood",
+        "positions": [
+            {"position_id": f"r{row}c{column}",
+             "target_center_xy_robot_m": [.5 + .1 * column,
+                                           -.07 + .1 * row],
+             "grid_row": row, "grid_column": column,
+             "replay_eligible": True}
+            for row in range(2) for column in range(2)
+        ],
+    }
+    manifest = build_replay_manifest(
+        campaign_root=tmp_path / "campaign", position_catalog=catalog,
+        gap_mm=1, repeats=3)
+    assert manifest["grid"] == {
+        "shape": [2, 2], "spacing_m": .1,
+        "center_xy_robot_m": [.55, -.02],
+        "source": "verified_current_key_neighborhood",
+    }
+    assert [(row["grid_row"], row["grid_column"])
+            for row in manifest["slots"][::3]] == [
+                (0, 0), (0, 1), (1, 0), (1, 1)]
+
+
 def test_prepare_writes_catalog_snapshot(tmp_path):
     fixed = _campaign(tmp_path / "fixed.json", [("r0c0", [.31, -.25], 3)])
     catalog = build_position_catalog(

@@ -163,12 +163,14 @@ def build_replay_manifest(*, campaign_root: Path, position_catalog: dict,
         raise ValueError("campaign tag must be path-safe")
     slots = []
     for position_index, position in enumerate(positions):
+        grid_row = int(position.get("grid_row", 0))
+        grid_column = int(position.get("grid_column", position_index))
         for repeat in range(1, repeats + 1):
             slots.append({
                 "slot_index": len(slots),
                 "position_id": position["position_id"],
-                "grid_row": 0,
-                "grid_column": position_index,
+                "grid_row": grid_row,
+                "grid_column": grid_column,
                 "target_center_xy_robot_m": list(
                     position["target_center_xy_robot_m"]),
                 "pose_name": "upright",
@@ -179,6 +181,9 @@ def build_replay_manifest(*, campaign_root: Path, position_catalog: dict,
                 "launch_attempts": [],
             })
     now = time.time()
+    rows = [int(row.get("grid_row", 0)) for row in positions]
+    columns = [int(row.get("grid_column", index))
+               for index, row in enumerate(positions)]
     return {
         "schema": CAMPAIGN_SCHEMA,
         "campaign_tag": tag,
@@ -190,10 +195,12 @@ def build_replay_manifest(*, campaign_root: Path, position_catalog: dict,
         "source_gap_mm": 1,
         "gap_mm": gap_mm,
         "grid": {
-            "shape": [1, len(positions)],
-            "spacing_m": None,
-            "center_xy_robot_m": None,
-            "source": "recorded_1mm_completed_positions",
+            "shape": [max(rows) + 1, max(columns) + 1],
+            "spacing_m": position_catalog.get("spacing_m"),
+            "center_xy_robot_m": position_catalog.get(
+                "center_xy_robot_m"),
+            "source": position_catalog.get(
+                "grid_source", "recorded_1mm_completed_positions"),
         },
         "poses": ["upright"],
         "repeats_per_pose": repeats,

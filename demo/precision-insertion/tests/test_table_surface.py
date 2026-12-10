@@ -3,12 +3,14 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from precision_insertion.table_surface import (  # noqa: E402
-    load_table_surface, load_table_surface_z, session_support_plane_robot,
+    load_table_surface, load_table_surface_z,
+    mesh_translation_z_on_support_plane, session_support_plane_robot,
     support_frame_from_plane,
 )
 
@@ -69,3 +71,23 @@ def test_session_board_free_legacy_height_remains_horizontal():
     normal, offset = session_support_plane_robot(calibration)
     assert normal == pytest.approx([0.0, 0.0, 1.0])
     assert offset == pytest.approx(0.0412)
+
+
+def test_mesh_translation_places_mesh_on_tilted_support_plane():
+    calibration = SimpleNamespace(board={
+        "source": "configured_table_surface",
+        "table_surface_z_m": 0.0412,
+        "plane_point_robot_m": [0.5, 0.1, 0.0412],
+        "normal_robot": [-0.01, 0.02, 0.999],
+    })
+    rotated = np.asarray([
+        [-.01, -.02, 0.], [.01, -.02, .001],
+        [-.01, .02, .002], [.01, .02, .003],
+    ])
+    xy = np.asarray([.45, -.12])
+    z = mesh_translation_z_on_support_plane(
+        rotated_vertices_robot=rotated, translation_xy_robot=xy,
+        calibration=calibration)
+    normal, offset = session_support_plane_robot(calibration)
+    translated = rotated + np.asarray([xy[0], xy[1], z])
+    assert np.min(translated @ normal) == pytest.approx(offset)

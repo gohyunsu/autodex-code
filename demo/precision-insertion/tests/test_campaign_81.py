@@ -143,6 +143,25 @@ def test_upright_grid_preflight_deduplicates_repeats(tmp_path):
         "r2c0", "r2c1", "r2c2"]
 
 
+def test_upright_grid_preflight_accepts_four_position_ablation():
+    preflight = _grid_preflight_module()
+    slots = []
+    for row in range(2):
+        for column in range(2):
+            for repeat in range(3):
+                slots.append({
+                    "position_id": f"r{row}c{column}",
+                    "grid_row": row, "grid_column": column,
+                    "target_center_xy_robot_m": [
+                        .5 + .1 * column, -.05 + .1 * row],
+                    "pose_name": "upright", "repeat": repeat + 1,
+                })
+    rows = preflight._grid_positions({"poses": ["upright"], "slots": slots})
+    assert len(rows) == 4
+    assert [row["position_id"] for row in rows] == [
+        "r0c0", "r0c1", "r1c0", "r1c1"]
+
+
 def test_upright_grid_preflight_excludes_every_other_candidate():
     module = _grid_preflight_module()
     catalog = {"candidates": [
