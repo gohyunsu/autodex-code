@@ -40,6 +40,10 @@ export PRECISION_MVGOTRACK_ENDPOINT=tcp://127.0.0.1:5591
 export PRECISION_MVGOTRACK_SSH_HOST=local
 export PRECISION_MVGOTRACK_REMOTE_MANAGER=$WORKSTATION_ROOT/manage_mvgotrack.py
 export PRECISION_MVGOTRACK_REMOTE_SESSION_ROOT=$WORKSTATION_ROOT/sessions
+# Snapshot acquisition remains on capture4. SAM3/FoundPose command and PUB
+# sockets terminate locally so capture4's shared GPU is not part of the run.
+export PRECISION_INIT_DAEMON_IPS=${PRECISION_INIT_DAEMON_IPS:-127.0.0.1}
+export PRECISION_REMOTE_CAMERA_ALLOW_PARTIAL=1
 export PYTHONUNBUFFERED=1
 export PYTHONPATH="$ROOT/autodex/planner/src:$ROOT:$SCRIPT_DIR:$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 
@@ -95,8 +99,11 @@ case "$ACTION" in
     ssh -p "$CAPTURE_PORT" "$CAPTURE_HOST"       "grep -q 'nargs=\"+\"' '$CAPTURE_ROOT/MV-GoTrack/deploy/live_tracker.py' ||        (cd '$CAPTURE_ROOT/MV-GoTrack' && patch -p1 < '$CAPTURE_ROOT/mvgotrack_variable_views.patch');        chmod 755 '$CAPTURE_ROOT/manage_mvgotrack.py' '$CAPTURE_ROOT/mvgotrack_stream.py';        '$CAPTURE_ROOT/manage_mvgotrack.py' start-stream;        '$CAPTURE_ROOT/manage_mvgotrack.py' status"
     mkdir -p "$HOME/.config/systemd/user"
     cp "$SCRIPT_DIR/systemd/precision-mvgotrack-camera-tunnel.service"       "$HOME/.config/systemd/user/"
+    cp "$SCRIPT_DIR/systemd/precision-workstation-init-daemon.service"       "$HOME/.config/systemd/user/"
+    cp "$SCRIPT_DIR/systemd/precision-mvgotrack-view-ablation.service"       "$HOME/.config/systemd/user/"
     systemctl --user daemon-reload
-    systemctl --user enable --now precision-mvgotrack-camera-tunnel.service
+    systemctl --user enable --now precision-mvgotrack-camera-tunnel.service \
+      precision-workstation-init-daemon.service
     ;;
   prepare)
     prepare

@@ -1,7 +1,7 @@
 [Unit]
 Description=Gap-1 MV-GoTrack two-view then one-view precision-insertion ablation
-Wants=precision-zerodex-franka.service precision-mvgotrack-camera-tunnel.service
-After=precision-zerodex-franka.service precision-mvgotrack-camera-tunnel.service
+Wants=precision-zerodex-franka.service precision-mvgotrack-camera-tunnel.service precision-workstation-init-daemon.service
+After=precision-zerodex-franka.service precision-mvgotrack-camera-tunnel.service precision-workstation-init-daemon.service
 
 [Service]
 Type=simple
