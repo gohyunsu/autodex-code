@@ -1,0 +1,19 @@
+[Unit]
+Description=ZeroDex gap-1 fixed-grasp 12-trial alignment ablation
+Wants=precision-zerodex-franka.service precision-mvgotrack-camera-tunnel.service precision-workstation-init-daemon.service
+After=precision-zerodex-franka.service precision-mvgotrack-camera-tunnel.service precision-workstation-init-daemon.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hyunsu/precision-moving-socket
+Environment=PRECISION_ABLATION_PAIR_ROOT=/home/hyunsu/precision_insertion_project/campaigns/alignment_ablation_gap1_near_current_visible_20261210
+ExecStart=/usr/bin/bash /home/hyunsu/precision-moving-socket/demo/precision-insertion/run_alignment_ablation_replay.sh 1 run nominal_direct
+Restart=on-failure
+RestartSec=10
+KillMode=control-group
+TimeoutStopSec=30
+StandardOutput=append:/home/hyunsu/precision_insertion_project/campaigns/alignment_ablation_gap1_near_current_visible_20261210/service.log
+StandardError=append:/home/hyunsu/precision_insertion_project/campaigns/alignment_ablation_gap1_near_current_visible_20261210/service.log
+
+[Install]
+WantedBy=default.target
