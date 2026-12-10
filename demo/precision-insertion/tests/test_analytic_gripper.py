@@ -162,6 +162,53 @@ def test_saved_repeat_relation_adapts_upright_key_to_top_down_pad(
     np.testing.assert_allclose(key @ result.T_key_hand, result.T_robot_hand)
 
 
+def test_saved_side_down_relation_ignores_unobservable_axial_gauge(
+        tmp_path, monkeypatch):
+    normal = np.asarray([0.0, 0.0, 1.0])
+    rotation = np.asarray([[0.0, 0.0, 1.0],
+                           [1.0, 0.0, 0.0],
+                           [0.0, 1.0, 0.0]])
+    key_a = _pose(rotation)
+    reference = analytic_franka_gripper_grasp(
+        key_a, table_normal_robot=normal, end_effector="robotiq_2f85")
+    relation = tmp_path / "side_down_physical_relation.npz"
+    np.savez_compressed(
+        relation,
+        T_key_hand=reference.T_key_hand,
+        T_key_pregrasp=reference.T_key_hand @ np.asarray([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, -0.08],
+            [0.0, 0.0, 0.0, 1.0],
+        ]),
+        T_key_hand_insertion_gauge=reference.T_key_hand_insertion_gauge,
+        pregrasp_q=np.asarray([0.0]),
+        grasp_q=np.asarray([0.48]),
+    )
+    monkeypatch.setenv("PRECISION_ANALYTIC_GRASP_RELATION", str(relation))
+
+    axial_quarter_turn = np.eye(4)
+    axial_quarter_turn[:3, :3] = np.asarray([
+        [0.0, -1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ])
+    key_b = key_a @ axial_quarter_turn
+    result_a = analytic_franka_gripper_grasp_for_candidate(
+        key_a, table_normal_robot=normal,
+        identifier=("table", "1", "000"), end_effector="robotiq_2f85")
+    result_b = analytic_franka_gripper_grasp_for_candidate(
+        key_b, table_normal_robot=normal,
+        identifier=("table", "1", "000"), end_effector="robotiq_2f85")
+
+    np.testing.assert_allclose(result_a.T_robot_hand, result_b.T_robot_hand)
+    np.testing.assert_allclose(
+        result_a.T_robot_pregrasp, result_b.T_robot_pregrasp)
+    np.testing.assert_allclose(result_a.T_robot_hand[:3, 2], -normal)
+    np.testing.assert_allclose(result_a.pregrasp_q, [0.0])
+    np.testing.assert_allclose(result_a.grasp_q, [0.48])
+
+
 def test_side_down_candidate_ids_are_top_down_wrist_flips():
     rotation = np.asarray([[0.0, 0.0, 1.0],
                            [1.0, 0.0, 0.0],

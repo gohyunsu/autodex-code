@@ -128,6 +128,40 @@ def _grasp_from_saved_key_relation(
 
     tabletop_class = classify_cylinder_tabletop(
         key, table_normal_robot=normal)
+    if tabletop_class == "side_down":
+        # A cylindrical key's roll about its local z axis is not observable.
+        # FoundPose is therefore free to return a different axial gauge for
+        # the same lying key. Applying the saved full T_key_hand directly
+        # would rotate/translate the gripper around the cylinder with that
+        # arbitrary gauge (in practice this appeared as a roughly 90-degree
+        # recovery-grasp change). Reconstruct the verified top-down physical
+        # grasp from the observable cylinder axis and table normal instead.
+        # Keep only the measured physical jaw commands and approach clearance
+        # from the saved relation.
+        variant = int(identifier[2])
+        if variant not in range(SIDE_DOWN_WRIST_VARIANTS):
+            raise ValueError("side-down gripper variant is outside the catalog")
+        clearance = float(np.linalg.norm(
+            key_pregrasp[:3, 3] - key_hand[:3, 3]))
+        reconstructed = analytic_franka_gripper_grasp(
+            key,
+            table_normal_robot=normal,
+            pregrasp_clearance_m=clearance,
+            axis_sign=(1 if variant == 0 else -1),
+            end_effector=end_effector,
+        )
+        return AnalyticGripperGrasp(
+            tabletop_class=reconstructed.tabletop_class,
+            T_robot_hand=reconstructed.T_robot_hand,
+            T_robot_pregrasp=reconstructed.T_robot_pregrasp,
+            T_key_hand=reconstructed.T_key_hand,
+            T_key_hand_insertion_gauge=(
+                reconstructed.T_key_hand_insertion_gauge),
+            key_axis_robot=reconstructed.key_axis_robot,
+            table_normal_robot=reconstructed.table_normal_robot,
+            pregrasp_q=pregrasp_q,
+            grasp_q=grasp_q,
+        )
     axial_gauge = np.eye(4, dtype=np.float64)
     if tabletop_class == "end_down":
         offset_deg = float(os.environ.get(
