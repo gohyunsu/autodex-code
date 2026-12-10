@@ -847,7 +847,7 @@ def test_sam_configuration_fails_before_fr3_core_opens(
         franka_integration.factory(options)
 
 
-def test_no_label_extraction_uses_observed_terminal_reset_not_seated_planner(
+def test_no_label_terminal_reset_routes_through_existing_extractor(
         monkeypatch, tmp_path):
     monkeypatch.setenv("PRECISION_SKIP_LABELING", "1")
     events = []
@@ -881,6 +881,7 @@ def test_no_label_extraction_uses_observed_terminal_reset_not_seated_planner(
     monkeypatch.setitem(sys.modules, module.__name__, module)
     force_adapter = object()
     release = object()
+    extractor = object()
     monkeypatch.setattr(
         franka_integration, "FrankaForceStopInsertionAdapter",
         lambda executor: force_adapter if executor is core.executor else None)
@@ -890,12 +891,15 @@ def test_no_label_extraction_uses_observed_terminal_reset_not_seated_planner(
             events.append(("release", kwargs)) or release))
     monkeypatch.setattr(
         franka_integration, "StockSuccessfulKeyExtraction",
-        lambda **_kwargs: pytest.fail(
-            "no-label path constructed the fixed seated-key extractor"))
+        lambda **kwargs: (
+            events.append(("extractor", kwargs)) or extractor))
 
     class FakeHeldReturn:
-        def reset_unlabeled_terminal(self, runner, decision):
-            events.append(("terminal_reset", runner, decision))
+        def reset_unlabeled_terminal(
+                self, runner, decision, *, successful_extraction, result):
+            events.append((
+                "terminal_reset", runner, decision,
+                successful_extraction, result))
             return tmp_path / "unlabeled_terminal_reset.json"
 
     terminal_reset = FakeHeldReturn()
@@ -917,10 +921,13 @@ def test_no_label_extraction_uses_observed_terminal_reset_not_seated_planner(
         opened=SimpleNamespace(runner=runner),
         cameras=SimpleNamespace(launch=SimpleNamespace(camera_ids=set())))
     assert integration.build_components(live) == (terminal_reset,)
+    release_event = next(value for value in events if value[0] == "release")
+    assert release_event[1]["successful_extraction"] is extractor
     decision = SimpleNamespace(action="session_success")
     result = SimpleNamespace(decision=decision)
     assert integration.after_success(live, result) == (
         tmp_path / "unlabeled_terminal_reset.json")
-    assert events[-1] == ("terminal_reset", runner, decision)
+    assert events[-1] == (
+        "terminal_reset", runner, decision, extractor, result)
     integration.close()
     assert events[-1] == "core_closed"

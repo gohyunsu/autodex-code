@@ -401,6 +401,11 @@ def test_unlabeled_terminal_reset_uses_fresh_pose_without_recording_label(
     bound.restore_until_original = lambda *_args: (
         events.append("restore_from_actual_pose") or
         (landed, (restoration,)))
+    bound._terminal_bore_occupancy = lambda *_args: {
+        "schema": "precision_insertion_recovery_bore_occupancy_v1",
+        "intersects_bore": False,
+        "scope": "recovery_route_only_not_insertion_success_label",
+    }
 
     output = bound.reset_unlabeled_terminal(
         runner, runner.current_decision())

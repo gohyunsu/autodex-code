@@ -21,7 +21,9 @@ import numpy as np
 from autodex.utils.robot_config import FR3_CLEAR_VIEW
 
 from .action_loop import ActionHandler
+from .assets import AssetPaths
 from .failed_return_evidence import verify_failed_return_execution
+from .geometry import validate_se3
 from .live_key_trial import capture_returned_key_for_reset
 from .live_robot_state import LiveRobotState
 from .original_pose_restoration import (
@@ -29,6 +31,7 @@ from .original_pose_restoration import (
 )
 from .repose_artifacts import write_repose_preflight_artifacts
 from .repose_execution_evidence import verify_repose_execution_evidence
+from .recovery_occupancy import classify_key_bore_occupancy
 from .session_policy import SessionDecision
 from .timing_profile import timed
 
@@ -383,7 +386,23 @@ class LiveHeldReturnHandlers:
             restoration_evidence_paths=restoration_logs,
             **dict(self.landing_parameters))
 
-    def reset_unlabeled_terminal(self, runner, decision: SessionDecision) -> Path:
+    def _terminal_bore_occupancy(self, runner, key_pose_robot) -> dict:
+        geometry_path = AssetPaths(
+            runner.shared_root, runner.mode).task_geometry
+        geometry = json.loads(geometry_path.read_text(encoding="utf-8"))
+        socket_pose = getattr(runner, "_online_socket_pose_robot", None)
+        if socket_pose is None:
+            socket_pose = runner.calibration.socket_pose_robot
+        return classify_key_bore_occupancy(
+            key_pose_robot=validate_se3(
+                key_pose_robot, name="terminal recovery T_robot_key"),
+            socket_pose_robot=validate_se3(
+                socket_pose, name="terminal recovery T_robot_socket"),
+            task_geometry=geometry)
+
+    def reset_unlabeled_terminal(
+            self, runner, decision: SessionDecision, *,
+            successful_extraction=None, result=None) -> Path:
         """Restore the actually observed key after an unlabeled physical trial.
 
         No outcome verdict is available in this mode. The post-stroke release
@@ -432,6 +451,63 @@ class LiveHeldReturnHandlers:
             stream.write("\n")
         launch = self.live.cameras.launch
         landed = self._capture_landing(runner, launch, decision)
+        route = self._terminal_bore_occupancy(
+            runner, landed.observation.pose_world)
+        route_path = folder / "unlabeled_terminal_recovery_route.json"
+        route_record = dict(route)
+        route_record.update({
+            "attempt_id": runner.active_attempt.attempt_id,
+            "candidate_id": runner.active_attempt.candidate_id,
+            "key_capture_id": landed.observation.capture_id,
+            "key_evidence_dir": str(landed.key_evidence_dir),
+            "selected_route": (
+                "existing_seated_key_extraction"
+                if route["intersects_bore"] else
+                "existing_tabletop_repose"),
+            "recorded_at_s": time.time(),
+        })
+        with route_path.open("x", encoding="utf-8") as stream:
+            json.dump(route_record, stream, indent=2, sort_keys=True,
+                      allow_nan=False)
+            stream.write("\n")
+
+        extraction_path = None
+        if route["intersects_bore"]:
+            if successful_extraction is None or result is None:
+                raise RuntimeError(
+                    "bore-occupied no-label reset needs the existing extractor")
+            extraction_path = Path(successful_extraction.execute(
+                live=self.live, runner=runner, result=result)).resolve()
+            extraction = json.loads(
+                extraction_path.read_text(encoding="utf-8"))
+            if extraction.get("status") != (
+                    "seated_key_not_found_left_for_fresh_perception"):
+                record = {
+                    "schema": "precision_insertion_unlabeled_terminal_reset_v1",
+                    "attempt_id": runner.active_attempt.attempt_id,
+                    "candidate_id": runner.active_attempt.candidate_id,
+                    "status": "existing_seated_key_extraction_completed",
+                    "key_capture_id": landed.observation.capture_id,
+                    "key_evidence_dir": str(landed.key_evidence_dir),
+                    "key_pose_world": np.asarray(
+                        landed.observation.pose_world, dtype=float).tolist(),
+                    "recovery_route": str(route_path),
+                    "extraction_execution": str(extraction_path),
+                    "restoration_evidence_paths": [],
+                    "completed_at_s": time.time(),
+                    "scope": (
+                        "fresh_multiview_key_pose_geometry_routed_reset_"
+                        "not_task_outcome_label"),
+                }
+                with output.open("x", encoding="utf-8") as stream:
+                    json.dump(record, stream, indent=2, sort_keys=True,
+                              allow_nan=False)
+                    stream.write("\n")
+                return output
+            # Empty close: the existing extractor has returned to clear view.
+            # Reobserve instead of assuming where the key is.
+            landed = self._capture_landing(runner, launch, decision)
+
         landed, restoration_logs = self.restore_until_original(
             runner, decision, landed, launch)
         record = {
@@ -449,6 +525,9 @@ class LiveHeldReturnHandlers:
             "restoration_evidence_paths": [
                 str(Path(path).expanduser().resolve())
                 for path in restoration_logs],
+            "recovery_route": str(route_path),
+            "extraction_execution": (
+                str(extraction_path) if extraction_path is not None else None),
             "completed_at_s": time.time(),
             "scope": (
                 "fresh_multiview_key_pose_collision_aware_reset_"

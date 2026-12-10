@@ -617,7 +617,7 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
                 release_limits = (stages.get("held_return", {}).get("limits")
                                   or shared.get("limits"))
                 if release_limits is not None:
-                    if options.extract_after_success and not skip_labels:
+                    if options.extract_after_success:
                         successful_extraction = StockSuccessfulKeyExtraction(
                             executor=core.executor, planner=core.planner,
                             read_state=core.read_state,
@@ -832,7 +832,8 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
                 raise RuntimeError(
                     "no-label terminal reset was requested but not assembled")
             return unlabeled_terminal_reset.reset_unlabeled_terminal(
-                live.opened.runner, result.decision)
+                live.opened.runner, result.decision,
+                successful_extraction=successful_extraction, result=result)
         if successful_extraction is None:
             raise RuntimeError(
                 "successful extraction was requested but not prepared")
