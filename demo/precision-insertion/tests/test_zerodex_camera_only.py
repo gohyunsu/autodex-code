@@ -14,6 +14,48 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import run_zerodex_camera_only as camera_only  # noqa: E402
 from precision_insertion.config import select_mode  # noqa: E402
+from precision_insertion.remote_camera_reader import (  # noqa: E402
+    RemoteHttpCameraReader,
+)
+
+
+class _ReaderStream:
+    def __init__(self, value=None, error=None):
+        self.value = value
+        self.error = error
+
+    def read(self, *, timeout_s):
+        assert timeout_s == pytest.approx(1.0)
+        if self.error is not None:
+            raise self.error
+        return self.value
+
+
+def _remote_reader(streams):
+    reader = object.__new__(RemoteHttpCameraReader)
+    reader.camera_names = list(streams)
+    reader._streams = streams
+    return reader
+
+
+def test_remote_reader_requires_every_camera_by_default(monkeypatch):
+    monkeypatch.delenv("PRECISION_REMOTE_CAMERA_ALLOW_PARTIAL", raising=False)
+    reader = _remote_reader({
+        "a": _ReaderStream((np.zeros((2, 2, 3), dtype=np.uint8), 1)),
+        "b": _ReaderStream(error=TimeoutError("stale")),
+    })
+    with pytest.raises(ConnectionError, match="b"):
+        reader.wait_for_new_frames(timeout=1.0)
+
+
+def test_remote_reader_partial_views_need_explicit_ablation(monkeypatch):
+    monkeypatch.setenv("PRECISION_REMOTE_CAMERA_ALLOW_PARTIAL", "1")
+    frame = np.zeros((2, 2, 3), dtype=np.uint8)
+    reader = _remote_reader({
+        "a": _ReaderStream((frame, 1)),
+        "b": _ReaderStream(error=TimeoutError("stale")),
+    })
+    assert reader.wait_for_new_frames(timeout=1.0) == {"a": (frame, 1)}
 
 
 @pytest.mark.parametrize("reuse", (False, True))
@@ -154,6 +196,24 @@ def test_camera_only_reuses_socket_key_and_catalog_without_robot(
     assert report["socket_evidence_reused"] is reuse
     assert report["robot_ready"] is False
     assert (tmp_path / "run" / "report.json").is_file()
+
+
+def test_camera_only_can_save_exact_key_frames(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_run(**kwargs):
+        seen.append(kwargs)
+        return {"robot_ready": False}
+
+    monkeypatch.setattr(camera_only, "run_camera_only", fake_run)
+    assert camera_only.main([
+        "--launch-config", str(tmp_path / "launch.json"),
+        "--endpoint-catalog", str(tmp_path / "catalog.json"),
+        "--output-dir", str(tmp_path / "run"),
+        "--reuse-session-evidence", str(tmp_path / "saved"),
+        "--key-already-placed", "--save-key-images",
+    ]) == 0
+    assert seen[0]["save_key_images"] is True
 
 
 def test_camera_only_attaches_to_running_stream_without_taking_ownership(

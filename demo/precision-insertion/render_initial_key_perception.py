@@ -54,9 +54,12 @@ def render(bundle: Path, run: Path, output: Path) -> dict:
                      font=font(21), fill="#cad5df")
     rows = []
     positions = ((40, 130), (980, 130), (40, 590), (980, 590))
+    image_root = bundle / "images"
+    if not image_root.is_dir():
+        image_root = bundle / "initial_tabletop" / "images"
     for camera, (left, top) in zip(cameras, positions):
-        source = cv2.imread(str(bundle / "initial_tabletop" / "images" /
-                                f"{camera}.png"), cv2.IMREAD_COLOR)
+        source = cv2.imread(str(image_root / f"{camera}.png"),
+                            cv2.IMREAD_COLOR)
         mask = cv2.imread(str(bundle / "masks" / f"{camera}.png"),
                           cv2.IMREAD_GRAYSCALE)
         if source is None or mask is None or mask.shape != source.shape[:2]:

@@ -1,0 +1,18 @@
+[Unit]
+Description=Workstation SAM3 and FoundPose for capture4 precision insertion
+Wants=precision-mvgotrack-camera-tunnel.service
+After=precision-mvgotrack-camera-tunnel.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hyunsu/precision-moving-socket
+ExecStart=/home/hyunsu/precision-moving-socket/demo/precision-insertion/run_workstation_init_daemon.sh
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=20
+StandardOutput=append:/home/hyunsu/precision_insertion_project/logs/workstation_init_daemon.log
+StandardError=append:/home/hyunsu/precision_insertion_project/logs/workstation_init_daemon.log
+
+[Install]
+WantedBy=default.target

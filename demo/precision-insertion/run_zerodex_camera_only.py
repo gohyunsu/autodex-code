@@ -51,6 +51,7 @@ def run_camera_only(
     gap_mm: int | None = None,
     socket_only: bool = False,
     key_present_during_socket_capture: bool = False,
+    save_key_images: bool = False,
 ) -> dict:
     """Capture a fixed socket, then optionally capture one key."""
     output = Path(output_dir).expanduser().resolve()
@@ -213,7 +214,7 @@ def run_camera_only(
                         view_limits=launch.view_limits,
                         request_id_factory=None,
                         registered_key_assistance=None,
-                        pose_only=True,
+                        pose_only=not save_key_images,
                         silhouette_iterations=100,
                         silhouette_loss_threshold=0.003,
                         **capture_settings)
@@ -274,6 +275,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="capture an existing key immediately; a fresh socket capture with the key present is diagnostic only")
     parser.add_argument("--socket-only", action="store_true",
                         help="measure and save the fixed socket, then exit before key capture")
+    parser.add_argument(
+        "--save-key-images", action="store_true",
+        help=("save the exact source frames and masks used by the refined "
+              "key pose; camera-only diagnostic, no robot command"))
     args = parser.parse_args(argv)
     if args.reuse_session_evidence is None:
         if args.key_already_placed:
@@ -296,6 +301,7 @@ def main(argv: list[str] | None = None) -> int:
         socket_only=args.socket_only,
         key_present_during_socket_capture=(
             args.key_already_placed and args.reuse_session_evidence is None),
+        save_key_images=args.save_key_images,
         wait_for_key=wait_for_key)
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0

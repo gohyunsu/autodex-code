@@ -13,6 +13,7 @@ import importlib
 import ipaddress
 import json
 import math
+import os
 from pathlib import Path
 import re
 import time
@@ -518,9 +519,10 @@ def open_session_cameras(
         sender_module = importlib.import_module(
             "paradex.io.capture_pc.command_sender")
         original_get_pc_ip = sender_module.get_pc_ip
-        addresses = dict(zip(launch.pc_list, launch.capture_ips))
+        capture_addresses = dict(zip(launch.pc_list, launch.capture_ips))
         sender_module.get_pc_ip = lambda pc: (
-            addresses[pc] if pc in addresses else original_get_pc_ip(pc))
+            capture_addresses[pc] if pc in capture_addresses
+            else original_get_pc_ip(pc))
         try:
             stock_snapshot = SnapshotOrchestrator(
                 list(launch.pc_list), list(launch.capture_ips))
@@ -529,12 +531,27 @@ def open_session_cameras(
             stack.callback(tap.close)
             board = ProvenanceSnapshotAdapter(
                 stock_snapshot, tap.buffer, registry, request_windows=windows)
+        finally:
+            sender_module.get_pc_ip = original_get_pc_ip
+        init_ips_raw = os.environ.get("PRECISION_INIT_DAEMON_IPS")
+        init_ips = (tuple(part.strip() for part in init_ips_raw.split(","))
+                    if init_ips_raw else launch.capture_ips)
+        if len(init_ips) != len(launch.pc_list):
+            raise ValueError(
+                "PRECISION_INIT_DAEMON_IPS must have one IP per capture PC")
+        for address in init_ips:
+            ipaddress.ip_address(address)
+        init_addresses = dict(zip(launch.pc_list, init_ips))
+        sender_module.get_pc_ip = lambda pc: (
+            init_addresses[pc] if pc in init_addresses
+            else original_get_pc_ip(pc))
+        try:
             init_kwargs = ({} if init_ports is None else dict(
                 zip(("port_mask", "port_pose", "port_cmd"), init_ports)))
             # A healthy receiver acknowledges before FoundPose work. Do not
             # wait for stock CommandSender's 60 s x 3 retry default.
             stock_init = InitOrchestrator(
-                list(launch.pc_list), list(launch.capture_ips),
+                list(launch.pc_list), list(init_ips),
                 command_timeout_ms=5000, command_retries=2, **init_kwargs)
         finally:
             sender_module.get_pc_ip = original_get_pc_ip

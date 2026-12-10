@@ -466,7 +466,10 @@ class Sam3ImageSegmentor:
         from sam3.model_builder import build_sam3_image_model
         from sam3.model.sam3_image_processor import Sam3Processor
 
-        model = build_sam3_image_model(device="cuda")
+        checkpoint = os.environ.get("PRECISION_SAM_CHECKPOINT")
+        model = build_sam3_image_model(
+            device="cuda", checkpoint_path=checkpoint,
+            load_from_HF=checkpoint is None)
         self.processor = Sam3Processor(model, confidence_threshold=confidence_threshold)
         self.gpu = gpu
 

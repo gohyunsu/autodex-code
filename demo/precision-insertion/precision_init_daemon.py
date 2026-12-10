@@ -29,6 +29,7 @@ if not (REPO_ROOT / "src/execution/daemon/init_daemon.py").is_file():
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from src.execution.daemon import init_daemon as stock_init_daemon  # noqa: E402
 from src.execution.daemon.init_daemon import InitDaemon  # noqa: E402
 from precision_insertion.camera_transport import (  # noqa: E402
     RecordingReader, install_init_provenance,
@@ -37,6 +38,28 @@ from precision_insertion.sam3_batch import segment_batch  # noqa: E402
 from precision_insertion.project_layout import (  # noqa: E402
     map_main_project_path_to_capture4,
 )
+from precision_insertion.remote_camera_reader import (  # noqa: E402
+    RemoteHttpCameraReader,
+)
+
+
+_remote_camera_url = os.environ.get("PRECISION_REMOTE_CAMERA_STREAM_URL")
+if _remote_camera_url:
+    _remote_camera_ids = tuple(filter(None, (
+        item.strip() for item in
+        os.environ.get("PRECISION_REMOTE_CAMERA_IDS", "").split(","))))
+    if not _remote_camera_ids:
+        raise ValueError(
+            "PRECISION_REMOTE_CAMERA_IDS is required with the remote stream")
+
+    def _remote_reader_factory():
+        return RemoteHttpCameraReader(
+            _remote_camera_ids, base_url=_remote_camera_url)
+
+    # InitDaemon resolves this symbol from its defining module at runtime.
+    # Keep the stock SHM reader unchanged unless this explicit workstation
+    # profile is selected.
+    stock_init_daemon.MultiCameraReader = _remote_reader_factory
 
 
 class _MaskOnlyEstimator:

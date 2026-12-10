@@ -367,6 +367,12 @@ class InitOrchestrator:
         if request_id is None:
             request_id = int(time.time() * 1000) & 0x7fffffff
         n_expected = n_expected_serials or len(self.intrinsics_undist)
+        minimum_raw = os.environ.get("PRECISION_INIT_MIN_PAYLOAD_VIEWS")
+        n_required = n_expected if minimum_raw is None else int(minimum_raw)
+        if not 1 <= n_required <= n_expected:
+            raise ValueError(
+                "PRECISION_INIT_MIN_PAYLOAD_VIEWS must be between one and "
+                "the calibrated view count")
 
         for buf in (self.mask_buf, self.pose_buf):
             with buf._lock:
@@ -423,7 +429,7 @@ class InitOrchestrator:
                         logger.exception("[orch] progress callback failed")
                 last_print = now
                 last_n_mask = len(masks_now); last_n_pose = len(poses_now)
-            if len(masks_now) >= n_expected and len(poses_now) >= n_expected:
+            if len(masks_now) >= n_required and len(poses_now) >= n_required:
                 break
             try:
                 time.sleep(0.01)
@@ -450,6 +456,7 @@ class InitOrchestrator:
             "first_pose_arrived_s": (first_pose_t - t_dispatch) if first_pose_t else None,
             "n_masks_recv": len(masks),
             "n_poses_recv": len(poses),
+            "n_required": n_required,
         }
         if progress_callback is not None:
             try:
