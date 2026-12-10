@@ -172,7 +172,7 @@ def _capture_admitted_key(
     # so the image-bearing planning capture can safely retry the same scene
     # without reusing the first request's source frames.
     prompts = [key_prompt]
-    prompts.append("white plastic cylindrical key" if key_prompt ==
+    prompts.append("white cylindrical peg" if key_prompt ==
                    "small white solid peg" else "small white solid peg")
     admission_ready = False
     for attempt, prompt in enumerate(prompts):

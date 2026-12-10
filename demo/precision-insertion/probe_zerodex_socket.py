@@ -47,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     target_object = (launch.mode.socket_object if args.target == "socket"
                      else launch.mode.key_object)
     prompt = args.prompt or (launch.socket_prompt if args.target == "socket"
-                             else "white plastic cylindrical key")
+                             else "white cylindrical peg")
     with open_autodex_camera_stream(
             launch.pc_list, capture_ips=launch.capture_ips,
             name="precision_zerodex_socket_probe", warmup_s=1,

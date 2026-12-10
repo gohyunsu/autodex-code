@@ -310,7 +310,7 @@ def test_cylinder_factory_injects_stock_force_and_release_with_existing_limits(
         for stage in ("key_planning", "held_return", "transfer_recovery",
                       "repose_execution"):
             assert kwargs["stages"][stage]["key_prompt"] == (
-                "white plastic cylindrical key")
+                "white cylindrical peg")
         assert kwargs["stages"]["held_return"]["execute_restoration"] is (
             restoration)
         assert kwargs["stages"]["repose_execution"]["execute_repose"] is (

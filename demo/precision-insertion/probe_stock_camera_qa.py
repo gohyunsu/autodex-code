@@ -33,7 +33,7 @@ from src.execution.charuco_tabletop import measure_tabletop_from_images
 
 
 SCHEMA = "precision_insertion_stock_camera_qa_v1"
-KEY_PROMPT = "white plastic cylindrical key"
+KEY_PROMPT = "white cylindrical peg"
 
 
 def _request_id() -> int:

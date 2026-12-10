@@ -573,7 +573,7 @@ def factory(options: RunLiveOptions) -> LiveRuntimeIntegration:
                                "transfer_recovery", "repose_execution"):
                 if stage_name in stages:
                     stages[stage_name].setdefault(
-                        "key_prompt", "white plastic cylindrical key")
+                        "key_prompt", "white cylindrical peg")
         if ("key_planning" in stages and
                 os.environ.get("PRECISION_PREWARM_FIXED_WORLD") == "1"):
             prior_before_pose_admission = stages["key_planning"].get(

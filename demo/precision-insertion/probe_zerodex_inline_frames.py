@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     capture_root.mkdir()
     object_name = (launch.mode.key_object if args.target == "key"
                    else launch.mode.socket_object)
-    prompt = args.prompt or ("white plastic cylindrical key" if args.target == "key"
+    prompt = args.prompt or ("white cylindrical peg" if args.target == "key"
                              else launch.socket_prompt)
     paths = AssetPaths(launch.shared_root, launch.mode)
     if os.environ.get("PRECISION_ATTACH_CAMERAS") == "1":
