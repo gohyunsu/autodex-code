@@ -22,7 +22,10 @@ import numpy as np
 from autodex.utils.conversion import cart2se3
 from autodex.utils.robot_config import FR3_CLEAR_VIEW
 
-from .analytic_gripper import KEY_AXIS_LOCAL, KEY_CENTER_LOCAL_M
+from .analytic_gripper import (
+    KEY_AXIS_LOCAL, KEY_CENTER_LOCAL_M, KEY_END_EXCHANGE,
+    classify_cylinder_tabletop,
+)
 from .assets import AssetPaths
 from .geometry import validate_se3
 from .live_key_trial import ObservedLiveKey
@@ -135,6 +138,28 @@ def campaign_pose_error(
     }
 
 
+def preserve_upright_source_gauge(
+    *, measured_pose_robot: np.ndarray, target_pose_robot: np.ndarray,
+    table_normal_robot: np.ndarray,
+) -> np.ndarray:
+    """Keep the source cylinder gauge during upright-to-upright relocation."""
+    measured = validate_se3(measured_pose_robot, name="measured upright key")
+    target = validate_se3(target_pose_robot, name="upright target key")
+    if classify_cylinder_tabletop(
+            measured, table_normal_robot=table_normal_robot) != "end_down":
+        return target.copy()
+    source = measured.copy()
+    measured_axis = source[:3, :3] @ KEY_AXIS_LOCAL
+    target_axis = target[:3, :3] @ KEY_AXIS_LOCAL
+    if float(measured_axis @ target_axis) < 0.0:
+        source = source @ KEY_END_EXCHANGE
+    target_center = target[:3, :3] @ KEY_CENTER_LOCAL_M + target[:3, 3]
+    gauged = target.copy()
+    gauged[:3, :3] = source[:3, :3]
+    gauged[:3, 3] = target_center - gauged[:3, :3] @ KEY_CENTER_LOCAL_M
+    return validate_se3(gauged, name="source-gauged upright target")
+
+
 def _write(path: Path, payload: dict) -> None:
     with path.open("x", encoding="utf-8") as stream:
         json.dump(payload, stream, indent=2, sort_keys=True, allow_nan=False)
@@ -211,6 +236,25 @@ class CampaignKeyNormalizer:
             calibration=runner.calibration, pose_name=self.pose_name,
             center_xy_robot_m=self.center_xy_robot_m)
         measured = self._measured_pose(runner, observed)
+        normal, _ = session_support_plane_robot(runner.calibration)
+        source_tabletop_class = classify_cylinder_tabletop(
+            measured, table_normal_robot=normal)
+        upright_relocation = (
+            self.pose_name == "upright" and source_tabletop_class == "end_down")
+        placement_target = target
+        if upright_relocation:
+            target = preserve_upright_source_gauge(
+                measured_pose_robot=measured, target_pose_robot=target,
+                table_normal_robot=normal)
+            placement_target = target
+        elif self.pose_name == "upright":
+            measured_center = (
+                measured[:3, :3] @ KEY_CENTER_LOCAL_M + measured[:3, 3])
+            _, placement_target = campaign_target_pose(
+                shared_root=runner.shared_root, mode=runner.mode,
+                calibration=runner.calibration, pose_name="upright",
+                center_xy_robot_m=(
+                    float(measured_center[0]), float(measured_center[1])))
         error = campaign_pose_error(
             measured_pose_robot=measured, target_pose_robot=target,
             pose_name=self.pose_name)
@@ -246,9 +290,10 @@ class CampaignKeyNormalizer:
         (inputs / "limits.json").write_text(
             json.dumps(vars(self.limits), indent=2, sort_keys=True) + "\n",
             encoding="utf-8")
-        supported_release_height = float(
-            self.return_parameters["release_height_m"])
-        release_height_candidates = (.005, .010, .015, .020)
+        supported_release_height = (0.0 if upright_relocation else
+                                    float(self.return_parameters["release_height_m"]))
+        release_height_candidates = ((0.0,) if upright_relocation else
+                                     (.005, .010, .015, .020))
         plan, scene = plan_original_pose_restoration(
             planner=self.planner, shared_root=runner.shared_root,
             mode=runner.mode, calibration=runner.calibration,
@@ -257,7 +302,7 @@ class CampaignKeyNormalizer:
             start_q_timestamp_s=observed.state.sample_timestamp_s,
             max_state_skew_s=self.capture_parameters["max_key_state_skew_s"],
             target_pose_stem=stem, target_xy_robot_m=(0., 0.),
-            target_pose_robot=target,
+            target_pose_robot=placement_target,
             # Match the ordinary tracking/reset path: carry the key to the
             # supported tabletop pose, descend with force feedback, open
             # only at support contact, and then execute the planned vertical
@@ -265,9 +310,10 @@ class CampaignKeyNormalizer:
             # airborne 5/10/15/20 mm drop because an upright cylinder can
             # tip after release even when the planned SE(3) target is exact.
             release_height_m=supported_release_height,
-            # Campaign repositioning uses the already commissioned 5 mm
-            # release first, then 10/15/20 mm if its descent has no valid
-            # Franka branch. A recapture verifies the resulting tabletop pose.
+            # Upright-to-upright relocation opens only while table-supported.
+            # Reorienting a lying key retains the commissioned 5/10/15/20 mm
+            # fallback because its rigid lying grasp cannot reach table contact
+            # without the hand colliding. A recapture verifies the result.
             release_height_candidates_m=release_height_candidates,
             release_height_cm=self.restoration_height_cm,
             max_pose_error_deg=self.landing_parameters["max_pose_error_deg"],
@@ -313,8 +359,13 @@ class CampaignKeyNormalizer:
                     np.asarray(path)[-1], phase=f"campaign_{name}")
                 checkpoints.append({"name": name, "state": state.to_record()})
             descent = np.asarray(plan.held_plan.descent_trajectory).copy()
-            state = self.clear_view.follow_supported_descent(
-                descent, planner=self.planner)
+            if plan.held_plan.release_height_m == 0:
+                state = self.clear_view.follow_supported_descent(
+                    descent, planner=self.planner)
+            else:
+                self.clear_view._follow_autodex(descent)
+                state = self.clear_view._verify_held_endpoint(
+                    descent[-1], phase="campaign_held_descent")
             checkpoints.append({"name": "held_descent", "state": state.to_record()})
             final = self.clear_view.finish_planned_release_exit_with_autodex(
                 release_plan=plan.release_plan, evidence_sink=checkpoints)
@@ -323,7 +374,8 @@ class CampaignKeyNormalizer:
                 "schema": "precision_insertion_campaign_key_placement_v1",
                 "pose_name": self.pose_name,
                 "target_center_xy_robot_m": list(self.center_xy_robot_m),
-                "target_pose_robot": target.tolist(),
+                "target_pose_robot": placement_target.tolist(),
+                "campaign_final_target_pose_robot": target.tolist(),
                 "preflight_report": str(report_dir / "report.json"),
                 "started_at_s": started, "completed_at_s": time.time(),
                 "checkpoints": checkpoints,

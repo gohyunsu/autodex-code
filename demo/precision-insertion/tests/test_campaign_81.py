@@ -16,6 +16,7 @@ sys.path.insert(0, str(DEMO))
 from precision_insertion.campaign_key_normalization import (  # noqa: E402
     CampaignKeyNormalizer,
     campaign_pose_error,
+    preserve_upright_source_gauge,
 )
 
 
@@ -200,6 +201,32 @@ def test_cylinder_axis_error_is_end_exchange_symmetric():
     assert result["center_xy_error_m"] == pytest.approx(0.)
 
 
+def test_upright_relocation_preserves_source_gauge_and_target_center():
+    yaw = np.deg2rad(37.0)
+    measured = np.eye(4)
+    measured[:3, :3] = np.asarray([
+        [np.cos(yaw), -np.sin(yaw), 0.0],
+        [np.sin(yaw), np.cos(yaw), 0.0],
+        [0.0, 0.0, 1.0],
+    ])
+    measured[:3, 3] = [.55, -.02, .04]
+    target = np.eye(4)
+    target[:3, :3] = np.diag([1.0, -1.0, -1.0])
+    target[:3, 3] = [.48, .08, .08]
+
+    gauged = preserve_upright_source_gauge(
+        measured_pose_robot=measured,
+        target_pose_robot=target,
+        table_normal_robot=np.asarray([0.0, 0.0, 1.0]))
+
+    expected_rotation = measured[:3, :3] @ np.diag([1.0, -1.0, -1.0])
+    target_center = target[:3, :3] @ np.asarray([0.0, 0.0, .04]) + target[:3, 3]
+    gauged_center = gauged[:3, :3] @ np.asarray([0.0, 0.0, .04]) + gauged[:3, 3]
+    assert np.allclose(gauged[:3, :3], expected_rotation)
+    assert np.allclose(gauged_center, target_center)
+    assert np.allclose(gauged[:3, :3][:, 2], target[:3, :3][:, 2])
+
+
 def test_campaign_records_distinct_lying_orientations():
     x_pose = np.eye(4)
     x_pose[:3, :3] = np.asarray([[0., 0., 1.],
@@ -230,6 +257,9 @@ def test_campaign_normalizer_reuses_tracking_support_release(
         lambda **kwargs: (
             captured.update(kwargs) or SimpleNamespace(status="unavailable"),
             {}))
+    monkeypatch.setattr(
+        module, "session_support_plane_robot",
+        lambda _calibration: (np.asarray([0.0, 0.0, 1.0]), 0.0))
     report = tmp_path / "report"
     report.mkdir()
     monkeypatch.setattr(
@@ -268,8 +298,7 @@ def test_campaign_normalizer_reuses_tracking_support_release(
         normalizer(observed)
 
     assert captured["release_height_m"] == 0.0
-    assert captured["release_height_candidates_m"] == (
-        .005, .010, .015, .020)
+    assert captured["release_height_candidates_m"] == (0.0,)
     assert np.array_equal(
         captured["preferred_transfer_goal_arm_q"],
         np.linspace(-0.3, 0.3, 7))
