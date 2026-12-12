@@ -209,6 +209,12 @@ def plan_socket_release_exit(
         "socket_tracking": ("online" if handoff.get("T_robot_socket") is not None
                             else "fixed_session"),
         "paths": {"path": str(archive_out), "sha256": _sha(archive_out)},
+        # The ZeroDex clear-view pose is loaded from the robot profile at
+        # runtime and can differ from AutoDex's process-global default. Bind
+        # the actual goal used to plan this immutable retract so a later
+        # standalone extraction process verifies the saved plan against its
+        # own source, not against whichever profile happens to be loaded then.
+        "clear_view_arm_q": np.asarray(clear_view, dtype=np.float64).tolist(),
         "sample_counts": {"opening": len(opening),
                           "axial_exit": len(axial_exit),
                           "retract": len(retract)},
@@ -268,8 +274,12 @@ def verify_socket_release_plan(report_path: Path) -> tuple[dict, dict]:
     if report.get("end_effector", spec.name) != spec.name:
         raise ValueError("release plan end effector is inconsistent")
     opened = spec.open_q
-    clear_view = (XARM_CLEAR_VIEW if spec.robot_arm == "xarm"
-                  else FR3_CLEAR_VIEW)
+    saved_clear_view = report.get("clear_view_arm_q")
+    clear_view = (np.asarray(saved_clear_view, dtype=np.float64)
+                  if saved_clear_view is not None else
+                  paths["retract"][-1, :spec.arm_dof].copy())
+    if clear_view.shape != (spec.arm_dof,) or not np.all(np.isfinite(clear_view)):
+        raise ValueError("release clear-view binding is invalid")
     for name, path in paths.items():
         if (path.shape != (report["sample_counts"][name], spec.full_dof) or
                 len(path) < 2 or not np.all(np.isfinite(path))):

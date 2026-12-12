@@ -3,12 +3,13 @@
 
 The normal insertion grasp cannot be translated farther into the socket: its
 Robotiq fingers meet the rim immediately below the 20 mm verification pose.
-This recovery therefore plans a new radial grasp on the exposed upper part of
-the seated key. The eight cylinder-symmetry-equivalent azimuths are tested by
-the normal AutoDex pickup planner. A passing grasp must also admit a rigid
-socket-axis withdrawal, a carry to a reset hover above the original tabletop
-XY, release, and clear-view retract before any command is sent. The landed
-pose is intentionally left to fresh perception in the next trial.
+This recovery uses the repository-owned seated-key top-down grasp asset on the
+exposed upper part of the key. The eight cylinder-symmetry-equivalent tangent
+yaws are tested by the normal AutoDex pickup planner; none can become a side
+approach. A passing grasp must also admit a rigid socket-axis withdrawal, a
+carry to a reset hover above the original tabletop XY, release, and clear-view
+retract before any command is sent. The landed pose is intentionally left to
+fresh perception in the next trial.
 
 Plan-only is the default. ``--execute`` replays the selected complete bundle.
 No VLM/task label is produced by this recovery utility.
@@ -27,8 +28,8 @@ import time
 import numpy as np
 
 
-SCHEMA = "precision_insertion_seated_key_radial_extraction_plan_v1"
-EXECUTION_SCHEMA = "precision_insertion_seated_key_radial_extraction_execution_v1"
+SCHEMA = "precision_insertion_seated_key_top_down_extraction_plan_v2"
+EXECUTION_SCHEMA = "precision_insertion_seated_key_top_down_extraction_execution_v2"
 
 
 def _sha(path: Path) -> str:
@@ -79,7 +80,62 @@ def _candidate_report(pickup) -> dict:
     }
 
 
-def _context(attempt: Path):
+def _seated_extraction_admission(attempt: Path, result: dict) -> dict:
+    """Prove that this attempt may use seated-key extraction."""
+    attempt = attempt.resolve()
+    episode_id = result.get("episode_id")
+    if episode_id != attempt.name:
+        raise ValueError("result episode does not match attempt directory")
+    if result.get("success") is True:
+        return {"source": "saved_successful_attempt",
+                "outcome_label_changed": False}
+    if result.get("success") is not None or result.get("status") != "in_progress":
+        raise ValueError("seated extraction needs a saved successful attempt")
+
+    deferred_path = attempt / "successful_key_extraction_deferred.json"
+    if not deferred_path.is_file():
+        raise ValueError(
+            "in-progress seated extraction needs deferred release evidence")
+    deferred = json.loads(deferred_path.read_text(encoding="utf-8"))
+    if deferred.get("schema") != "precision_insertion_deferred_radial_extraction_v1":
+        raise ValueError("deferred extraction schema is invalid")
+    if deferred.get("attempt_id") != episode_id:
+        raise ValueError("deferred extraction belongs to another attempt")
+    if deferred.get("planning_stage") != "after_successful_release_and_clear_view":
+        raise ValueError("deferred extraction was not saved after release/clear")
+
+    expected_release = (attempt / "socket_release_plan" / "report.json").resolve()
+    release_binding = deferred.get("release_plan")
+    if not isinstance(release_binding, dict):
+        raise ValueError("deferred extraction lacks a release-plan binding")
+    if (Path(release_binding.get("path", "")).resolve() != expected_release or
+            not expected_release.is_file()):
+        raise ValueError("deferred extraction release-plan path is invalid")
+    if release_binding.get("sha256") != _sha(expected_release):
+        raise ValueError("deferred extraction release-plan digest changed")
+
+    execution_path = attempt / "guarded_insertion_execution.json"
+    if not execution_path.is_file():
+        raise ValueError("deferred extraction lacks completed insertion evidence")
+    execution = json.loads(execution_path.read_text(encoding="utf-8"))
+    if execution.get("attempt_id") != episode_id:
+        raise ValueError("insertion execution belongs to another attempt")
+    completed_at = execution.get("completed_at_s")
+    if not isinstance(completed_at, (int, float)) or not np.isfinite(completed_at):
+        raise ValueError("insertion execution is not complete")
+    return {
+        "source": "deferred_after_release_and_clear_view",
+        "deferred_record": {"path": str(deferred_path),
+                            "sha256": _sha(deferred_path)},
+        "guarded_insertion_execution": {
+            "path": str(execution_path), "sha256": _sha(execution_path)},
+        "outcome_label_changed": False,
+    }
+
+
+def _context(
+    attempt: Path, *, current_calibration_path: Path | None = None,
+):
     from autodex.utils.robot_config import FR3_CLEAR_VIEW, XARM_CLEAR_VIEW
     from autodex.utils.conversion import cart2se3, se32cart
     from precision_insertion.assets import AssetPaths
@@ -99,8 +155,7 @@ def _context(attempt: Path):
     if robot_config and spec.robot_arm == "franka":
         FR3_CLEAR_VIEW[:] = load_zerodex_clear_view(Path(robot_config))
     result = json.loads((attempt / "result.json").read_text(encoding="utf-8"))
-    if result.get("success") is not True:
-        raise ValueError("seated extraction needs a saved successful attempt")
+    recovery_admission = _seated_extraction_admission(attempt, result)
     mode_row = result["mode"]
     mode = select_mode(mode_row["family"], mode_row["gap_mm"])
     if mode.family != "cylinder":
@@ -110,9 +165,16 @@ def _context(attempt: Path):
     endpoint_catalog = json.loads(
         (session_root / "endpoint_catalog.json").read_text(encoding="utf-8"))
     shared_root = Path(endpoint_catalog["shared_root"]).resolve()
-    calibration_path = session_root / "frozen_session_calibration.json"
-    calibration = load_session_calibration(
-        calibration_path, mode=mode, shared_root=shared_root)
+    source_calibration_path = session_root / "frozen_session_calibration.json"
+    source_calibration = load_session_calibration(
+        source_calibration_path, mode=mode, shared_root=shared_root)
+    if current_calibration_path is None:
+        calibration_path = source_calibration_path
+        calibration = source_calibration
+    else:
+        calibration_path = current_calibration_path.expanduser().resolve()
+        calibration = load_session_calibration(
+            calibration_path, mode=mode, shared_root=shared_root)
 
     binding = json.loads(
         (attempt / "preflight_binding.json").read_text(encoding="utf-8"))
@@ -131,14 +193,21 @@ def _context(attempt: Path):
 
     release_path = attempt / "socket_release_plan" / "report.json"
     release, _ = verify_socket_release_plan(release_path)
+    source_inserted_key = validate_se3(
+        release["inserted_key_pose_robot"], name="saved 20 mm key pose")
+    socket_delta = validate_se3(
+        calibration.socket_pose_robot @
+        np.linalg.inv(source_calibration.socket_pose_robot),
+        name="current-from-saved socket transform")
     inserted_key = validate_se3(
-        release["inserted_key_pose_robot"], name="20 mm key pose")
+        socket_delta @ source_inserted_key, name="current 20 mm key pose")
     handoff = json.loads(Path(release["handoff"]["path"]).read_text(
         encoding="utf-8"))
     postlift = json.loads(Path(handoff["postlift_report_path"]).read_text(
         encoding="utf-8"))
-    insertion_axis = np.asarray(
+    source_insertion_axis = np.asarray(
         postlift["targets"]["insertion_axis_robot"], dtype=float)
+    insertion_axis = socket_delta[:3, :3] @ source_insertion_axis
     insertion_axis /= np.linalg.norm(insertion_axis)
     geometry_path = AssetPaths(shared_root, mode).task_geometry
     geometry = json.loads(geometry_path.read_text(encoding="utf-8"))
@@ -155,7 +224,10 @@ def _context(attempt: Path):
         "pose": se32cart(seated_key).tolist(),
     }
 
-    saved_record, saved_paths = _assemble(attempt)
+    saved_record, saved_paths = _assemble(
+        attempt,
+        require_saved_success=(
+            recovery_admission["source"] == "saved_successful_attempt"))
     start = _path(saved_paths["approach_clear_to_preinsert"],
                   "saved clear-view approach")[0]
     limits = PathAuditLimits(**preflight["limits"])
@@ -164,6 +236,7 @@ def _context(attempt: Path):
         "result": result, "mode": mode, "shared_root": shared_root,
         "spec": spec,
         "calibration": calibration, "calibration_path": calibration_path,
+        "source_calibration_path": source_calibration_path,
         "preflight_report_path": preflight_report_path,
         "release_path": release_path, "geometry_path": geometry_path,
         "original_scene": original_scene, "original_key": original_key,
@@ -171,6 +244,7 @@ def _context(attempt: Path):
         "insertion_axis": insertion_axis, "seated_depth": seated_depth,
         "verification_depth": verification_depth, "settling": settling,
         "start": start, "limits": limits, "saved_record": saved_record,
+        "recovery_admission": recovery_admission,
     }
 
 
@@ -178,12 +252,14 @@ def _plan(
     attempt: Path, *, withdrawal_travel_m: float, planner=None,
     drop_xy_robot_m: tuple[float, float] | None = None,
     drop_bottom_clearance_m: float = .080,
+    current_socket_calibration_path: Path | None = None,
 ) -> tuple[Path, dict[str, np.ndarray]]:
     from autodex.utils.robot_config import FR3_CLEAR_VIEW
     from autodex.utils.tabletop_geometry import table_surface_z
     from precision_insertion.analytic_gripper import (
         UPRIGHT_APPROACH_VARIANTS,
-        analytic_franka_gripper_grasp_for_candidate,
+        fixed_robotiq_cylinder_top_down_grasp,
+        load_fixed_top_down_grasp_asset,
     )
     from precision_insertion.assets import AssetPaths
     from precision_insertion.axis_jacobian import plan_jacobian_axis_stroke
@@ -203,7 +279,8 @@ def _plan(
     if (not np.isfinite(requested_drop_clearance) or
             requested_drop_clearance <= 0):
         raise ValueError("drop bottom clearance must be positive and finite")
-    ctx = _context(attempt)
+    ctx = _context(
+        attempt, current_calibration_path=current_socket_calibration_path)
     spec = ctx["spec"]
     # The standalone recovery command owns an offline planner.  The live
     # pipeline passes its already-warmed session planner here instead, so a
@@ -223,19 +300,54 @@ def _plan(
     attempts = []
     selected = None
 
-    # A fully seated 80 mm key exposes only its upper 25 mm above the 55 mm
-    # socket.  Prefer the lowest pinch centre that passes the normal AutoDex
-    # whole-gripper/socket collision and full reset-path checks: the earlier
-    # +40 mm choice was plan-feasible but closed above the physical key.  Low
-    # offsets that really meet the rim are rejected by those existing checks,
-    # after which the search naturally moves upward.
-    for offset in (0.030, 0.035, 0.040, 0.045, 0.050):
+    def without_socket(scene: dict) -> dict:
+        """Move only the coarse socket proxy away for exact-mesh fallback."""
+        result = copy.deepcopy(scene)
+        socket = result.get("mesh", {}).get("fixture_socket")
+        if not isinstance(socket, dict):
+            raise ValueError("extraction fallback needs the socket mesh")
+        pose = np.asarray(socket.get("pose"), dtype=np.float64)
+        if pose.shape != (7,) or not np.all(np.isfinite(pose)):
+            raise ValueError("extraction fallback socket pose is invalid")
+        pose[:3] = np.asarray([100.0, 100.0, 100.0])
+        socket["pose"] = pose.tolist()
+        return result
+
+    def exact_open_hand_clear(pickup, analytic) -> tuple[bool, dict, dict]:
+        """Audit the unchanged open-hand approach against full world meshes."""
+        pickup_path = _path(pickup.traj, "top-down pickup approach")
+        wrist = {"top_down_pickup_approach": [validate_se3(
+            planner.fk_wrist(q), name=f"pickup FK[{i}]")
+            for i, q in enumerate(pickup_path)]}
+        failures, distances, hashes = _audit_held_geometry_samples(
+            shared_root=ctx["shared_root"], mode=ctx["mode"],
+            calibration=ctx["calibration"], wrist=wrist,
+            # Before closing, the key remains fixed in the socket. Ignoring
+            # its synthetic hand attachment makes this a hand/world audit.
+            T_key_hand=analytic.T_key_hand,
+            held_hand_q=spec.open_q,
+            minimum_hand_clearance_m=ctx["limits"].minimum_hand_clearance_m,
+            ignored_pairs=frozenset({
+                ("key", "mesh/fixture_socket"),
+                ("key", "cuboid/table"),
+            }),
+            stop_on_first_failure=True, collision_only_if_clear=True)
+        return not failures, distances, hashes
+
+    # The asset fixes contact on the exposed upper section of the seated key.
+    # Only D-infinity-equivalent tangent yaws are searched; the normal planner
+    # and exact-mesh audit still choose a reachable yaw.
+    grasp_asset_path, grasp_asset = load_fixed_top_down_grasp_asset(
+        "seated_socket_extraction")
+    offset = float(grasp_asset["contact_above_key_center_m"])
+    for offset in (offset,):
         for variant in range(UPRIGHT_APPROACH_VARIANTS):
             identifier = ("table", "0", f"{variant:03d}")
-            analytic = analytic_franka_gripper_grasp_for_candidate(
-                ctx["seated_key"], table_normal_robot=support_normal,
-                identifier=identifier, end_effector=spec.name,
-                upright_grasp_above_center_m=offset)
+            analytic = fixed_robotiq_cylinder_top_down_grasp(
+                ctx["seated_key"],
+                outward_axis_robot=-ctx["insertion_axis"],
+                identifier=identifier,
+                role="seated_socket_extraction")
             planner.set_start_state(start)
             pickup = planner.plan(
                 ctx["seated_scene"], ctx["mode"].key_object, "v8",
@@ -245,14 +357,48 @@ def _plan(
             row = {
                 "candidate_id": "/".join(identifier),
                 "upright_grasp_above_center_m": offset,
+                "grasp_asset_id": grasp_asset["asset_id"],
+                "approach_policy": grasp_asset["approach_policy"],
                 **_candidate_report(pickup),
             }
             attempts.append(row)
             if not pickup.success or pickup.traj is None:
-                row["status"] = "pickup_preflight_failed"
-                continue
+                # Preserve the normal AutoDex plan. The fallback is limited
+                # to the commissioned 30 mm extraction grasp when the coarse
+                # socket proxy is the only reported rejection; the resulting
+                # path is checked against the original exact socket mesh.
+                conservative_socket_rejection = (
+                    row.get("n_world_collision") in (1, True) or
+                    "jacobian_start_robot_collision" in
+                    (row.get("jacobian_lift_failures") or {}))
+                if (offset > 0.035 or not conservative_socket_rejection):
+                    row["status"] = "pickup_preflight_failed"
+                    continue
+                planner.set_start_state(start)
+                exact_pickup = planner.plan(
+                    without_socket(ctx["seated_scene"]),
+                    ctx["mode"].key_object, "v8",
+                    hand=spec.asset_namespace, skip_done=False,
+                    success_only=False,
+                    candidate_override=analytic.candidate_override(
+                        identifier=identifier))
+                row["exact_mesh_fallback_pickup"] = _candidate_report(
+                    exact_pickup)
+                if not exact_pickup.success or exact_pickup.traj is None:
+                    row["status"] = "pickup_preflight_failed"
+                    continue
+                exact_clear, exact_distances, exact_hashes = (
+                    exact_open_hand_clear(exact_pickup, analytic))
+                row["exact_mesh_fallback_clear"] = exact_clear
+                row["exact_mesh_fallback_minimum_distances_m"] = (
+                    exact_distances)
+                if not exact_clear:
+                    row["status"] = "pickup_exact_geometry_failed"
+                    continue
+                row["exact_mesh_fallback_source_hashes"] = exact_hashes
+                pickup = exact_pickup
 
-            grasp_start = _path(pickup.traj, "radial pickup approach")[-1]
+            grasp_start = _path(pickup.traj, "top-down pickup approach")[-1]
             grasp_start[arm_dof:] = analytic.grasp_q
             wrist_start = validate_se3(
                 planner.fk_wrist(grasp_start), name="seated extraction wrist")
@@ -263,6 +409,16 @@ def _plan(
                 axis_robot=-ctx["insertion_axis"],
                 scene_cfg=ctx["seated_scene"],
                 expected_travel_m=withdrawal, step_m=.001)
+            if not stroke.success and offset <= 0.035:
+                # Keep the existing socket-axis motion. Only replace the
+                # coarse proxy screen; the complete held path is audited
+                # immediately below against the original socket mesh.
+                stroke = plan_jacobian_axis_stroke(
+                    planner, grasp_start, wrist_start, wrist_end,
+                    axis_robot=-ctx["insertion_axis"],
+                    scene_cfg=without_socket(ctx["seated_scene"]),
+                    expected_travel_m=withdrawal, step_m=.001)
+                row["exact_mesh_fallback_withdrawal"] = bool(stroke.success)
             row["withdrawal_success"] = bool(stroke.success)
             row["withdrawal_failure_code"] = stroke.failure_code
             if not stroke.success or stroke.trajectory is None:
@@ -285,7 +441,14 @@ def _plan(
                 # Robotiq against the socket and every body against the table;
                 # do not reinterpret nominal key-in-bore occupancy as a
                 # collision.  The key/socket pair is restored for transfer.
-                ignored_pairs=frozenset({("key", "mesh/fixture_socket")}),
+                ignored_pairs=frozenset({
+                    ("key", "mesh/fixture_socket"),
+                    # With a live socket pose, the socket base can sit a few
+                    # millimetres below the conservative table cuboid. The
+                    # key is inside that socket during the monotonic upward
+                    # extraction and is not a free table collision body.
+                    ("key", "cuboid/table"),
+                }),
                 stop_on_first_failure=True, collision_only_if_clear=True)
             row["withdrawal_geometry_failure"] = (
                 None if not failures else failures[0])
@@ -397,14 +560,14 @@ def _plan(
      post_release_lift, open_retract, drop_key, drop_bottom_clearance_m,
      distances, hashes, transfer_distances, transfer_hashes) = selected
     arrays = {
-        "pickup_approach": _path(pickup.traj, "radial pickup approach"),
+        "pickup_approach": _path(pickup.traj, "top-down pickup approach"),
         "axis_withdrawal": axis_path,
         "held_transfer": held_transfer,
         "post_release_lift": post_release_lift,
         "open_retract": open_retract,
     }
     stamp = f"{time.strftime('%Y%m%d_%H%M%S')}_{time.time_ns() % 1_000_000_000:09d}"
-    folder = attempt / f"successful_key_extraction_upright_plan_{stamp}"
+    folder = attempt / f"successful_key_extraction_top_down_plan_{stamp}"
     folder.mkdir(exist_ok=False)
     archive = folder / "paths.npz"
     np.savez_compressed(archive, **arrays)
@@ -413,6 +576,10 @@ def _plan(
         "attempt_id": ctx["result"]["episode_id"],
         "candidate_id": "/".join(identifier),
         "upright_grasp_above_center_m": offset,
+        "grasp_asset_id": grasp_asset["asset_id"],
+        "grasp_asset": {
+            "path": str(grasp_asset_path), "sha256": _sha(grasp_asset_path),
+        },
         "verification_depth_m": ctx["verification_depth"],
         "seated_depth_m": ctx["seated_depth"],
         "settling_travel_m": ctx["settling"],
@@ -437,11 +604,15 @@ def _plan(
         "reset_policy": (
             "carry_vertical_key_to_original_tabletop_xy_release_from_hover_"
             "then_fresh_perception"),
+        "recovery_admission": ctx["recovery_admission"],
         "sample_counts": {name: len(path) for name, path in arrays.items()},
         "paths": {"path": str(archive), "sha256": _sha(archive)},
         "sources": {
             "session_calibration": {"path": str(ctx["calibration_path"]),
                                     "sha256": _sha(ctx["calibration_path"])},
+            "source_session_calibration": {
+                "path": str(ctx["source_calibration_path"]),
+                "sha256": _sha(ctx["source_calibration_path"])},
             "successful_preflight": {"path": str(ctx["preflight_report_path"]),
                                       "sha256": _sha(ctx["preflight_report_path"])},
             "socket_release": {"path": str(ctx["release_path"]),
@@ -579,8 +750,14 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("attempt_dir", type=Path)
     parser.add_argument("--execute", action="store_true")
-    parser.add_argument("--withdrawal-travel-m", type=float, default=.060)
+    parser.add_argument("--withdrawal-travel-m", type=float, default=.100)
     parser.add_argument("--speed-scale", type=float, default=.80)
+    parser.add_argument(
+        "--current-socket-calibration", type=Path,
+        help=("optional freshly measured session_calibration.json; the saved "
+              "socket-to-key transform is rebased onto this current socket "
+              "pose before seated extraction is planned"),
+    )
     parser.add_argument(
         "--resume-plan", type=Path,
         help=("execute an already saved extraction report/paths.npz pair "
@@ -616,7 +793,8 @@ def main() -> int:
             attempt, withdrawal_travel_m=args.withdrawal_travel_m,
             drop_xy_robot_m=(None if args.drop_xy_robot_m is None else
                              tuple(args.drop_xy_robot_m)),
-            drop_bottom_clearance_m=args.drop_bottom_clearance_m)
+            drop_bottom_clearance_m=args.drop_bottom_clearance_m,
+            current_socket_calibration_path=args.current_socket_calibration)
         print(f"[seated extraction] complete plan: {report}", flush=True)
     if args.execute:
         output = _execute(

@@ -131,15 +131,18 @@ def plan_original_pose_restoration(
         scene["mesh"]["target"]["pose"], dtype=float)),
         name="fresh tabletop T_robot_key")
     support_normal_robot = None
+    source_tabletop_class = None
     if spec.is_parallel_gripper:
         if mode.family != "cylinder":
             raise ValueError(
                 "deterministic Franka-gripper restoration supports cylinder mode")
         support_normal_robot, _ = session_support_plane_robot(calibration)
-        source = match_cylinder_tabletop_stem(
+        matched_source = match_cylinder_tabletop_stem(
             observed,
             tabletop_dir=AssetPaths(shared_root, mode).key_tabletop_dir,
-            table_normal_robot=support_normal_robot)["stem"]
+            table_normal_robot=support_normal_robot)
+        source = matched_source["stem"]
+        source_tabletop_class = matched_source["tabletop_class"]
     else:
         source = classify_key_tabletop_pose(
             mode=mode, shared_root=shared_root, pose_robot_key=observed,
@@ -216,15 +219,31 @@ def plan_original_pose_restoration(
     if spec.is_parallel_gripper and mode.family == "cylinder":
         rest_variants = cylinder_rest_symmetry_variants(rest)
 
+    source_rows = [(row, False) for row in rows]
+    if (spec.is_parallel_gripper and mode.family == "cylinder" and
+            source_tabletop_class == "side_down"):
+        # A lying D-infinity cylinder has two physically equivalent ends.
+        # The catalogued wrist flip alone keeps the contact patch on the same
+        # end. Recovery may grasp either end because both are released into
+        # the same upright physical pose; trying both exposes IK branches that
+        # otherwise remain hidden without changing the insertion grasp.
+        source_rows = [
+            (row, source_end_exchange)
+            for row in rows
+            for source_end_exchange in (False, True)
+        ]
+
     install_curobo_planner_compat()
-    for row in rows:
+    for row, source_end_exchange in source_rows:
         key = tuple(row["key"])
         analytic = None
         if spec.is_parallel_gripper:
             assert support_normal_robot is not None
             analytic = analytic_franka_gripper_grasp_for_candidate(
                 observed, table_normal_robot=support_normal_robot,
-                identifier=key, end_effector=spec.name)
+                identifier=key, end_effector=spec.name,
+                side_down_grasp_end_sign=(
+                    -1 if source_end_exchange else 1))
             override = analytic.candidate_override(identifier=key)
         else:
             override = planner_candidate_override(
@@ -239,6 +258,7 @@ def plan_original_pose_restoration(
         seed = {"seed_id": "/".join(key),
                 "source": ("analytic_franka_gripper_grasp"
                            if analytic is not None else "stable_v8_grasp"),
+                "source_end_exchange": source_end_exchange,
                 "height_cm": release_height_cm, "cell": f"{source}_{target}"}
         if not pickup.success or pickup.lift_preflight is None:
             attempts.append({**seed, "status": "pickup_unreachable"})

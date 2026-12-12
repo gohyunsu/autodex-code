@@ -60,7 +60,9 @@ def _concatenate(parts: list[np.ndarray]) -> np.ndarray:
     ])
 
 
-def _assemble(attempt_dir: Path) -> tuple[dict, dict[str, np.ndarray]]:
+def _assemble(
+    attempt_dir: Path, *, require_saved_success: bool = True,
+) -> tuple[dict, dict[str, np.ndarray]]:
     from autodex.utils.robot_config import FR3_CLEAR_VIEW
     from precision_insertion.corrected_hold_recovery import (
         _executed_xy, _source_archive,
@@ -85,7 +87,8 @@ def _assemble(attempt_dir: Path) -> tuple[dict, dict[str, np.ndarray]]:
     attempt = attempt_dir.expanduser().resolve()
     result = json.loads((attempt / "result.json").read_text(encoding="utf-8"))
     labels = result.get("labels")
-    if (result.get("success") is not True or
+    if require_saved_success and (
+            result.get("success") is not True or
             not isinstance(labels, dict) or
             labels.get("insertion_success") is not True or
             result.get("failure_code") is not None):

@@ -57,10 +57,18 @@ def _attempt_context(attempt: Path):
     binding_path = attempt / "preflight_binding.json"
     result = json.loads(result_path.read_text(encoding="utf-8"))
     binding = json.loads(binding_path.read_text(encoding="utf-8"))
-    if (result.get("labels", {}).get("grasp_success") is not True or
-            result.get("labels", {}).get("insertion_success") is not None or
+    labels = result.get("labels", {})
+    insertion_success = labels.get("insertion_success")
+    terminal_reset_failure = any(
+        (attempt / "reset_restoration").glob(
+            "*/stock_repose_failure.json"))
+    if (labels.get("grasp_success") is not True or
+            insertion_success not in (None, True) or
             result.get("episode_id") != attempt.name):
-        raise ValueError("recovery needs one held, pre-insertion attempt")
+        raise ValueError("recovery needs one physically held attempt")
+    if insertion_success is True and not terminal_reset_failure:
+        raise ValueError(
+            "successful insertion recovery needs a failed terminal reset pickup")
     preflight_path = Path(binding["preflight_report"]).resolve()
     if _sha(preflight_path) != binding["preflight_report_sha256"]:
         raise ValueError("attempt preflight changed")

@@ -11,6 +11,64 @@ from precision_insertion import successful_key_extraction as extraction  # noqa:
 import recover_seated_successful_insertion as seated_recovery  # noqa: E402
 
 
+def _write_json(path, value):
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+def test_seated_extraction_admits_saved_success(tmp_path):
+    attempt = tmp_path / "attempt_1"
+    attempt.mkdir()
+    result = {"episode_id": "attempt_1", "status": "success",
+              "success": True}
+    admission = seated_recovery._seated_extraction_admission(attempt, result)
+    assert admission == {
+        "source": "saved_successful_attempt",
+        "outcome_label_changed": False,
+    }
+
+
+def test_seated_extraction_admits_interrupted_post_release_attempt(tmp_path):
+    attempt = tmp_path / "attempt_1"
+    release = attempt / "socket_release_plan" / "report.json"
+    release.parent.mkdir(parents=True)
+    release.write_text("{}", encoding="utf-8")
+    _write_json(attempt / "successful_key_extraction_deferred.json", {
+        "schema": "precision_insertion_deferred_radial_extraction_v1",
+        "attempt_id": "attempt_1",
+        "planning_stage": "after_successful_release_and_clear_view",
+        "release_plan": {"path": str(release),
+                         "sha256": seated_recovery._sha(release)},
+    })
+    _write_json(attempt / "guarded_insertion_execution.json", {
+        "attempt_id": "attempt_1", "completed_at_s": 123.0,
+    })
+    result = {"episode_id": "attempt_1", "status": "in_progress",
+              "success": None}
+    admission = seated_recovery._seated_extraction_admission(attempt, result)
+    assert admission["source"] == "deferred_after_release_and_clear_view"
+    assert admission["outcome_label_changed"] is False
+
+
+def test_seated_extraction_rejects_changed_deferred_release(tmp_path):
+    attempt = tmp_path / "attempt_1"
+    release = attempt / "socket_release_plan" / "report.json"
+    release.parent.mkdir(parents=True)
+    release.write_text("{}", encoding="utf-8")
+    _write_json(attempt / "successful_key_extraction_deferred.json", {
+        "schema": "precision_insertion_deferred_radial_extraction_v1",
+        "attempt_id": "attempt_1",
+        "planning_stage": "after_successful_release_and_clear_view",
+        "release_plan": {"path": str(release), "sha256": "0" * 64},
+    })
+    _write_json(attempt / "guarded_insertion_execution.json", {
+        "attempt_id": "attempt_1", "completed_at_s": 123.0,
+    })
+    result = {"episode_id": "attempt_1", "status": "in_progress",
+              "success": None}
+    with np.testing.assert_raises_regex(ValueError, "digest changed"):
+        seated_recovery._seated_extraction_admission(attempt, result)
+
+
 def test_extraction_regrasps_withdraws_returns_releases_and_clears(
         tmp_path, monkeypatch):
     monkeypatch.setattr(
