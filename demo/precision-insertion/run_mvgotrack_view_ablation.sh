@@ -66,6 +66,28 @@ conditions() {
     four_view_capture4 26053248,25322639,25305462,25322642
 }
 
+run_condition() {
+  local requested=$1
+  local found=0
+  local condition cameras
+  require_file "$CATALOG"
+  require_file "$RELATION"
+  while IFS='|' read -r condition cameras; do
+    [[ $condition == "$requested" ]] || continue
+    found=1
+    echo "=== run: $condition ($cameras) ==="
+    export PRECISION_MVGOTRACK_CAMERA_IDS=$cameras
+    "$PY" "$SCRIPT_DIR/run_81_trial_campaign.py" resume \
+      --campaign-root "$EXPERIMENT_ROOT/$condition" \
+      "${common_args[@]}"
+    break
+  done < <(conditions)
+  (( found == 1 )) || {
+    echo "unknown view-ablation condition: $requested" >&2
+    return 2
+  }
+}
+
 common_args=(
   --system-profile "$SYSTEM_PROFILE"
   --endpoint-catalog "$CATALOG"
@@ -146,15 +168,13 @@ case "$ACTION" in
     ;;
   run)
     prepare
-    require_file "$CATALOG"
-    require_file "$RELATION"
     while IFS='|' read -r condition cameras; do
-      echo "=== run: $condition ($cameras) ==="
-      export PRECISION_MVGOTRACK_CAMERA_IDS=$cameras
-      "$PY" "$SCRIPT_DIR/run_81_trial_campaign.py" resume \
-        --campaign-root "$EXPERIMENT_ROOT/$condition" \
-        "${common_args[@]}"
+      run_condition "$condition"
     done < <(conditions)
+    ;;
+  run-condition)
+    prepare
+    run_condition "${2:?usage: $0 run-condition CONDITION}"
     ;;
   unattended)
     wait_for_source_campaign
@@ -173,7 +193,7 @@ case "$ACTION" in
     done < <(conditions)
     ;;
   *)
-    echo "usage: $0 {deploy|prepare|check|run|unattended|status}" >&2
+    echo "usage: $0 {deploy|prepare|check|run|run-condition|unattended|status}" >&2
     exit 2
     ;;
 esac

@@ -9,7 +9,8 @@ import cv2
 import numpy as np
 from yourdfpy import URDF
 from probe_robot_feedback_only import read_arm_feedback
-from precision_insertion.assets import AssetPaths
+from precision_insertion.assets import selected_robot_urdf
+from precision_insertion.camera_stream import open_autodex_camera_stream
 from precision_insertion.end_effector import robotiq_q_from_position
 from precision_insertion.live_capture import collect_board_snapshot
 from precision_insertion.robotiq_remote import RobotiqRemote
@@ -32,14 +33,19 @@ def main() -> int:
         gripper.end()
     q = np.r_[np.asarray(arm["last"]["qpos"], dtype=np.float64),
               robotiq_q_from_position(hand["position"])]
-    with open_session_cameras(launch) as cameras:
-        snapshot = collect_board_snapshot(
-            snapshot_orchestrator=cameras.snapshot_orchestrator,
-            calibrated_camera_ids=launch.camera_ids,
-            acquisition_metadata_for_request=cameras.acquisition_metadata_for_request,
-            timeout_s=launch.board_timeout_s, verify_pixels=False)
-    paths = AssetPaths(launch.shared_root, launch.mode)
-    robot = URDF.load(str(paths.robot_urdf), build_scene_graph=True, load_meshes=True)
+    with open_autodex_camera_stream(
+            launch.pc_list, capture_ips=launch.capture_ips,
+            name=f"precision_current_overlay_{time.time_ns()}",
+            acquisition_mode=launch.camera_acquisition_mode):
+        with open_session_cameras(launch) as cameras:
+            snapshot = collect_board_snapshot(
+                snapshot_orchestrator=cameras.snapshot_orchestrator,
+                calibrated_camera_ids=launch.camera_ids,
+                acquisition_metadata_for_request=(
+                    cameras.acquisition_metadata_for_request),
+                timeout_s=launch.board_timeout_s, verify_pixels=False)
+    robot_path = selected_robot_urdf().resolve()
+    robot = URDF.load(str(robot_path), build_scene_graph=True, load_meshes=True)
     joints = [joint.name for joint in robot.actuated_joints]
     if len(joints) != len(q):
         raise RuntimeError(f"URDF has {len(joints)} joints; feedback has {len(q)}")
@@ -87,7 +93,7 @@ def main() -> int:
         "schema": "current_fr3_robotiq_fk_overlay_v1",
         "scope": "read_only_current_fk_projection_no_motion",
         "captured_at_s": time.time(), "request_id": snapshot.request_id,
-        "robot_urdf": str(paths.robot_urdf), "joint_names": joints,
+        "robot_urdf": str(robot_path), "joint_names": joints,
         "q_measured": q.tolist(), "robotiq_position": int(hand["position"]),
         "camera_ids": renderer.serials, "launch_config": str(args.launch.resolve()),
         "output_grid": str(grid_path),

@@ -45,6 +45,7 @@ FILES = (
     "demo/precision-insertion/precision_insertion/sam3_batch.py",
     "demo/precision-insertion/precision_insertion/frame_provenance.py",
     "demo/precision-insertion/precision_insertion/project_layout.py",
+    "demo/precision-insertion/precision_insertion/remote_camera_reader.py",
 )
 PORTS = {"camera": 5480, "snapshot": 6894, "precision": 16893}
 READY_PORTS = frozenset((5480, 5481, 5482, 5009, 6894, 15006, 15007, 16893))

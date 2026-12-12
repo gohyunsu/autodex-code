@@ -104,6 +104,38 @@ def test_socket_frame_translation_uses_xyz_and_one_shared_step_cap():
     assert aligned["axis_increment_socket_m"] == 0.
 
 
+def test_socket_frame_translation_separates_lateral_and_axis_tolerances():
+    alignment = {
+        "status": "diagnostic_metric_xy_correction",
+        "inlier_cameras": ["cam1", "cam2"],
+        "xy_source": "mvgotrack_relative_6d_pose",
+        "xy_correction_socket_m": [.0003, -.0002],
+        "translation_correction_socket_m": [.0003, -.0002, .0012],
+    }
+    aligned = choose_socket_frame_translation_move(
+        alignment, tolerance_m=.0005, axis_tolerance_m=.0015,
+        max_step_m=.003, include_axis=True)
+    assert aligned["status"] == "aligned"
+
+    axis_only = choose_socket_frame_translation_move(
+        {**alignment, "translation_correction_socket_m":
+         [.0003, -.0002, .002]},
+        tolerance_m=.0005, axis_tolerance_m=.0015,
+        max_step_m=.003, include_axis=True)
+    assert axis_only["status"] == "shift"
+    np.testing.assert_allclose(axis_only["increment_socket_m"], [0., 0.])
+    assert axis_only["axis_increment_socket_m"] == pytest.approx(.002)
+
+    lateral_only = choose_socket_frame_translation_move(
+        {**alignment, "xy_correction_socket_m": [.0008, 0.],
+         "translation_correction_socket_m": [.0008, 0., .001]},
+        tolerance_m=.0005, axis_tolerance_m=.0015,
+        max_step_m=.003, include_axis=True)
+    assert lateral_only["status"] == "shift"
+    np.testing.assert_allclose(lateral_only["increment_socket_m"], [.0008, 0.])
+    assert lateral_only["axis_increment_socket_m"] == 0.
+
+
 def test_tilted_socket_maps_xyz_correction_through_full_socket_rotation():
     angle = np.deg2rad(35.)
     socket = np.eye(4)

@@ -93,6 +93,7 @@ class LiveTaskHandlers:
     mvgotrack: object | None = None
     online_socket_tracking: bool = False
     same_trial_xy_tolerance_m: float | None = None
+    same_trial_axis_translation_tolerance_m: float | None = None
     same_trial_max_step_m: float = .003
     same_trial_axial_fallback_depth_m: float = .010
     same_trial_axis_tolerance_rad: float | None = None
@@ -430,7 +431,9 @@ class LiveTaskHandlers:
                 observed["alignment"],
                 tolerance_m=self.same_trial_xy_tolerance_m,
                 max_step_m=self.same_trial_max_step_m,
-                include_axis=has_metric_xyz)
+                include_axis=has_metric_xyz,
+                axis_tolerance_m=(
+                    self.same_trial_axis_translation_tolerance_m))
             if return_unverified_planar:
                 origin_xy, origin_axis = unverified_planar_origin
                 choice = {
@@ -1067,7 +1070,8 @@ class LiveTaskHandlers:
             axis_tolerance_rad=axis_tolerance)
         xy = choose_socket_frame_translation_move(
             alignment, tolerance_m=self.same_trial_xy_tolerance_m,
-            max_step_m=self.same_trial_max_step_m, include_axis=True)
+            max_step_m=self.same_trial_max_step_m, include_axis=True,
+            axis_tolerance_m=self.same_trial_axis_translation_tolerance_m)
         axis = (choose_key_axis_move(
             alignment, tolerance_rad=self.same_trial_axis_tolerance_rad,
             max_step_rad=self.same_trial_max_tilt_step_rad)

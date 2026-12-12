@@ -132,7 +132,7 @@ class HeldXYPlanUnavailable(RuntimeError):
 
 def choose_socket_frame_translation_move(
     alignment: dict, *, tolerance_m: float, max_step_m: float = .010,
-    include_axis: bool = True,
+    include_axis: bool = True, axis_tolerance_m: float | None = None,
 ) -> dict:
     """Choose a bounded translation toward the socket-frame preinsert tip.
 
@@ -142,7 +142,10 @@ def choose_socket_frame_translation_move(
     happens in plan_and_execute_shift, so a tilted socket naturally produces
     a world-frame XYZ motion rather than a world-Z assumption.
     """
+    if axis_tolerance_m is None:
+        axis_tolerance_m = tolerance_m
     if not (math.isfinite(tolerance_m) and tolerance_m > 0 and
+            math.isfinite(axis_tolerance_m) and axis_tolerance_m > 0 and
             math.isfinite(max_step_m) and max_step_m > 0):
         raise ValueError("translation target and step must be positive metres")
     inliers = alignment.get("inlier_cameras")
@@ -177,7 +180,9 @@ def choose_socket_frame_translation_move(
     axis_error = abs(float(full[2]))
     error = float(np.linalg.norm(full))
     source = alignment.get("xy_source", "current_metric_multiview")
-    if error <= tolerance_m:
+    xy_aligned = xy_error <= tolerance_m
+    axis_aligned = not include_axis or axis_error <= axis_tolerance_m
+    if xy_aligned and axis_aligned:
         return {
             "status": "aligned",
             "xy_error_m": xy_error,
@@ -188,7 +193,13 @@ def choose_socket_frame_translation_move(
             "includes_axis": bool(include_axis),
             "source": source,
         }
-    step = full * min(1., max_step_m / error)
+    controlled = full.copy()
+    if xy_aligned:
+        controlled[:2] = 0.
+    if axis_aligned:
+        controlled[2] = 0.
+    controlled_error = float(np.linalg.norm(controlled))
+    step = controlled * min(1., max_step_m / controlled_error)
     return {
         "status": "shift",
         "xy_error_m": xy_error,
