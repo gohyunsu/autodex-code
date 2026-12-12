@@ -1,0 +1,24 @@
+{
+  "schema": "precision_insertion_fixed_top_down_grasp_v1",
+  "asset_id": "robotiq_2f85/precision_key_cylinder_r15_h80/seated_socket_top_down_v1",
+  "role": "seated_socket_extraction",
+  "end_effector": "robotiq_2f85",
+  "object_id": "precision_key_cylinder_r15_h80",
+  "tabletop_class": "end_down",
+  "approach_policy": "socket_axis_top_down",
+  "closing_axis_policy": "socket_tangent_with_symmetry_equivalent_yaw",
+  "symmetry_policy": "Dinf_ignore_axial_yaw_and_end_exchange",
+  "yaw_variant_count": 8,
+  "contact_above_key_center_m": 0.025507754168910483,
+  "palm_to_contact_center_m": 0.164922267984825,
+  "pregrasp_clearance_m": 0.08,
+  "pregrasp_q": [0.0],
+  "grasp_q": [0.53],
+  "withdrawal_policy": "negative_insertion_axis",
+  "nominal_withdrawal_m": 0.1,
+  "provenance": {
+    "source_relation": "table_1_000_physical_20261201.npz",
+    "source_relation_role": "physically_executed_robotiq_key_grasp",
+    "commissioned_on": "2026-12-11"
+  }
+}

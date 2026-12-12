@@ -14,10 +14,11 @@ if str(DEMO) not in sys.path:
 from precision_insertion.analytic_gripper import (  # noqa: E402
     ROBOTIQ_SIDE_DOWN_GRASP_ABOVE_CENTER_M,
     ROBOTIQ_SIDE_DOWN_GRASP_REAR_OFFSET_M,
-    ROBOTIQ_UPRIGHT_FACE_PAD_PALM_TO_KEY_CENTER_M,
     analytic_franka_gripper_grasp,
     analytic_franka_gripper_grasp_for_candidate,
     classify_cylinder_tabletop,
+    fixed_robotiq_cylinder_top_down_grasp,
+    load_fixed_top_down_grasp_asset,
 )
 
 
@@ -102,26 +103,72 @@ def test_upright_candidate_ids_sample_eight_symmetry_equivalent_sides():
                for grasp in grasps)
 
 
-def test_robotiq_face_pad_candidate_reuses_reachable_side_and_moves_distally():
+def test_robotiq_upright_asset_is_top_down_and_only_yaw_varies():
     key = _pose(np.eye(3))
     normal = np.asarray([0.0, 0.0, 1.0])
-    legacy = analytic_franka_gripper_grasp_for_candidate(
+    zero = analytic_franka_gripper_grasp_for_candidate(
+        key, table_normal_robot=normal,
+        identifier=("table", "0", "000"), end_effector="robotiq_2f85")
+    one = analytic_franka_gripper_grasp_for_candidate(
         key, table_normal_robot=normal,
         identifier=("table", "0", "001"), end_effector="robotiq_2f85")
-    face_pad = analytic_franka_gripper_grasp_for_candidate(
+    wrapped = analytic_franka_gripper_grasp_for_candidate(
         key, table_normal_robot=normal,
         identifier=("table", "0", "008"), end_effector="robotiq_2f85")
+    for grasp in (zero, one, wrapped):
+        np.testing.assert_allclose(grasp.T_robot_hand[:3, 2], -normal)
+        assert np.dot(grasp.T_robot_hand[:3, 0], normal) == pytest.approx(0.0)
+        np.testing.assert_allclose(grasp.grasp_q, [0.53])
     np.testing.assert_allclose(
-        face_pad.T_robot_hand[:3, :3], legacy.T_robot_hand[:3, :3])
-    np.testing.assert_allclose(face_pad.grasp_q, legacy.grasp_q)
-    distal_shift = (face_pad.T_robot_hand[:3, 3] -
-                    legacy.T_robot_hand[:3, 3])
-    np.testing.assert_allclose(
-        distal_shift, -0.020 * legacy.T_robot_hand[:3, 2], atol=1e-9)
-    assert np.linalg.norm(face_pad.T_key_hand[:2, 3]) == pytest.approx(
-        ROBOTIQ_UPRIGHT_FACE_PAD_PALM_TO_KEY_CENTER_M)
-    assert face_pad.T_key_hand[2, 3] == pytest.approx(0.055)
-    assert face_pad.T_key_hand_insertion_gauge[2, 3] == pytest.approx(0.025)
+        zero.T_robot_hand[:3, 3], one.T_robot_hand[:3, 3])
+    assert not np.allclose(
+        zero.T_robot_hand[:3, 0], one.T_robot_hand[:3, 0])
+    np.testing.assert_allclose(wrapped.T_robot_hand, zero.T_robot_hand)
+    asset_path, asset = load_fixed_top_down_grasp_asset(
+        "upright_tabletop_pickup")
+    assert asset_path.name == "upright_tabletop_top_down_v1.json"
+    assert asset["role"] == "upright_tabletop_pickup"
+
+
+def test_fixed_top_down_assets_ignore_axial_gauge_and_end_exchange():
+    normal = np.asarray([0.0, 0.0, 1.0])
+    key_a = _pose(np.eye(3))
+    axial_yaw = np.eye(4)
+    axial_yaw[:3, :3] = np.asarray([
+        [0.0, -1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ])
+    key_yaw = key_a @ axial_yaw
+    key_flip = _pose(np.diag([1.0, -1.0, -1.0]))
+    key_flip[:3, 3] = key_a[:3, 3] + 0.080 * normal
+
+    results = [
+        fixed_robotiq_cylinder_top_down_grasp(
+            key,
+            outward_axis_robot=normal,
+            identifier=("table", "0", "003"),
+            role="upright_tabletop_pickup",
+        )
+        for key in (key_a, key_yaw, key_flip)
+    ]
+    for result in results:
+        np.testing.assert_allclose(result.T_robot_hand[:3, 2], -normal)
+        assert np.dot(result.T_robot_hand[:3, 0], normal) == pytest.approx(0.0)
+        np.testing.assert_allclose(result.T_robot_hand, results[0].T_robot_hand)
+
+    extraction_path, extraction_asset = load_fixed_top_down_grasp_asset(
+        "seated_socket_extraction")
+    assert extraction_path.name == "seated_socket_top_down_v1.json"
+    extraction = fixed_robotiq_cylinder_top_down_grasp(
+        key_a,
+        outward_axis_robot=normal,
+        identifier=("table", "0", "003"),
+        role="seated_socket_extraction",
+    )
+    np.testing.assert_allclose(extraction.T_robot_hand[:3, 2], -normal)
+    assert np.dot(extraction.T_robot_hand[:3, 0], normal) == pytest.approx(0.0)
+    assert extraction_asset["withdrawal_policy"] == "negative_insertion_axis"
 
 
 def test_face_pad_candidate_is_not_available_for_stock_franka_gripper():
@@ -132,7 +179,7 @@ def test_face_pad_candidate_is_not_available_for_stock_franka_gripper():
             end_effector="franka_gripper")
 
 
-def test_saved_repeat_relation_adapts_upright_key_to_top_down_pad(
+def test_fixed_upright_asset_cannot_be_overridden_by_environment_relation(
         tmp_path, monkeypatch):
     relation = tmp_path / "physical_relation.npz"
     key_hand = np.eye(4)
@@ -155,10 +202,10 @@ def test_saved_repeat_relation_adapts_upright_key_to_top_down_pad(
     assert result.tabletop_class == "end_down"
     np.testing.assert_allclose(result.T_robot_hand[:3, 2], [0.0, 0.0, -1.0])
     np.testing.assert_allclose(result.T_robot_hand[:3, 0], [1.0, 0.0, 0.0])
-    assert result.T_robot_hand[2, 3] == pytest.approx(0.095)
-    assert result.T_robot_pregrasp[2, 3] == pytest.approx(0.195)
+    assert result.T_robot_hand[2, 3] == pytest.approx(0.23043002215373548)
+    assert result.T_robot_pregrasp[2, 3] == pytest.approx(0.3104300221537355)
     np.testing.assert_allclose(result.pregrasp_q, [0.0])
-    np.testing.assert_allclose(result.grasp_q, [0.48])
+    np.testing.assert_allclose(result.grasp_q, [0.53])
     np.testing.assert_allclose(key @ result.T_key_hand, result.T_robot_hand)
 
 
@@ -222,6 +269,29 @@ def test_side_down_candidate_ids_are_top_down_wrist_flips():
     assert np.allclose(a.T_robot_hand[:3, 2], b.T_robot_hand[:3, 2])
     assert np.allclose(a.T_robot_hand[:3, 0], -b.T_robot_hand[:3, 0])
     assert np.allclose(a.T_robot_hand[:3, 1], -b.T_robot_hand[:3, 1])
+
+def test_side_down_recovery_can_grasp_either_symmetric_end(monkeypatch):
+    monkeypatch.delenv("PRECISION_ANALYTIC_GRASP_RELATION", raising=False)
+    rotation = np.asarray([[0.0, 0.0, 1.0],
+                           [1.0, 0.0, 0.0],
+                           [0.0, 1.0, 0.0]])
+    key = _pose(rotation)
+    normal = np.asarray([0.0, 0.0, 1.0])
+    positive = analytic_franka_gripper_grasp_for_candidate(
+        key, table_normal_robot=normal,
+        identifier=("table", "1", "000"), end_effector="robotiq_2f85",
+        side_down_grasp_end_sign=1)
+    negative = analytic_franka_gripper_grasp_for_candidate(
+        key, table_normal_robot=normal,
+        identifier=("table", "1", "000"), end_effector="robotiq_2f85",
+        side_down_grasp_end_sign=-1)
+
+    np.testing.assert_allclose(
+        positive.T_robot_hand[:3, :3], negative.T_robot_hand[:3, :3])
+    displacement = positive.T_robot_hand[:3, 3] - negative.T_robot_hand[:3, 3]
+    np.testing.assert_allclose(displacement, [-0.050, 0.0, 0.0])
+    np.testing.assert_allclose(positive.grasp_q, negative.grasp_q)
+
 
 
 def test_candidate_identifier_must_match_measured_tabletop_class():

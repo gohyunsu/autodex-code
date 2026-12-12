@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Add the upright Robotiq fingertip-face candidate as table/0/008.
+"""Export the fixed upright Robotiq top-down asset as table/0/008.
 
-This is deliberately additive. Historical candidates 000--007 and their
-physical evidence remain byte-identical. Candidate 008 reuses candidate
-001's 45-degree radial approach and shifts the cylinder centre 20 mm away
-from the palm so force closing acts on the opposed flat fingertip pads.
+Candidate 008 is retained only as a shared-data compatibility identifier.
+Runtime geometry comes from the repository-owned top-down grasp asset, and
+008 wraps to its symmetry-equivalent yaw 000. It is never a side approach.
 """
 
 from __future__ import annotations
@@ -17,20 +16,22 @@ from pathlib import Path
 import numpy as np
 
 from precision_insertion.analytic_gripper import (
-    ROBOTIQ_PALM_TO_KEY_CENTER_M,
-    ROBOTIQ_UPRIGHT_FACE_PAD_APPROACH_VARIANT,
-    ROBOTIQ_UPRIGHT_FACE_PAD_PALM_TO_KEY_CENTER_M,
-    ROBOTIQ_UPRIGHT_FACE_PAD_VARIANT,
     analytic_franka_gripper_grasp_for_candidate,
+    load_fixed_top_down_grasp_asset,
 )
 from precision_insertion.config import select_mode
 from precision_insertion.end_effector import end_effector_spec
 from precision_insertion.geometry import validate_se3
 
+COMPATIBILITY_VARIANT = 8
+
+
 
 def _json_bytes(value: dict) -> bytes:
     return (json.dumps(value, indent=2, sort_keys=True, allow_nan=False) +
             "\n").encode("utf-8")
+
+
 
 
 def _write_exact(path: Path, payload: bytes) -> None:
@@ -64,13 +65,15 @@ def build(shared_root: Path) -> dict:
                 "processed_data" / "info" / "tabletop" / "000.npy")
     key_pose = validate_se3(np.load(tabletop, allow_pickle=False),
                             name="upright tabletop pose")
-    identifier = ("table", "0", f"{ROBOTIQ_UPRIGHT_FACE_PAD_VARIANT:03d}")
+    asset_path, asset = load_fixed_top_down_grasp_asset(
+        "upright_tabletop_pickup")
+    identifier = ("table", "0", f"{COMPATIBILITY_VARIANT:03d}")
     grasp = analytic_franka_gripper_grasp_for_candidate(
         key_pose, table_normal_robot=np.asarray([0.0, 0.0, 1.0]),
         identifier=identifier, end_effector=spec.name)
     candidate = (root / "AutoDex" / "candidates" / spec.asset_namespace /
                  "v8" / mode.key_object / "table" / "0" /
-                 f"{ROBOTIQ_UPRIGHT_FACE_PAD_VARIANT:03d}")
+                 f"{COMPATIBILITY_VARIANT:03d}")
     _save_npy_exact(candidate / "wrist_se3.npy",
                     grasp.T_key_hand.astype(np.float64))
     _save_npy_exact(candidate / "pregrasp_pose.npy",
@@ -78,27 +81,25 @@ def build(shared_root: Path) -> dict:
     _save_npy_exact(candidate / "grasp_pose.npy",
                     grasp.grasp_q.astype(np.float64))
     contract = {
-        "schema": "precision_insertion_parallel_gripper_analytic_grasp_v2",
+        "schema": "precision_insertion_fixed_top_down_grasp_export_v3",
         "key_object": mode.key_object,
         "gripper": spec.name,
         "end_effector": spec.name,
         "tabletop_pose_stem": "000",
         "tabletop_class": grasp.tabletop_class,
-        "variant_index": ROBOTIQ_UPRIGHT_FACE_PAD_VARIANT,
-        "variant_count": 9,
-        "construction": "measured_6d_pose_deterministic_parallel_jaw",
-        "grasp_profile": "upright_opposed_fingertip_pad_faces",
-        "approach_variant_equivalent": (
-            ROBOTIQ_UPRIGHT_FACE_PAD_APPROACH_VARIANT),
-        "palm_to_key_center_m": (
-            ROBOTIQ_UPRIGHT_FACE_PAD_PALM_TO_KEY_CENTER_M),
-        "legacy_palm_to_key_center_m": ROBOTIQ_PALM_TO_KEY_CENTER_M,
-        "distal_shift_m": (ROBOTIQ_UPRIGHT_FACE_PAD_PALM_TO_KEY_CENTER_M -
-                           ROBOTIQ_PALM_TO_KEY_CENTER_M),
-        "contact_contract": "opposed_flat_fingertip_pad_faces_only",
+        "variant_index": COMPATIBILITY_VARIANT,
+        "symmetry_equivalent_variant": 0,
+        "variant_count": asset["yaw_variant_count"],
+        "construction": "repository_fixed_top_down_grasp_asset",
+        "grasp_profile": "upright_top_down_opposed_fingertip_pad_faces",
+        "fixed_grasp_asset_id": asset["asset_id"],
+        "fixed_grasp_asset_path": str(asset_path),
+        "contact_above_key_center_m": asset["contact_above_key_center_m"],
+        "palm_to_contact_center_m": asset["palm_to_contact_center_m"],
+        "contact_contract": "closing_axis_perpendicular_to_key_axis",
         "runtime_contract": (
-            "candidate ID reconstructs the distal face-pad grasp from the "
-            "fresh measured T_robot_key"),
+            "candidate ID instantiates the fixed top-down asset from the "
+            "fresh measured T_robot_key and support axis"),
         "symmetry": {
             "axial_roll": "continuous_equivalence",
             "end_exchange": "equivalent",
@@ -109,7 +110,7 @@ def build(shared_root: Path) -> dict:
     }
     _write_exact(candidate / "analytic_grasp.json", _json_bytes(contract))
     return {
-        "schema": "precision_insertion_robotiq_face_pad_candidate_v1",
+        "schema": "precision_insertion_fixed_top_down_candidate_export_v1",
         "candidate_id": "/".join(identifier),
         "candidate_dir": str(candidate),
         "contract": contract,

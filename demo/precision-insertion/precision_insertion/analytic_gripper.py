@@ -13,6 +13,7 @@ collision, approach and lift before execution.
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +52,10 @@ ROBOTIQ_SIDE_DOWN_GRASP_REAR_OFFSET_M = 0.025
 UPRIGHT_GRASP_ABOVE_CENTER_M = 0.015
 UPRIGHT_APPROACH_VARIANTS = 8
 SIDE_DOWN_WRIST_VARIANTS = 2
+_FIXED_TOP_DOWN_ASSET_FILES = {
+    "upright_tabletop_pickup": "upright_tabletop_top_down_v1.json",
+    "seated_socket_extraction": "seated_socket_top_down_v1.json",
+}
 
 
 def _unit(value, *, name: str) -> np.ndarray:
@@ -99,6 +104,123 @@ class AnalyticGripperGrasp:
         )
 
 
+def fixed_top_down_grasp_asset_path(role: str) -> Path:
+    """Return the repository-owned Robotiq grasp asset for ``role``."""
+    try:
+        filename = _FIXED_TOP_DOWN_ASSET_FILES[str(role)]
+    except KeyError as error:
+        raise ValueError(f"unknown fixed top-down grasp role: {role}") from error
+    return (
+        Path(__file__).resolve().parents[1] /
+        "assets" / "grasp_relations" / "robotiq_2f85" /
+        "precision_key_cylinder_r15_h80" / filename
+    )
+
+
+def load_fixed_top_down_grasp_asset(role: str) -> tuple[Path, dict]:
+    """Load and validate one immutable top-down grasp contract."""
+    path = fixed_top_down_grasp_asset_path(role)
+    value = json.loads(path.read_text(encoding="utf-8"))
+    expected = {
+        "schema": "precision_insertion_fixed_top_down_grasp_v1",
+        "role": role,
+        "end_effector": "robotiq_2f85",
+        "object_id": "precision_key_cylinder_r15_h80",
+        "tabletop_class": "end_down",
+        "symmetry_policy": "Dinf_ignore_axial_yaw_and_end_exchange",
+    }
+    for key, expected_value in expected.items():
+        if value.get(key) != expected_value:
+            raise ValueError(
+                f"fixed top-down grasp asset has invalid {key}: {path}")
+    for key in (
+            "yaw_variant_count", "contact_above_key_center_m",
+            "palm_to_contact_center_m", "pregrasp_clearance_m"):
+        if not np.isfinite(value.get(key, np.nan)) or value[key] <= 0:
+            raise ValueError(f"fixed top-down grasp asset has invalid {key}")
+    for key in ("pregrasp_q", "grasp_q"):
+        q = np.asarray(value.get(key), dtype=np.float64)
+        if q.shape != (1,) or not np.isfinite(q).all():
+            raise ValueError(f"fixed top-down grasp asset has invalid {key}")
+    return path, value
+
+
+def fixed_robotiq_cylinder_top_down_grasp(
+    T_robot_key: np.ndarray,
+    *,
+    outward_axis_robot: np.ndarray,
+    identifier: tuple[str, str, str],
+    role: str,
+) -> AnalyticGripperGrasp:
+    """Instantiate a fixed top-down grasp without an environment contract.
+
+    ``outward_axis_robot`` points away from the support: table normal for an
+    upright tabletop key and the socket's outward axis for a seated key.  The
+    hand approaches along the opposite direction. Robotiq local x is the jaw
+    closing axis, so it is constructed in the tangent plane and is therefore
+    always perpendicular to the cylindrical key's long axis. D-infinity
+    axial yaw and end exchange never change this physical relationship.
+    """
+    if (not isinstance(identifier, tuple) or len(identifier) != 3 or
+            identifier[0] != "table" or not identifier[1].isdigit() or
+            not identifier[2].isdigit()):
+        raise ValueError("fixed top-down grasp needs table/scene/grasp ID")
+    if int(identifier[1]) != 0:
+        raise ValueError("fixed top-down grasp needs an upright key scene")
+
+    asset_path, asset = load_fixed_top_down_grasp_asset(role)
+    key = validate_se3(T_robot_key, name="measured T_robot_key")
+    outward = _unit(outward_axis_robot, name="support/socket outward axis")
+    if classify_cylinder_tabletop(
+            key, table_normal_robot=outward) != "end_down":
+        raise ValueError(
+            f"{asset_path.name} requires a key aligned with its support axis")
+
+    reference = np.asarray([1.0, 0.0, 0.0], dtype=np.float64)
+    reference -= outward * float(np.dot(reference, outward))
+    if np.linalg.norm(reference) <= 1e-8:
+        reference = np.asarray([0.0, 1.0, 0.0], dtype=np.float64)
+        reference -= outward * float(np.dot(reference, outward))
+    reference = _unit(reference, name="fixed top-down tangent reference")
+    variants = int(asset["yaw_variant_count"])
+    variant = int(identifier[2]) % variants
+    angle = 2.0 * np.pi * variant / variants
+    closing = _unit(
+        np.cos(angle) * reference +
+        np.sin(angle) * np.cross(outward, reference),
+        name="fixed top-down Robotiq closing axis")
+    tool_z = -outward
+    tool_y = _unit(np.cross(tool_z, closing), name="fixed top-down tool y")
+
+    observed_axis = _unit(
+        key[:3, :3] @ KEY_AXIS_LOCAL, name="upright key axis")
+    key_center = key[:3, :3] @ KEY_CENTER_LOCAL_M + key[:3, 3]
+    contact_center = (
+        key_center + outward * float(asset["contact_above_key_center_m"]))
+    hand = np.eye(4, dtype=np.float64)
+    hand[:3, :3] = np.column_stack((closing, tool_y, tool_z))
+    hand[:3, 3] = (
+        contact_center - tool_z * float(asset["palm_to_contact_center_m"]))
+    pregrasp = hand.copy()
+    pregrasp[:3, 3] -= tool_z * float(asset["pregrasp_clearance_m"])
+
+    canonical_key = (
+        key if float(np.dot(observed_axis, -outward)) >= 0.0
+        else key @ KEY_END_EXCHANGE)
+    return AnalyticGripperGrasp(
+        tabletop_class="end_down",
+        T_robot_hand=validate_se3(hand, name="fixed top-down hand pose"),
+        T_robot_pregrasp=validate_se3(
+            pregrasp, name="fixed top-down pregrasp pose"),
+        T_key_hand=np.linalg.inv(key) @ hand,
+        T_key_hand_insertion_gauge=np.linalg.inv(canonical_key) @ hand,
+        key_axis_robot=observed_axis,
+        table_normal_robot=outward,
+        pregrasp_q=np.asarray(asset["pregrasp_q"], dtype=np.float64),
+        grasp_q=np.asarray(asset["grasp_q"], dtype=np.float64),
+    )
+
+
 def _grasp_from_saved_key_relation(
     T_robot_key: np.ndarray,
     *,
@@ -106,6 +228,7 @@ def _grasp_from_saved_key_relation(
     relation_path: Path,
     identifier: tuple[str, str, str],
     end_effector: str,
+    side_down_grasp_end_sign: int = 1,
 ) -> AnalyticGripperGrasp:
     """Apply one physically verified key-to-gripper relation to a new pose."""
     if end_effector != "robotiq_2f85":
@@ -148,6 +271,7 @@ def _grasp_from_saved_key_relation(
             table_normal_robot=normal,
             pregrasp_clearance_m=clearance,
             axis_sign=(1 if variant == 0 else -1),
+            side_down_grasp_end_sign=side_down_grasp_end_sign,
             end_effector=end_effector,
         )
         return AnalyticGripperGrasp(
@@ -327,6 +451,7 @@ def analytic_franka_gripper_grasp(
     upright_grasp_above_center_m: float = UPRIGHT_GRASP_ABOVE_CENTER_M,
     approach_azimuth_rad: float = 0.0,
     axis_sign: int = 1,
+    side_down_grasp_end_sign: int = 1,
     end_effector: str = "franka_gripper",
 ) -> AnalyticGripperGrasp:
     """Construct one grasp for a lying or standing cylindrical key.
@@ -359,6 +484,9 @@ def analytic_franka_gripper_grasp(
         raise ValueError("approach azimuth must be finite")
     if type(axis_sign) is not int or axis_sign not in (-1, 1):
         raise ValueError("axis sign must be +1 or -1")
+    if (type(side_down_grasp_end_sign) is not int or
+            side_down_grasp_end_sign not in (-1, 1)):
+        raise ValueError("side-down grasp end sign must be +1 or -1")
 
     observed_axis = _unit(key[:3, :3] @ KEY_AXIS_LOCAL,
                           name="measured key axis")
@@ -379,7 +507,9 @@ def analytic_franka_gripper_grasp(
         grasp_center = key_center
         if end_effector == "robotiq_2f85":
             grasp_center = (
-                grasp_center - axis * ROBOTIQ_SIDE_DOWN_GRASP_REAR_OFFSET_M)
+                grasp_center -
+                float(side_down_grasp_end_sign) * axis *
+                ROBOTIQ_SIDE_DOWN_GRASP_REAR_OFFSET_M)
     else:
         hand_x = (observed_axis if float(np.dot(observed_axis, normal)) >= 0.0
                   else -observed_axis)
@@ -475,22 +605,37 @@ def analytic_franka_gripper_grasp_for_candidate(
     robot_base_position_robot: np.ndarray = np.zeros(3),
     end_effector: str = "franka_gripper",
     upright_grasp_above_center_m: float = UPRIGHT_GRASP_ABOVE_CENTER_M,
+    side_down_grasp_end_sign: int = 1,
 ) -> AnalyticGripperGrasp:
     """Reconstruct one catalogued symmetry-equivalent analytic grasp.
 
-    Scene ``0`` is the upright/end-down tabletop class. Variants 0--7 are the
-    original eight radial approaches. Variant 8 is an additive Robotiq-only
-    fingertip-face profile: it reuses variant 1's known reachable approach,
-    but shifts the key centre 20 mm distally so the flat fingertip pads, not
-    the inner linkage, oppose the cylinder. Scene ``1`` is the side-down class
-    and uses the two wrist orientations related by a 180-degree flip about
-    the top-down approach. The mapping is deterministic and shared by asset
-    generation, live planning and failed-attempt restoration.
+    For Robotiq, every scene-0 upright candidate is instantiated from the
+    repository-owned ``upright_tabletop_top_down`` asset. The numeric variant
+    selects only a D-infinity-equivalent tangent yaw; it can never switch the
+    approach to a side grasp. This path intentionally does not depend on the
+    old ``PRECISION_ANALYTIC_GRASP_RELATION`` environment variable. Scene 1
+    keeps the verified top-down lying-key relation. Stock Franka-gripper
+    behavior is unchanged.
     """
     if (not isinstance(identifier, tuple) or len(identifier) != 3 or
             identifier[0] != "table" or
             not identifier[1].isdigit() or not identifier[2].isdigit()):
         raise ValueError("analytic gripper candidate needs table/scene/grasp ID")
+    scene_id = int(identifier[1])
+    variant = int(identifier[2])
+    grasp_class = classify_cylinder_tabletop(
+        T_robot_key, table_normal_robot=table_normal_robot)
+    expected_scene = {"end_down": 0, "side_down": 1}[grasp_class]
+    if scene_id != expected_scene:
+        raise ValueError("analytic gripper candidate differs from tabletop class")
+    if grasp_class == "end_down" and end_effector == "robotiq_2f85":
+        return fixed_robotiq_cylinder_top_down_grasp(
+            T_robot_key,
+            outward_axis_robot=table_normal_robot,
+            identifier=identifier,
+            role="upright_tabletop_pickup",
+        )
+
     saved_relation = os.environ.get(
         "PRECISION_ANALYTIC_GRASP_RELATION", "").strip()
     if saved_relation:
@@ -500,27 +645,9 @@ def analytic_franka_gripper_grasp_for_candidate(
             relation_path=Path(saved_relation),
             identifier=identifier,
             end_effector=end_effector,
+            side_down_grasp_end_sign=side_down_grasp_end_sign,
         )
-    scene_id = int(identifier[1])
-    variant = int(identifier[2])
-    grasp_class = classify_cylinder_tabletop(
-        T_robot_key, table_normal_robot=table_normal_robot)
-    expected_scene = {"end_down": 0, "side_down": 1}[grasp_class]
-    if scene_id != expected_scene:
-        raise ValueError("analytic gripper candidate differs from tabletop class")
     if grasp_class == "end_down":
-        if (end_effector == "robotiq_2f85" and
-                variant == ROBOTIQ_UPRIGHT_FACE_PAD_VARIANT):
-            return analytic_franka_gripper_grasp(
-                T_robot_key, table_normal_robot=table_normal_robot,
-                robot_base_position_robot=robot_base_position_robot,
-                approach_azimuth_rad=(
-                    2.0 * np.pi * ROBOTIQ_UPRIGHT_FACE_PAD_APPROACH_VARIANT /
-                    UPRIGHT_APPROACH_VARIANTS),
-                palm_to_key_center_m=(
-                    ROBOTIQ_UPRIGHT_FACE_PAD_PALM_TO_KEY_CENTER_M),
-                upright_grasp_above_center_m=upright_grasp_above_center_m,
-                end_effector=end_effector)
         if not 0 <= variant < UPRIGHT_APPROACH_VARIANTS:
             raise ValueError("upright gripper variant is outside the catalog")
         return analytic_franka_gripper_grasp(
@@ -536,4 +663,5 @@ def analytic_franka_gripper_grasp_for_candidate(
         T_robot_key, table_normal_robot=table_normal_robot,
         robot_base_position_robot=robot_base_position_robot,
         axis_sign=(1 if variant == 0 else -1),
+        side_down_grasp_end_sign=side_down_grasp_end_sign,
         end_effector=end_effector)
