@@ -144,16 +144,23 @@ def _robust_ray_center(rays):
         raise ValueError("no non-degenerate mask-centroid ray pair")
     _score, seed_pair, center = min(hypotheses, key=lambda item: item[0])
 
-    # Preserve N-1 mutually consistent views when one instance is swapped.
-    # The scale is derived from the observation itself, not a metric cutoff.
-    support_count = max(2, len(rays) - 1)
+    # Fit N-1 consensus rays equally so a pair cannot overfit otherwise
+    # consistent observations. The remaining view still participates with a
+    # soft Cauchy weight derived from the consensus residual scale.
+    seed_residuals = _ray_residuals(center, rays)
+    consensus = np.argsort(seed_residuals)[:len(rays) - 1]
+    consensus_rays = [rays[index] for index in consensus]
+    center = _solve_ray_center(consensus_rays)
+    residuals = _ray_residuals(center, rays)
+    scale = max(
+        float(np.median(residuals[consensus])), np.finfo(np.float64).eps)
     weights = np.ones(len(rays), dtype=np.float64)
-    for _ in range(3):
-        residuals = _ray_residuals(center, rays)
-        support = np.sort(residuals)[:support_count]
-        scale = max(float(np.median(support)), np.finfo(np.float64).eps)
-        weights = 1.0 / (1.0 + np.square(residuals / (2.0 * scale)))
-        center = _solve_ray_center(rays, weights)
+    consensus_set = set(int(index) for index in consensus)
+    for index in range(len(rays)):
+        if index not in consensus_set:
+            weights[index] = 1.0 / (
+                1.0 + np.square(residuals[index] / (2.0 * scale)))
+    center = _solve_ray_center(rays, weights)
     return center, weights, seed_pair
 
 
