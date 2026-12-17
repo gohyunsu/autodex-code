@@ -219,6 +219,8 @@ def collect_and_refine_rigid_object(
         per_view_iou={
             serial: float(score)
             for serial, score in refined.per_view_iou.items()},
-        source_capture_dir=Path(capture.capture_dir),
+        source_capture_dir=(
+            Path(capture_root).expanduser().resolve() /
+            f"{capture.capture_id}_request_{capture.request_id}"),
         evidence_dir=evidence_dir,
     )

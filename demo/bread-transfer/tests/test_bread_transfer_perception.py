@@ -63,5 +63,6 @@ def test_rigid_object_capture_switches_matching_foundpose_identity(
     assert out.object_name == "bread"
     assert out.pose_world.shape == (4, 4)
     np.testing.assert_allclose(out.pose_robot, out.pose_world)
+    assert out.source_capture_dir == tmp_path / "bread_000_request_7"
     assert refinement_calls[0]["perception_mode"] == "ignore_sil_loss"
     assert refinement_calls[0]["minimum_refined_iou"] == 0.5
