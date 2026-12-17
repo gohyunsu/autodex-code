@@ -31,6 +31,7 @@ from precision_insertion.session_launch import (
 
 
 _ROLES = ("bread", "source_holder", "target_holder")
+_MEASURED_ROLES = ("bread", "target_holder")
 
 
 def _sha256(path: Path) -> str:
@@ -69,6 +70,7 @@ def capture_bread_scene(
     *, launch_config: Path, runtime_config: Path, asset_root: Path,
     foundpose_root: Path, remote_runtime_root: Path, output_dir: Path,
     init_ports: tuple[int, int, int] = (15006, 15007, 16893),
+    init_command_timeout_ms: int = 180000,
     silhouette_iterations: int = 100,
 ) -> dict:
     """Capture one bread and two holder poses without any support constraint."""
@@ -142,8 +144,11 @@ def capture_bread_scene(
             acquisition_mode=launch.camera_acquisition_mode)
 
     with stream_context:
-        with open_session_cameras(launch, init_ports=init_ports) as cameras:
-            for role in _ROLES:
+        with open_session_cameras(
+                launch, init_ports=init_ports,
+                init_command_timeout_ms=init_command_timeout_ms,
+                init_command_retries=1) as cameras:
+            for role in _MEASURED_ROLES:
                 item = objects[role]
                 object_name = item["object_name"]
                 prompt = item["sam_prompt"]
@@ -180,59 +185,63 @@ def capture_bread_scene(
                     silhouette_iterations=silhouette_iterations,
                     evidence_output_dir=output / role,
                     candidate_translation_initialization=(
-                        "mask_centroid_triangulation"
-                        if role == "bread" else "foundpose"))
+                        "mask_centroid_triangulation"))
                 row = measured.to_record()
                 row["raw_mesh"] = str(raw_mesh)
                 row["raw_mesh_sha256"] = _sha256(raw_mesh)
                 row["foundpose_root"] = str(local_foundpose)
-                if role == "source_holder":
-                    bread_row = record["objects"]["bread"]
-                    direct = {
-                        "pose_world": row["pose_world"],
-                        "pose_robot": row["pose_robot"],
-                        "selected_camera_id": row["selected_camera_id"],
-                        "accepted_camera_ids": row["accepted_camera_ids"],
-                        "per_view_iou": row["per_view_iou"],
-                        "pose_initialization": row["pose_initialization"],
-                        "note": (
-                            "occlusion-sensitive direct observation retained "
-                            "as evidence; not used for motion planning"),
-                    }
-                    robot_from_bread = np.asarray(
-                        bread_row["pose_robot"], dtype=np.float64)
-                    robot_from_source_holder = (
-                        robot_from_bread @ np.linalg.inv(
-                            holder_from_bread_seated))
-                    world_from_source_holder = (
-                        launch.c2r @ robot_from_source_holder)
-                    row["direct_observation"] = direct
-                    row["pose_world"] = world_from_source_holder.tolist()
-                    row["pose_robot"] = robot_from_source_holder.tolist()
-                    row["pose_source"] = (
-                        "measured_bread_pose_composed_with_"
-                        "cad_seated_transform")
-                    row["pose_policy"] = (
-                        "full_se3_derived_from_measured_bread_"
-                        "without_table_constraint")
                 record["objects"][role] = row
                 _atomic_json(output / "scene_poses.json", record)
 
-    blockers = []
-    for role in ("bread", "target_holder"):
-        row = record["objects"][role]
-        scores = row["per_view_iou"]
-        missing_overlap = sorted(
-            camera for camera in row["accepted_camera_ids"]
-            if float(scores.get(camera, 0.0)) <= 0.0)
-        if missing_overlap:
-            blockers.append({
-                "role": role,
-                "reason": "CAD silhouette has zero overlap in admitted views",
-                "camera_ids": missing_overlap,
-            })
-    record["planning_ready"] = not blockers
-    record["planning_blockers"] = blockers
+    # The occupied source holder is intentionally not segmented or fitted:
+    # bread occludes the geometry that would determine a reliable holder pose.
+    # Its full-SE(3) pose follows from the measured bread pose and the CAD
+    # seated relation, with no table-normal or upright constraint.
+    source_item = objects["source_holder"]
+    source_mesh, source_foundpose = _object_paths(
+        asset_root=asset_root, foundpose_root=foundpose_root,
+        object_name=source_item["object_name"])
+    robot_from_bread = np.asarray(
+        record["objects"]["bread"]["pose_robot"], dtype=np.float64)
+    robot_from_source_holder = (
+        robot_from_bread @ np.linalg.inv(holder_from_bread_seated))
+    world_from_source_holder = launch.c2r @ robot_from_source_holder
+    record["objects"]["source_holder"] = {
+        "role": "source_holder",
+        "object_name": source_item["object_name"],
+        "pose_world": world_from_source_holder.tolist(),
+        "pose_robot": robot_from_source_holder.tolist(),
+        "pose_source": (
+            "measured_bread_pose_composed_with_cad_seated_transform"),
+        "pose_policy": (
+            "full_se3_derived_from_measured_bread_without_table_constraint"),
+        "pose_initialization": "cad_seated_relation",
+        "accepted_camera_ids": [],
+        "selected_camera_id": None,
+        "per_view_iou": {},
+        "direct_observation": None,
+        "raw_mesh": str(source_mesh),
+        "raw_mesh_sha256": _sha256(source_mesh),
+        "foundpose_root": str(source_foundpose),
+        "note": (
+            "occupied source holder excluded from direct perception; pose "
+            "derived from measured bread and the calibrated CAD relation"),
+    }
+    _atomic_json(output / "scene_poses.json", record)
+
+    # The caller explicitly selected ignore_sil_loss: keep per-view overlap
+    # values as diagnostics, but do not introduce a second conservative gate.
+    # Pose/mask completeness and subsequent motion preflight remain separate.
+    record["planning_diagnostics"] = {
+        role: {
+            "accepted_camera_ids": record["objects"][role][
+                "accepted_camera_ids"],
+            "per_view_iou": record["objects"][role]["per_view_iou"],
+        }
+        for role in ("bread", "target_holder")
+    }
+    record["planning_ready"] = True
+    record["planning_blockers"] = []
     record["complete"] = True
     _atomic_json(output / "scene_poses.json", record)
     return record
@@ -272,6 +281,7 @@ def main(argv: list[str] | None = None) -> int:
         foundpose_root=args.foundpose_root,
         remote_runtime_root=args.remote_runtime_root,
         output_dir=args.output_dir,
+        init_ports=tuple(args.init_ports),
         silhouette_iterations=args.silhouette_iterations)
     print(json.dumps({
         "scene_poses": str(

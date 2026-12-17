@@ -487,6 +487,8 @@ def register_profile_charuco_board(launch: SessionLaunch) -> None:
 def open_session_cameras(
     launch: SessionLaunch,
     *, init_ports: tuple[int, int, int] | None = None,
+    init_command_timeout_ms: int = 5000,
+    init_command_retries: int = 2,
 ) -> Iterator[OpenSessionCameras]:
     """Own AutoDex camera connections until the caller leaves the context.
 
@@ -505,6 +507,10 @@ def open_session_cameras(
             any(type(port) is not int or not 0 < port < 65536
                 for port in init_ports) or len(set(init_ports)) != 3):
         raise ValueError("init ports need three distinct TCP port numbers")
+    if type(init_command_timeout_ms) is not int or init_command_timeout_ms < 1:
+        raise ValueError("init command timeout must be a positive integer")
+    if type(init_command_retries) is not int or init_command_retries < 1:
+        raise ValueError("init command retries must be a positive integer")
     from autodex.perception.init_orchestrator import InitOrchestrator
     from autodex.perception.snapshot_orchestrator import SnapshotOrchestrator
 
@@ -552,7 +558,8 @@ def open_session_cameras(
             # wait for stock CommandSender's 60 s x 3 retry default.
             stock_init = InitOrchestrator(
                 list(launch.pc_list), list(init_ips),
-                command_timeout_ms=5000, command_retries=2, **init_kwargs)
+                command_timeout_ms=init_command_timeout_ms,
+                command_retries=init_command_retries, **init_kwargs)
         finally:
             sender_module.get_pc_ip = original_get_pc_ip
         stack.callback(stock_init.close)

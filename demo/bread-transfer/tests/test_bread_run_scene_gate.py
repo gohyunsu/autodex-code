@@ -37,3 +37,17 @@ def test_scene_gate_accepts_planning_ready_capture(tmp_path):
     path = tmp_path / "scene.json"
     path.write_text(json.dumps(_scene(True)))
     assert _module()._load_scene(path)["planning_ready"] is True
+
+
+def test_main_forwards_read_live_start(tmp_path, monkeypatch):
+    module = _module()
+    seen = {}
+    monkeypatch.setattr(module, "run_bread_transfer", lambda **kwargs: (
+        seen.update(kwargs) or {"status": "preflight_passed"}))
+    output = tmp_path / "out"
+    assert module.main([
+        "--scene-poses", str(tmp_path / "scene.json"),
+        "--output-dir", str(output),
+        "--read-live-start",
+    ]) == 0
+    assert seen["read_live_start"] is True

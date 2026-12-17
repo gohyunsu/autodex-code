@@ -3,8 +3,9 @@
 
 Planning is the default. Robot motion requires both --execute and the explicit
 MOVE_BREAD confirmation token. All trajectories are preflighted before the
-first command. The source extraction and target placement strokes follow the
-independently measured holder axes rather than robot/world Z.
+first command. The source extraction follows the CAD-derived source-holder
+axis, while placement follows the independently measured target-holder axis;
+neither stroke is tied to robot/world Z.
 """
 
 from __future__ import annotations
@@ -251,6 +252,7 @@ def main(argv: list[str] | None = None) -> int:
         start_q=(None if args.start_q is None else
                  np.asarray(args.start_q, dtype=np.float64)),
         execute=args.execute,
+        read_live_start=args.read_live_start,
         motion_confirmation=args.motion_confirmation,
         robot_config=args.robot_config)
     print(json.dumps({

@@ -74,8 +74,9 @@ def test_capture_directory_mapping_uses_machine_profile_roots(monkeypatch):
 
 def test_mask_only_init_skips_socket_foundpose_and_key_init_can_load(monkeypatch):
     daemon = adapter.PrecisionInitDaemon.__new__(adapter.PrecisionInitDaemon)
-    daemon.cmd_receiver = SimpleNamespace(event_info={
-        "init": {"obj_name": "socket", "skip_foundpose": True}})
+    daemon.cmd_receiver = SimpleNamespace(
+        event_info={"init": {"obj_name": "socket", "skip_foundpose": True}},
+        complete=lambda *_args: None)
     daemon.fp = None
     daemon.mode = "live"
     daemon.reader = object()
@@ -101,8 +102,9 @@ def test_mask_only_init_skips_socket_foundpose_and_key_init_can_load(monkeypatch
 
 def test_full_pose_init_replaces_same_object_mask_only_estimator(monkeypatch):
     daemon = adapter.PrecisionInitDaemon.__new__(adapter.PrecisionInitDaemon)
-    daemon.cmd_receiver = SimpleNamespace(event_info={
-        "init": {"obj_name": "key", "skip_foundpose": True}})
+    daemon.cmd_receiver = SimpleNamespace(
+        event_info={"init": {"obj_name": "key", "skip_foundpose": True}},
+        complete=lambda *_args: None)
     daemon.fp = None
     daemon.mode = "live"
     daemon.reader = object()
@@ -131,7 +133,8 @@ def test_capture4_maps_main_pc_asset_paths_without_changing_inference(monkeypatc
         "mesh_path": "/mnt/paradex2/hyunsu/precision_insertion/runtime/active_shared_data/object_processing/key/raw_mesh/key.obj",
         "assets_root": "/mnt/paradex2/hyunsu/precision_insertion/runtime/active_shared_data/AutoDex/foundpose_assets/key",
     }
-    daemon.cmd_receiver = SimpleNamespace(event_info={"init": info})
+    daemon.cmd_receiver = SimpleNamespace(
+        event_info={"init": info}, complete=lambda *_args: None)
     daemon.mode = "live"
     daemon.reader = object()
     daemon.fp = SimpleNamespace(obj_name="key")

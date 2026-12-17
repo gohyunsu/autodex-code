@@ -41,6 +41,9 @@ from precision_insertion.project_layout import (  # noqa: E402
 from precision_insertion.remote_camera_reader import (  # noqa: E402
     RemoteHttpCameraReader,
 )
+from synchronized_command_receiver import (  # noqa: E402
+    SynchronizedCommandReceiver,
+)
 
 
 _remote_camera_url = os.environ.get("PRECISION_REMOTE_CAMERA_STREAM_URL")
@@ -76,37 +79,38 @@ class PrecisionInitDaemon(InitDaemon):
     """Stock inference with a request-bound SHM frame provenance wrapper."""
 
     def __init__(self, port_mask: int, port_pose: int, port_cmd: int):
+        # InitDaemon resolves this module global while constructing its
+        # receiver. The replacement is process-local and never changes shared
+        # Capture4 source or already-running services.
+        stock_init_daemon.CommandReceiver = SynchronizedCommandReceiver
         super().__init__(port_mask, port_pose, port_cmd)
         install_init_provenance(self)
 
     def _do_init(self) -> None:
-        info = self.cmd_receiver.event_info.get("init", {}) or {}
-        capture_asset_root = os.environ.get("PRECISION_CAPTURE_ASSET_ROOT")
-        if capture_asset_root:
-            # The main PC may use either local or NAS-project paths. FoundPose
-            # on capture4 always consumes its own warm object cache by name.
-            obj_name = info["obj_name"]
-            cache = Path(capture_asset_root)
-            info["mesh_path"] = str(
-                cache / "object_processing" / obj_name / "raw_mesh" /
-                f"{obj_name}.obj")
-            info["assets_root"] = str(
-                cache / "AutoDex" / "foundpose_assets" / obj_name)
-        if info.get("skip_foundpose") is True:
-            # Stock initialization already skips a loaded object-specific
-            # estimator. A named no-op keeps its camera/undistortion setup
-            # unchanged without constructing unused socket FoundPose weights.
-            self.fp = _MaskOnlyEstimator(info["obj_name"])
-        elif isinstance(self.fp, _MaskOnlyEstimator):
-            # A previous mask-only request may have used this same object.
-            # Stock init reuses an estimator by obj_name, so clear the no-op
-            # before a full-pose request or FoundPose will never run.
-            self.fp = None
-        super()._do_init()
-        if self.mode != "live" or self.reader is None:
-            raise ValueError("precision FoundPose requires live camera mode")
-        if not isinstance(self.reader, RecordingReader):
-            self.reader = RecordingReader(self.reader, self)
+        try:
+            info = self.cmd_receiver.event_info.get("init", {}) or {}
+            capture_asset_root = os.environ.get("PRECISION_CAPTURE_ASSET_ROOT")
+            if capture_asset_root:
+                obj_name = info["obj_name"]
+                cache = Path(capture_asset_root)
+                info["mesh_path"] = str(
+                    cache / "object_processing" / obj_name / "raw_mesh" /
+                    f"{obj_name}.obj")
+                info["assets_root"] = str(
+                    cache / "AutoDex" / "foundpose_assets" / obj_name)
+            if info.get("skip_foundpose") is True:
+                self.fp = _MaskOnlyEstimator(info["obj_name"])
+            elif isinstance(self.fp, _MaskOnlyEstimator):
+                self.fp = None
+            super()._do_init()
+            if self.mode != "live" or self.reader is None:
+                raise ValueError("precision FoundPose requires live camera mode")
+            if not isinstance(self.reader, RecordingReader):
+                self.reader = RecordingReader(self.reader, self)
+        except Exception as exc:
+            self.cmd_receiver.complete("init", exc)
+            raise
+        self.cmd_receiver.complete("init")
 
     def _do_run(self) -> None:
         info = self.cmd_receiver.event_info.get("run", {}) or {}
@@ -164,6 +168,7 @@ class PrecisionInitDaemon(InitDaemon):
     def close(self) -> None:
         self._precision_frame_encoder.shutdown(wait=True)
         super().close()
+        self.cmd_receiver.end()
 
 
 def main(argv: list[str] | None = None) -> int:
