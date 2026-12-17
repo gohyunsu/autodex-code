@@ -32,7 +32,9 @@ def test_runtime_prompts_are_role_specific_object_only():
     config = json.loads(config_path.read_text())
     prompts = {role: row["sam_prompt"] for role, row in config["objects"].items()}
     assert len(set(prompts.values())) == 3
-    assert "excluding both plastic holders" in prompts["bread"]
-    assert "excluding the bread" in prompts["source_holder"]
-    assert "empty plastic support holder" in prompts["target_holder"]
+    assert prompts["bread"] == "slice of bread"
+    assert prompts["source_holder"] == (
+        "white plastic holder directly touching the bread slice")
+    assert prompts["target_holder"] == (
+        "empty white plastic holder not touching the bread slice")
     assert all("board" not in prompt.lower() for prompt in prompts.values())

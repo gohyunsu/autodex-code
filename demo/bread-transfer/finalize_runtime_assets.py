@@ -68,7 +68,7 @@ def build_runtime_status(asset_root: Path) -> dict:
     if not perception_assets_ready:
         remaining.append("finish missing FoundPose object representations")
     remaining.extend([
-        "capture and inspect live bread/source-holder/target-holder CAD overlays",
+        "resolve any live-scene SAM/FoundPose mismatch until planning_ready is true",
         "run full collision/IK/axis-motion plan-only preflight from live robot state",
         "physically validate the fixed top grasp and CAD-derived seated transform",
         "execute and observe one complete holder-to-holder transfer",

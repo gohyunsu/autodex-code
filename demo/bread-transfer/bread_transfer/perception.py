@@ -7,8 +7,9 @@ insertion. It deliberately has no tabletop, upright or support-plane branch.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+import json
 
 import cv2
 import numpy as np
@@ -36,6 +37,7 @@ class RigidObjectPose:
     per_view_iou: dict[str, float]
     source_capture_dir: Path
     evidence_dir: Path | None = None
+    pose_initialization: dict | None = None
 
     def to_record(self) -> dict:
         return {
@@ -53,9 +55,113 @@ class RigidObjectPose:
             "source_capture_dir": str(self.source_capture_dir),
             "evidence_dir": (None if self.evidence_dir is None else
                              str(self.evidence_dir)),
+            "pose_initialization": self.pose_initialization,
             "pose_policy": (
                 "full_se3_multiview_cad_no_table_normal_constraint"),
         }
+
+
+def _json_native(value):
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, dict):
+        return {str(key): _json_native(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_native(item) for item in value]
+    return value
+
+
+def _mesh_centroid(path: Path) -> np.ndarray:
+    import trimesh
+
+    loaded = trimesh.load(str(path), process=False)
+    if isinstance(loaded, trimesh.Scene):
+        meshes = [geometry for geometry in loaded.geometry.values()
+                  if isinstance(geometry, trimesh.Trimesh)]
+        if not meshes:
+            raise ValueError("raw mesh scene has no triangle geometry")
+        loaded = trimesh.util.concatenate(meshes)
+    centroid = np.asarray(loaded.centroid, dtype=np.float64)
+    if centroid.shape != (3,) or not np.all(np.isfinite(centroid)):
+        raise ValueError("raw mesh has no finite metric centroid")
+    return centroid
+
+
+def reanchor_candidates_from_mask_centroids(
+    *, capture, admission, intrinsics_undist: dict,
+    extrinsics_camera_world: dict, raw_mesh: Path,
+):
+    """Replace only candidate translations using multi-view mask rays.
+
+    FoundPose still supplies every rotation candidate.  The object silhouette
+    centroid is triangulated from the exact admitted masks and calibrated
+    camera rays, then converted to the mesh-origin translation for each
+    candidate rotation.  No table plane, upright axis, or support normal is
+    introduced.
+    """
+    accepted = tuple(item.camera_id for item in admission.observations)
+    rays = []
+    for serial in accepted:
+        mask = np.asarray(capture.masks[serial]["mask"], dtype=bool)
+        ys, xs = np.where(mask)
+        if not len(xs):
+            continue
+        pixel = np.asarray([xs.mean(), ys.mean(), 1.0], dtype=np.float64)
+        K = np.asarray(intrinsics_undist[serial], dtype=np.float64).reshape(3, 3)
+        camera_from_world = np.asarray(
+            extrinsics_camera_world[serial], dtype=np.float64).reshape(4, 4)
+        world_from_camera = np.linalg.inv(camera_from_world)
+        origin = world_from_camera[:3, 3]
+        direction = (world_from_camera[:3, :3] @ np.linalg.inv(K) @ pixel)
+        direction /= np.linalg.norm(direction)
+        rays.append((serial, origin, direction))
+    if len(rays) < 2:
+        raise ValueError("mask-centroid initialization needs at least two views")
+
+    A = np.zeros((3, 3), dtype=np.float64)
+    b = np.zeros(3, dtype=np.float64)
+    for _serial, origin, direction in rays:
+        projector = np.eye(3) - np.outer(direction, direction)
+        A += projector
+        b += projector @ origin
+    if np.linalg.matrix_rank(A) < 3:
+        raise ValueError("mask-centroid camera rays are degenerate")
+    center_world = np.linalg.solve(A, b)
+    ray_residuals = [float(np.linalg.norm(
+        np.cross(center_world - origin, direction)))
+        for _serial, origin, direction in rays]
+    centroid_local = _mesh_centroid(Path(raw_mesh))
+
+    corrected = dict(capture.poses)
+    corrected_count = 0
+    for serial in accepted:
+        payload = capture.poses.get(serial)
+        if not isinstance(payload, dict) or not payload.get("ok"):
+            continue
+        candidate = validate_se3(
+            payload["pose_world"], name=f"{serial} FoundPose candidate")
+        candidate[:3, 3] = (
+            center_world - candidate[:3, :3] @ centroid_local)
+        item = dict(payload)
+        item["pose_world"] = candidate
+        corrected[serial] = item
+        corrected_count += 1
+    if corrected_count < 1:
+        raise ValueError("no FoundPose rotation candidates to reanchor")
+    record = {
+        "method": "multiview_mask_centroid_translation",
+        "rotation_source": "per_view_foundpose",
+        "table_or_support_constraint": False,
+        "camera_ids": [serial for serial, _origin, _direction in rays],
+        "triangulated_silhouette_centroid_world_m": center_world.tolist(),
+        "mesh_centroid_local_m": centroid_local.tolist(),
+        "ray_residual_m": ray_residuals,
+        "ray_residual_rms_m": float(np.sqrt(np.mean(np.square(ray_residuals)))),
+        "corrected_candidate_count": corrected_count,
+    }
+    return replace(capture, poses=corrected), record
 
 
 def collect_and_refine_rigid_object(
@@ -84,6 +190,7 @@ def collect_and_refine_rigid_object(
     silhouette_iterations: int = 100,
     silhouette_loss_threshold: float = 0.003,
     evidence_output_dir: Path | None = None,
+    candidate_translation_initialization: str = "foundpose",
 ) -> RigidObjectPose:
     """Measure one named physical instance as an unconstrained full SE(3).
 
@@ -93,6 +200,9 @@ def collect_and_refine_rigid_object(
     """
     if role not in {"bread", "source_holder", "target_holder"}:
         raise ValueError("unknown bread-transfer object role")
+    if candidate_translation_initialization not in {
+            "foundpose", "mask_centroid_triangulation"}:
+        raise ValueError("unknown candidate translation initialization")
     mesh = Path(raw_mesh).expanduser().resolve()
     assets = Path(foundpose_assets_root).expanduser().resolve()
     daemon_mesh = (mesh if daemon_raw_mesh is None else
@@ -136,6 +246,29 @@ def collect_and_refine_rigid_object(
         acquisition_metadata_for_request=acquisition_metadata_for_request,
         timeout_s=timeout_s,
         image_write_timeout_s=image_write_timeout_s)
+    evidence_dir = None
+    if evidence_output_dir is not None:
+        evidence_dir = Path(evidence_output_dir).expanduser().resolve()
+        evidence_dir.mkdir(parents=True, exist_ok=False)
+        for serial, frame in capture.images_bgr.items():
+            mask = np.asarray(capture.masks[serial]["mask"], dtype=bool)
+            overlay = np.asarray(frame).copy()
+            overlay[mask] = np.clip(
+                0.55 * overlay[mask] + 0.45 * np.array([0, 255, 0]),
+                0, 255).astype(np.uint8)
+            if not cv2.imwrite(
+                    str(evidence_dir / f"{serial}_source.png"), frame):
+                raise OSError(f"could not save source frame for {serial}")
+            if not cv2.imwrite(
+                    str(evidence_dir / f"{serial}_mask.png"),
+                    mask.astype(np.uint8) * 255):
+                raise OSError(f"could not save mask for {serial}")
+            if not cv2.imwrite(
+                    str(evidence_dir / f"{serial}_sam_overlay.png"), overlay):
+                raise OSError(f"could not save SAM overlay for {serial}")
+        (evidence_dir / "raw_foundpose_candidates.json").write_text(
+            json.dumps(_json_native(capture.poses), indent=2, sort_keys=True,
+                       allow_nan=False) + "\n", encoding="utf-8")
     admission = admit_socket_capture(
         capture_id=capture.capture_id,
         masks=capture.masks,
@@ -144,8 +277,20 @@ def collect_and_refine_rigid_object(
         frame_timestamp_source=capture.frame_timestamp_source,
         calibrated_camera_ids=calibrated_camera_ids,
         limits=view_limits)
+    pose_initialization = {
+        "method": "foundpose_translation",
+        "table_or_support_constraint": False,
+    }
+    refinement_capture = capture
+    if candidate_translation_initialization == "mask_centroid_triangulation":
+        stock = getattr(init_orchestrator, "stock", init_orchestrator)
+        refinement_capture, pose_initialization = (
+            reanchor_candidates_from_mask_centroids(
+                capture=capture, admission=admission,
+                intrinsics_undist=stock.intrinsics_undist,
+                extrinsics_camera_world=stock.extrinsics, raw_mesh=mesh))
     refined = refine_socket_capture(
-        capture=capture,
+        capture=refinement_capture,
         admission=admission,
         init_orchestrator=init_orchestrator,
         socket_object=object_name,
@@ -159,21 +304,13 @@ def collect_and_refine_rigid_object(
     pose_robot = validate_se3(
         robot_from_world @ pose_world,
         name=f"{role} refined robot pose")
-    evidence_dir = None
-    if evidence_output_dir is not None:
-        evidence_dir = Path(evidence_output_dir).expanduser().resolve()
-        evidence_dir.mkdir(parents=True, exist_ok=False)
+    if evidence_dir is not None:
         stock = getattr(init_orchestrator, "stock", init_orchestrator)
         renderer = getattr(stock, "_sil", None)
         if renderer is None:
             raise RuntimeError("CAD pose evidence needs the bound silhouette renderer")
         from autodex.perception.pose_select import _render_silhouette
         for serial, frame in capture.images_bgr.items():
-            mask = np.asarray(capture.masks[serial]["mask"], dtype=bool)
-            overlay = np.asarray(frame).copy()
-            overlay[mask] = np.clip(
-                0.55 * overlay[mask] + 0.45 * np.array([0, 255, 0]),
-                0, 255).astype(np.uint8)
             cad_mask = _render_silhouette(
                 pose_world,
                 stock.intrinsics_undist[serial],
@@ -193,15 +330,6 @@ def collect_and_refine_rigid_object(
                 cv2.CHAIN_APPROX_SIMPLE)
             cv2.drawContours(
                 cad_overlay, contours, -1, (0, 40, 255), 4, cv2.LINE_AA)
-            if not cv2.imwrite(str(evidence_dir / f"{serial}_source.png"), frame):
-                raise OSError(f"could not save source frame for {serial}")
-            if not cv2.imwrite(
-                    str(evidence_dir / f"{serial}_mask.png"),
-                    mask.astype(np.uint8) * 255):
-                raise OSError(f"could not save mask for {serial}")
-            if not cv2.imwrite(
-                    str(evidence_dir / f"{serial}_sam_overlay.png"), overlay):
-                raise OSError(f"could not save SAM overlay for {serial}")
             if not cv2.imwrite(
                     str(evidence_dir / f"{serial}_cad_pose_overlay.png"),
                     cad_overlay):
@@ -223,4 +351,5 @@ def collect_and_refine_rigid_object(
             Path(capture_root).expanduser().resolve() /
             f"{capture.capture_id}_request_{capture.request_id}"),
         evidence_dir=evidence_dir,
+        pose_initialization=pose_initialization,
     )

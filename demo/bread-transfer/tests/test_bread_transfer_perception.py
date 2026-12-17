@@ -66,3 +66,50 @@ def test_rigid_object_capture_switches_matching_foundpose_identity(
     assert out.source_capture_dir == tmp_path / "bread_000_request_7"
     assert refinement_calls[0]["perception_mode"] == "ignore_sil_loss"
     assert refinement_calls[0]["minimum_refined_iou"] == 0.5
+
+
+def test_mask_centroid_translation_reanchors_foundpose_candidates(tmp_path: Path):
+    import trimesh
+
+    mesh = trimesh.creation.box(extents=[0.1, 0.02, 0.13])
+    mesh_path = tmp_path / "bread.obj"
+    mesh.export(mesh_path)
+    K = np.asarray([[100.0, 0.0, 50.0],
+                    [0.0, 100.0, 50.0],
+                    [0.0, 0.0, 1.0]])
+    center = np.asarray([0.0, 0.0, 1.0])
+    camera_origins = {
+        "a": np.asarray([0.0, 0.0, 0.0]),
+        "b": np.asarray([0.1, 0.0, 0.0]),
+        "c": np.asarray([0.0, 0.1, 0.0]),
+    }
+    masks, poses, extrinsics = {}, {}, {}
+    for serial, origin in camera_origins.items():
+        camera_from_world = np.eye(4)
+        camera_from_world[:3, 3] = -origin
+        point_camera = camera_from_world @ np.r_[center, 1.0]
+        pixel = K @ point_camera[:3]
+        pixel = np.rint(pixel[:2] / pixel[2]).astype(int)
+        mask = np.zeros((101, 101), dtype=bool)
+        mask[pixel[1], pixel[0]] = True
+        masks[serial] = {"mask": mask}
+        candidate = np.eye(4)
+        candidate[:3, 3] = [9.0, 8.0, 7.0]
+        poses[serial] = {"ok": True, "pose_world": candidate}
+        extrinsics[serial] = camera_from_world
+    from precision_insertion.session_bootstrap import SocketCaptureInput
+    capture = SocketCaptureInput(
+        capture_id="test", request_id=1, prompt="bread", images_bgr={},
+        masks=masks, poses=poses, frame_timestamps_s={},
+        frame_timestamp_source="test", frame_evidence={})
+    admission = SimpleNamespace(observations=tuple(
+        SimpleNamespace(camera_id=serial) for serial in camera_origins))
+    corrected, record = perception.reanchor_candidates_from_mask_centroids(
+        capture=capture, admission=admission,
+        intrinsics_undist={serial: K for serial in camera_origins},
+        extrinsics_camera_world=extrinsics, raw_mesh=mesh_path)
+    for payload in corrected.poses.values():
+        np.testing.assert_allclose(payload["pose_world"][:3, 3], center, atol=1e-8)
+    assert record["method"] == "multiview_mask_centroid_translation"
+    assert record["table_or_support_constraint"] is False
+    assert record["ray_residual_rms_m"] < 1e-10

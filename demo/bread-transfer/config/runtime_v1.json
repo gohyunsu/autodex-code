@@ -3,15 +3,15 @@
   "objects": {
     "bread": {
       "object_name": "bread_slice_rigid_v1",
-      "sam_prompt": "the rigid bread slice, excluding both plastic holders"
+      "sam_prompt": "slice of bread"
     },
     "source_holder": {
       "object_name": "bread_slice_stand_v1",
-      "sam_prompt": "the plastic support holder under the bread, excluding the bread"
+      "sam_prompt": "white plastic holder directly touching the bread slice"
     },
     "target_holder": {
       "object_name": "bread_slice_stand_v1",
-      "sam_prompt": "the other empty plastic support holder"
+      "sam_prompt": "empty white plastic holder not touching the bread slice"
     }
   },
   "pose_policy": "autodex_multiview_full_se3",

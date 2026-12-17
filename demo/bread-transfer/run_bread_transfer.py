@@ -42,6 +42,10 @@ def _load_scene(path: Path) -> dict:
             set(value.get("objects", {})) != {
                 "bread", "source_holder", "target_holder"}):
         raise ValueError("bread transfer needs one complete three-object capture")
+    if value.get("planning_ready") is not True:
+        raise ValueError(
+            "bread transfer scene is diagnostic-only, not planning-ready: "
+            + repr(value.get("planning_blockers", [])))
     return value
 
 

@@ -76,8 +76,10 @@ def capture_bread_scene(
     if output.exists():
         raise FileExistsError(output)
     output.mkdir(parents=True)
+    launch_path = Path(launch_config).expanduser().resolve()
+    launch_record = json.loads(launch_path.read_text(encoding="utf-8"))
     launch = load_session_launch(
-        launch_config,
+        launch_path,
         evidence_dir_override=output / "unused_precision_session_evidence")
     runtime_path = Path(runtime_config).expanduser().resolve()
     runtime = json.loads(runtime_path.read_text(encoding="utf-8"))
@@ -92,7 +94,13 @@ def capture_bread_scene(
     asset_root = Path(asset_root).expanduser().resolve()
     foundpose_root = Path(foundpose_root).expanduser().resolve()
     remote_root = Path(remote_runtime_root)
+    task_geometry = json.loads(
+        (asset_root / "bread_transfer_task.json").read_text(encoding="utf-8"))
+    holder_from_bread_seated = np.asarray(
+        task_geometry["holder_from_bread_seated"], dtype=np.float64).reshape(4, 4)
     robot_from_world = np.linalg.inv(launch.c2r)
+    calib_dir = Path(launch_record["calib_dir"]).expanduser().resolve()
+    c2r_path = Path(launch_record["c2r_npy"]).expanduser().resolve()
     run_id = "bread_scene_" + uuid4().hex[:12]
     record = {
         "schema": "bread_transfer_scene_capture_v1",
@@ -101,9 +109,20 @@ def capture_bread_scene(
         "pose_policy": "autodex_multiview_full_se3_no_support_constraint",
         "table_normal_constraint": False,
         "camera_ids": sorted(launch.camera_ids),
-        "launch_config": str(Path(launch_config).expanduser().resolve()),
-        "launch_config_sha256": _sha256(
-            Path(launch_config).expanduser().resolve()),
+        "launch_config": str(launch_path),
+        "launch_config_sha256": _sha256(launch_path),
+        "calibration": {
+            "intrinsics_json": str(calib_dir / "intrinsics.json"),
+            "intrinsics_sha256": _sha256(calib_dir / "intrinsics.json"),
+            "extrinsics_json": str(calib_dir / "extrinsics.json"),
+            "extrinsics_sha256": _sha256(calib_dir / "extrinsics.json"),
+            "c2r_npy": str(c2r_path),
+            "c2r_sha256": _sha256(c2r_path),
+            "provenance_json": (
+                str(calib_dir / "calibration_provenance.json")
+                if (calib_dir / "calibration_provenance.json").is_file()
+                else None),
+        },
         "robot_from_world": robot_from_world.tolist(),
         "base_scene": launch.base_scene,
         "runtime_config": str(runtime_path),
@@ -159,14 +178,61 @@ def capture_bread_scene(
                     minimum_refined_iou=0.0,
                     perception_mode="ignore_sil_loss",
                     silhouette_iterations=silhouette_iterations,
-                    evidence_output_dir=output / role)
+                    evidence_output_dir=output / role,
+                    candidate_translation_initialization=(
+                        "mask_centroid_triangulation"
+                        if role == "bread" else "foundpose"))
                 row = measured.to_record()
                 row["raw_mesh"] = str(raw_mesh)
                 row["raw_mesh_sha256"] = _sha256(raw_mesh)
                 row["foundpose_root"] = str(local_foundpose)
+                if role == "source_holder":
+                    bread_row = record["objects"]["bread"]
+                    direct = {
+                        "pose_world": row["pose_world"],
+                        "pose_robot": row["pose_robot"],
+                        "selected_camera_id": row["selected_camera_id"],
+                        "accepted_camera_ids": row["accepted_camera_ids"],
+                        "per_view_iou": row["per_view_iou"],
+                        "pose_initialization": row["pose_initialization"],
+                        "note": (
+                            "occlusion-sensitive direct observation retained "
+                            "as evidence; not used for motion planning"),
+                    }
+                    robot_from_bread = np.asarray(
+                        bread_row["pose_robot"], dtype=np.float64)
+                    robot_from_source_holder = (
+                        robot_from_bread @ np.linalg.inv(
+                            holder_from_bread_seated))
+                    world_from_source_holder = (
+                        launch.c2r @ robot_from_source_holder)
+                    row["direct_observation"] = direct
+                    row["pose_world"] = world_from_source_holder.tolist()
+                    row["pose_robot"] = robot_from_source_holder.tolist()
+                    row["pose_source"] = (
+                        "measured_bread_pose_composed_with_"
+                        "cad_seated_transform")
+                    row["pose_policy"] = (
+                        "full_se3_derived_from_measured_bread_"
+                        "without_table_constraint")
                 record["objects"][role] = row
                 _atomic_json(output / "scene_poses.json", record)
 
+    blockers = []
+    for role in ("bread", "target_holder"):
+        row = record["objects"][role]
+        scores = row["per_view_iou"]
+        missing_overlap = sorted(
+            camera for camera in row["accepted_camera_ids"]
+            if float(scores.get(camera, 0.0)) <= 0.0)
+        if missing_overlap:
+            blockers.append({
+                "role": role,
+                "reason": "CAD silhouette has zero overlap in admitted views",
+                "camera_ids": missing_overlap,
+            })
+    record["planning_ready"] = not blockers
+    record["planning_blockers"] = blockers
     record["complete"] = True
     _atomic_json(output / "scene_poses.json", record)
     return record
