@@ -110,6 +110,55 @@ def test_mask_centroid_translation_reanchors_foundpose_candidates(tmp_path: Path
         extrinsics_camera_world=extrinsics, raw_mesh=mesh_path)
     for payload in corrected.poses.values():
         np.testing.assert_allclose(payload["pose_world"][:3, 3], center, atol=1e-8)
-    assert record["method"] == "multiview_mask_centroid_translation"
+    assert record["method"] == "robust_multiview_mask_centroid_translation"
     assert record["table_or_support_constraint"] is False
     assert record["ray_residual_rms_m"] < 1e-10
+
+
+def test_mask_centroid_translation_softly_suppresses_wrong_instance_view(
+        tmp_path: Path):
+    import trimesh
+
+    mesh = trimesh.creation.box(extents=[0.05, 0.08, 0.035])
+    mesh_path = tmp_path / "holder.obj"
+    mesh.export(mesh_path)
+    K = np.asarray([[200.0, 0.0, 100.0],
+                    [0.0, 200.0, 100.0],
+                    [0.0, 0.0, 1.0]])
+    target = np.asarray([0.0, 0.0, 1.0])
+    wrong = np.asarray([0.20, 0.0, 1.0])
+    camera_origins = {
+        "a": np.asarray([-0.15, 0.0, 0.0]),
+        "b": np.asarray([0.15, 0.0, 0.0]),
+        "c": np.asarray([0.0, -0.15, 0.0]),
+        "wrong": np.asarray([0.0, 0.15, 0.0]),
+    }
+    masks, poses, extrinsics = {}, {}, {}
+    for serial, origin in camera_origins.items():
+        camera_from_world = np.eye(4)
+        camera_from_world[:3, 3] = -origin
+        point = wrong if serial == "wrong" else target
+        point_camera = camera_from_world @ np.r_[point, 1.0]
+        pixel = K @ point_camera[:3]
+        pixel = np.rint(pixel[:2] / pixel[2]).astype(int)
+        mask = np.zeros((201, 201), dtype=bool)
+        mask[pixel[1], pixel[0]] = True
+        masks[serial] = {"mask": mask}
+        poses[serial] = {"ok": True, "pose_world": np.eye(4)}
+        extrinsics[serial] = camera_from_world
+    from precision_insertion.session_bootstrap import SocketCaptureInput
+    capture = SocketCaptureInput(
+        capture_id="test", request_id=1, prompt="empty holder",
+        images_bgr={}, masks=masks, poses=poses, frame_timestamps_s={},
+        frame_timestamp_source="test", frame_evidence={})
+    admission = SimpleNamespace(observations=tuple(
+        SimpleNamespace(camera_id=serial) for serial in camera_origins))
+    corrected, record = perception.reanchor_candidates_from_mask_centroids(
+        capture=capture, admission=admission,
+        intrinsics_undist={serial: K for serial in camera_origins},
+        extrinsics_camera_world=extrinsics, raw_mesh=mesh_path)
+    centroid = np.asarray(mesh.centroid)
+    recovered = corrected.poses["a"]["pose_world"][:3, 3] + centroid
+    np.testing.assert_allclose(recovered, target, atol=2e-3)
+    assert record["ray_weight"]["wrong"] < 0.01
+    assert record["failure_gate"] is False

@@ -8,6 +8,7 @@ insertion. It deliberately has no tabletop, upright or support-plane branch.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from itertools import combinations
 from pathlib import Path
 import json
 
@@ -89,6 +90,73 @@ def _mesh_centroid(path: Path) -> np.ndarray:
     return centroid
 
 
+def _solve_ray_center(rays, weights=None) -> np.ndarray:
+    """Least-squares point nearest calibrated camera rays."""
+    if weights is None:
+        weights = np.ones(len(rays), dtype=np.float64)
+    weights = np.asarray(weights, dtype=np.float64)
+    if weights.shape != (len(rays),) or not np.all(np.isfinite(weights)):
+        raise ValueError("ray weights must be finite and match the rays")
+    A = np.zeros((3, 3), dtype=np.float64)
+    b = np.zeros(3, dtype=np.float64)
+    for weight, (_serial, origin, direction) in zip(weights, rays):
+        projector = np.eye(3) - np.outer(direction, direction)
+        A += float(weight) * projector
+        b += float(weight) * projector @ origin
+    if np.linalg.matrix_rank(A) < 3:
+        raise ValueError("mask-centroid camera rays are degenerate")
+    return np.linalg.solve(A, b)
+
+
+def _ray_residuals(center: np.ndarray, rays) -> np.ndarray:
+    return np.asarray([
+        np.linalg.norm(np.cross(center - origin, direction))
+        for _serial, origin, direction in rays
+    ], dtype=np.float64)
+
+
+def _robust_ray_center(rays):
+    """Estimate one center while softly suppressing a wrong instance view.
+
+    Text segmentation can select the occupied holder in one view and the
+    empty holder in the others. Plain least squares then averages rays from
+    two physical objects. We initialize from every calibrated ray pair and
+    retain the hypothesis with the smallest median all-view residual. A
+    Cauchy IRLS solve subsequently uses every view but gives inconsistent rays
+    a near-zero weight. This is an estimator, not a reject/failure gate.
+    """
+    if len(rays) < 2:
+        raise ValueError("robust ray center needs at least two views")
+    if len(rays) == 2:
+        center = _solve_ray_center(rays)
+        return center, np.ones(2, dtype=np.float64), (0, 1)
+
+    hypotheses = []
+    for pair in combinations(range(len(rays)), 2):
+        pair_rays = [rays[index] for index in pair]
+        try:
+            center = _solve_ray_center(pair_rays)
+        except ValueError:
+            continue
+        residuals = _ray_residuals(center, rays)
+        hypotheses.append((float(np.median(residuals)), pair, center))
+    if not hypotheses:
+        raise ValueError("no non-degenerate mask-centroid ray pair")
+    _score, seed_pair, center = min(hypotheses, key=lambda item: item[0])
+
+    # Preserve N-1 mutually consistent views when one instance is swapped.
+    # The scale is derived from the observation itself, not a metric cutoff.
+    support_count = max(2, len(rays) - 1)
+    weights = np.ones(len(rays), dtype=np.float64)
+    for _ in range(3):
+        residuals = _ray_residuals(center, rays)
+        support = np.sort(residuals)[:support_count]
+        scale = max(float(np.median(support)), np.finfo(np.float64).eps)
+        weights = 1.0 / (1.0 + np.square(residuals / (2.0 * scale)))
+        center = _solve_ray_center(rays, weights)
+    return center, weights, seed_pair
+
+
 def reanchor_candidates_from_mask_centroids(
     *, capture, admission, intrinsics_undist: dict,
     extrinsics_camera_world: dict, raw_mesh: Path,
@@ -120,18 +188,10 @@ def reanchor_candidates_from_mask_centroids(
     if len(rays) < 2:
         raise ValueError("mask-centroid initialization needs at least two views")
 
-    A = np.zeros((3, 3), dtype=np.float64)
-    b = np.zeros(3, dtype=np.float64)
-    for _serial, origin, direction in rays:
-        projector = np.eye(3) - np.outer(direction, direction)
-        A += projector
-        b += projector @ origin
-    if np.linalg.matrix_rank(A) < 3:
-        raise ValueError("mask-centroid camera rays are degenerate")
-    center_world = np.linalg.solve(A, b)
-    ray_residuals = [float(np.linalg.norm(
-        np.cross(center_world - origin, direction)))
-        for _serial, origin, direction in rays]
+    unweighted_center = _solve_ray_center(rays)
+    unweighted_residuals = _ray_residuals(unweighted_center, rays)
+    center_world, ray_weights, seed_pair = _robust_ray_center(rays)
+    ray_residuals = _ray_residuals(center_world, rays)
     centroid_local = _mesh_centroid(Path(raw_mesh))
 
     corrected = dict(capture.poses)
@@ -151,14 +211,25 @@ def reanchor_candidates_from_mask_centroids(
     if corrected_count < 1:
         raise ValueError("no FoundPose rotation candidates to reanchor")
     record = {
-        "method": "multiview_mask_centroid_translation",
+        "method": "robust_multiview_mask_centroid_translation",
         "rotation_source": "per_view_foundpose",
         "table_or_support_constraint": False,
+        "failure_gate": False,
+        "instance_association": "pair_seeded_cauchy_irls_all_views",
         "camera_ids": [serial for serial, _origin, _direction in rays],
+        "seed_pair_camera_ids": [rays[index][0] for index in seed_pair],
         "triangulated_silhouette_centroid_world_m": center_world.tolist(),
         "mesh_centroid_local_m": centroid_local.tolist(),
-        "ray_residual_m": ray_residuals,
+        "unweighted_center_world_m": unweighted_center.tolist(),
+        "unweighted_ray_residual_m": unweighted_residuals.tolist(),
+        "ray_residual_m": ray_residuals.tolist(),
+        "ray_weight": {
+            serial: float(weight)
+            for weight, (serial, _origin, _direction) in zip(ray_weights, rays)
+        },
         "ray_residual_rms_m": float(np.sqrt(np.mean(np.square(ray_residuals)))),
+        "weighted_ray_residual_rms_m": float(np.sqrt(
+            np.average(np.square(ray_residuals), weights=ray_weights))),
         "corrected_candidate_count": corrected_count,
     }
     return replace(capture, poses=corrected), record
