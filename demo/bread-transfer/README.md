@@ -65,6 +65,18 @@ manifest under `axis_visualization/`.
 `estimate_stereo_thickness.py` is intended to run in Capture4's existing
 `object_6d` environment and reuses its Fast-FoundationStereo TensorRT engines.
 
+### Capture4 FoundPose onboarding
+
+Capture4's RTX 5060 Ti (compute capability 12.0) is newer than the installed
+xFormers and Faiss GPU kernels. Use `XFORMERS_DISABLED=1` so DINOv2 uses native
+PyTorch SDPA, and run `tools/run_onboard_cpu_faiss.py` in the existing
+`gotrack_cu128` environment. The wrapper changes only the current Python
+process: template rendering and DINO features remain on GPU, while the final
+K-means runs with CPU Faiss. It does not modify the shared MV-GoTrack checkout.
+
+The committed wrapper SHA256 is
+`718376aeb5ce5c46ed277e3a1dd5496dd1c84be9a9a9886dd2fa6e5e2aa`.
+
 ## Runtime pipeline
 
 The runtime path uses the existing ZeroDex FR3/Robotiq stack, but estimates
