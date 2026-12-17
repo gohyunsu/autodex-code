@@ -36,6 +36,55 @@ def _mesh(path: Path, color, roughness: float = 0.75) -> pyrender.Mesh:
     return pyrender.Mesh.from_trimesh(source, material=material, smooth=True)
 
 
+def _bread_meshes(path: Path) -> list[pyrender.Mesh]:
+    """Render a dark crust shell with light inset crumb on both broad faces."""
+    source = trimesh.load(path, force="mesh", process=True)
+    crust_material = pyrender.MetallicRoughnessMaterial(
+        baseColorFactor=(0.43, 0.30, 0.17, 1.0),
+        metallicFactor=0.0,
+        roughnessFactor=0.96,
+    )
+    crumb_material = pyrender.MetallicRoughnessMaterial(
+        baseColorFactor=(0.88, 0.70, 0.34, 1.0),
+        metallicFactor=0.0,
+        roughnessFactor=0.98,
+    )
+    rendered = [
+        pyrender.Mesh.from_trimesh(
+            source, material=crust_material, smooth=True
+        )
+    ]
+    vertices = np.asarray(source.vertices)
+    faces = np.asarray(source.faces)
+    center_x = float(np.mean(source.bounds[:, 0]))
+    center_z = float(np.mean(source.bounds[:, 2]))
+    for face_y, outward_sign in (
+        (float(source.bounds[0, 1]), -1.0),
+        (float(source.bounds[1, 1]), 1.0),
+    ):
+        face_mask = np.all(
+            np.isclose(vertices[faces, 1], face_y, atol=1e-7), axis=1
+        )
+        cap_faces = faces[face_mask]
+        used, inverse = np.unique(cap_faces.reshape(-1), return_inverse=True)
+        cap_vertices = vertices[used].copy()
+        cap_vertices[:, 0] = center_x + 0.86 * (cap_vertices[:, 0] - center_x)
+        cap_vertices[:, 2] = center_z + 0.86 * (cap_vertices[:, 2] - center_z)
+        cap_vertices[:, 1] = face_y + outward_sign * 0.00015
+        crumb = trimesh.Trimesh(
+            vertices=cap_vertices,
+            faces=inverse.reshape((-1, 3)),
+            process=False,
+        )
+        rendered.append(
+            pyrender.Mesh.from_trimesh(
+                crumb, material=crumb_material, smooth=False
+            )
+        )
+    return rendered
+
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("asset_root", type=Path)
@@ -49,7 +98,7 @@ def main() -> int:
     holder_id = "bread_slice_stand_v1"
     bread_path = root / "object_processing" / bread_id / "processed_data/mesh/simplified.obj"
     holder_path = root / "object_processing" / holder_id / "processed_data/mesh/simplified.obj"
-    bread = _mesh(bread_path, (0.56, 0.30, 0.10, 1.0), 0.94)
+    bread_meshes = _bread_meshes(bread_path)
     holder = _mesh(holder_path, (0.46, 0.49, 0.54, 1.0), 0.90)
 
     scene = pyrender.Scene(
@@ -64,7 +113,8 @@ def main() -> int:
 
     seated = left_holder.copy()
     seated[:3, 3] += [0.0, 0.0, 0.005]
-    scene.add(bread, pose=seated)
+    for bread_mesh in bread_meshes:
+        scene.add(bread_mesh, pose=seated)
 
     table = trimesh.creation.box(extents=(0.46, 0.32, 0.018))
     table.apply_translation((0.0, 0.0, 0.0))
