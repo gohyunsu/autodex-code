@@ -47,7 +47,14 @@ Validate and render:
   demo/bread-transfer/render_asset_preview.py \
   /home/hyunsu/precision_insertion_project/assets/bread_transfer_20261217 \
   /home/hyunsu/precision_insertion_project/assets/bread_transfer_20261217/bread_holder_preview_1920x1080.png
+
+/home/hyunsu/.venvs/precision-vlm/bin/python \
+  demo/bread-transfer/render_axis_conventions.py
 ```
+
+The axis renderer uses the actual runtime meshes and produces a 1920x1080
+comparison grid, one image per object, and a machine-readable convention
+manifest under `axis_visualization/`.
 
 `estimate_stereo_thickness.py` is intended to run in Capture4's existing
 `object_6d` environment and reuses its Fast-FoundationStereo TensorRT engines.
