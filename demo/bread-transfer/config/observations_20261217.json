@@ -1,6 +1,11 @@
 {
   "schema_version": 1,
-  "cameras": ["25305462", "25322639", "25322642", "26053248"],
+  "cameras": [
+    "25305462",
+    "25322639",
+    "25322642",
+    "26053248"
+  ],
   "stereo_thickness_results": [
     {
       "name": "flat_front",
@@ -41,6 +46,21 @@
       "name": "upright_flipped",
       "role": "thickness",
       "directory": "bread_upright_flipped_sam3_retry_20261217"
+    },
+    {
+      "name": "extra_pose01_rotated_face",
+      "role": "appearance_only",
+      "directory": "bread_extra_pose01_raw_20261217_171220"
+    },
+    {
+      "name": "extra_pose02_rotated_face",
+      "role": "appearance_only",
+      "directory": "bread_extra_pose02_raw_20261217_171704"
+    },
+    {
+      "name": "extra_pose03_final_edge",
+      "role": "appearance_only",
+      "directory": "bread_extra_pose03_final_raw_20261217_172245"
     },
     {
       "name": "seated_reference",

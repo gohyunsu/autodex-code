@@ -2992,7 +2992,8 @@ class GraspPlanner:
              candidate_order: Optional[list] = None,
              priority_map: Optional[dict] = None,
              candidate_override: Optional[tuple] = None,
-             excluded_candidates: Optional[set] = None) -> PlanResult:
+             excluded_candidates: Optional[set] = None,
+             require_vertical_lift_preflight: bool = True) -> PlanResult:
         """If ``openpose_pose_stem`` is given (e.g. ``"002"``), loads
         ``openpose_{stem}.npy`` per candidate and uses it as the approach-end
         finger config (instead of pregrasp). Candidates without that openpose
@@ -3015,6 +3016,12 @@ class GraspPlanner:
         ``excluded_candidates`` removes exact catalogue keys for this call.
         The automatic runner uses it for an in-memory same-session no-repeat
         policy; it does not alter persisted candidate outcomes.
+
+        ``require_vertical_lift_preflight=False`` selects a candidate after the
+        normal approach, collision and IK checks but does not impose AutoDex's
+        world-Z held-object lift.  It is intended for callers that immediately
+        preflight and execute a different post-grasp motion, such as extracting
+        an object along a measured fixture axis.  The default is unchanged.
         """
         import time as _time
 
@@ -3335,6 +3342,41 @@ class GraspPlanner:
                 # substitute grasp fingers for the planner-side lift state.
                 lift_start = np.asarray(traj[-1], dtype=np.float32).copy()
                 lift_start[self._n_arm:] = np.asarray(grasp[idx], dtype=np.float32)
+                if not require_vertical_lift_preflight:
+                    trace_entry["status"] = "selected"
+                    trace_entry["lift_duration_s"] = 0.0
+                    candidate_preflight_s = _time.perf_counter() - t0
+                    print(f"[planner] Selected candidate #{idx}/{N} "
+                          "(approach; caller-defined post-grasp motion)")
+                    _finish_candidate_trace(
+                        "success", selected_candidate_id=trace_entry["candidate_id"],
+                        selected_candidate_index=int(idx), n_total=N,
+                        n_valid=int(len(valid)), n_ik_success=n_ik_success,
+                        n_approach_attempts=n_attempts, n_lift_attempts=0)
+                    return PlanResult(
+                        success=True, traj=traj, wrist_se3=wrist_se3[idx],
+                        pregrasp_pose=pregrasp[idx], grasp_pose=grasp[idx],
+                        scene_info=scene_info[idx],
+                        timing={**base_timing,
+                                "candidate_preflight_s": round(candidate_preflight_s, 3),
+                                "approach_preflight_s": round(approach_preflight_s, 3),
+                                "lift_preflight_s": 0.0,
+                                "candidate_preflight_overhead_s": round(max(
+                                    candidate_preflight_s - approach_preflight_s,
+                                    0.0), 3),
+                                "plan_single_js_s": round(approach_preflight_s, 3),
+                                "n_plan_attempts": n_attempts,
+                                "n_lift_preflight_attempts": 0,
+                                "n_lift_preflight_success": 0,
+                                "lift_strategy": "caller_defined_post_grasp_motion",
+                                "jacobian_lift_failures": {},
+                                "selected_lift_validation": None,
+                                **_js_break_timing(js_break, approach_preflight_s,
+                                                   js_status),
+                                "candidate_idx": int(idx)},
+                        openpose_pose=openpose_list[idx],
+                        lift_preflight=None,
+                    )
                 n_lift_attempts += 1
                 t_lift = _time.perf_counter()
                 lift_preflight = self.plan_lift_preflight(

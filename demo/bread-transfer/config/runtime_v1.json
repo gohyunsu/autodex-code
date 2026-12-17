@@ -1,0 +1,43 @@
+{
+  "schema": "bread_holder_transfer_runtime_v1",
+  "objects": {
+    "bread": {
+      "object_name": "bread_slice_rigid_v1",
+      "sam_prompt": "the rigid bread slice, excluding both plastic holders"
+    },
+    "source_holder": {
+      "object_name": "bread_slice_stand_v1",
+      "sam_prompt": "the plastic support holder under the bread, excluding the bread"
+    },
+    "target_holder": {
+      "object_name": "bread_slice_stand_v1",
+      "sam_prompt": "the other empty plastic support holder"
+    }
+  },
+  "pose_policy": "autodex_multiview_full_se3",
+  "table_normal_constraint": false,
+  "grasp": {
+    "kind": "fixed_bread_relative_top_grasp",
+    "robotiq_closing_axis_bread": [
+      0.0,
+      1.0,
+      0.0
+    ],
+    "approach_axis_bread": [
+      0.0,
+      0.0,
+      -1.0
+    ],
+    "contact_height_from_bread_base_m": 0.095,
+    "palm_to_contact_m": 0.145,
+    "pregrasp_offset_m": 0.04,
+    "pregrasp_width_m": 0.06,
+    "close_until_contact": true
+  },
+  "placement": {
+    "target_relation_source": "bread_transfer_task.json:holder_from_bread_seated",
+    "preplacement_policy": "closest_cad_clear_pose",
+    "descent_axis_source": "measured_target_holder_pose",
+    "descent_distance_m": 0.03
+  }
+}

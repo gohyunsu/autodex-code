@@ -84,6 +84,7 @@ def _plan_jacobian_linear_stroke(
     failure_prefix: str, result_direction: str, waypoint_stage: str,
     request_description: str,
     joint_increment_smoothness: float,
+    required_static_mesh_name: str,
 ) -> JacobianStrokeResult:
     """Follow collinear waypoints, seeding each from the preceding joints.
 
@@ -134,10 +135,14 @@ def _plan_jacobian_linear_stroke(
             _rotation_error(target, reference) > 1e-6):
         raise ValueError(
             f"linear stroke target differs from {request_description}")
-    if (not isinstance(scene_cfg, dict) or
+    if (not isinstance(required_static_mesh_name, str) or
+            not required_static_mesh_name or
+            not isinstance(scene_cfg, dict) or
             not isinstance(scene_cfg.get("mesh"), dict) or
-            "fixture_socket" not in scene_cfg["mesh"]):
-        raise ValueError("linear stroke needs the frozen socket world")
+            required_static_mesh_name not in scene_cfg["mesh"] or
+            required_static_mesh_name == "target"):
+        raise ValueError(
+            "linear stroke needs its named static fixture in the frozen world")
 
     def code(suffix: str) -> str:
         return f"{failure_prefix}_{suffix}"
@@ -331,16 +336,21 @@ def plan_jacobian_axis_stroke(
     scene_cfg: dict, expected_travel_m: float,
     step_m: float, options: JacobianStrokeOptions | None = None,
     joint_increment_smoothness: float = DEFAULT_JOINT_INCREMENT_SMOOTHNESS,
+    required_static_mesh_name: str = "fixture_socket",
 ) -> JacobianStrokeResult:
-    """Follow the frozen socket axis from the preceding accepted joints."""
+    """Follow a measured fixture axis from preceding accepted joints."""
     return _plan_jacobian_linear_stroke(
         planner, start_full_qpos, start_wrist_pose, target_wrist_pose,
         direction_robot=axis_robot, scene_cfg=scene_cfg,
         expected_travel_m=expected_travel_m, step_m=step_m,
         options=options, failure_prefix="axis",
         result_direction="socket_axis", waypoint_stage="axial_waypoint",
-        request_description="frozen socket-axis line",
-        joint_increment_smoothness=joint_increment_smoothness)
+        request_description=(
+            "frozen socket-axis line"
+            if required_static_mesh_name == "fixture_socket"
+            else "frozen fixture-axis line"),
+        joint_increment_smoothness=joint_increment_smoothness,
+        required_static_mesh_name=required_static_mesh_name)
 
 
 def plan_jacobian_linear_stroke(
@@ -349,6 +359,7 @@ def plan_jacobian_linear_stroke(
     scene_cfg: dict, expected_travel_m: float,
     step_m: float = .001, options: JacobianStrokeOptions | None = None,
     joint_increment_smoothness: float = DEFAULT_JOINT_INCREMENT_SMOOTHNESS,
+    required_static_mesh_name: str = "fixture_socket",
 ) -> JacobianStrokeResult:
     """Generate one short, direct Cartesian correction without MotionGen.
 
@@ -369,7 +380,8 @@ def plan_jacobian_linear_stroke(
         options=options, failure_prefix="linear",
         result_direction="linear", waypoint_stage="linear_waypoint",
         request_description="requested Cartesian line",
-        joint_increment_smoothness=joint_increment_smoothness)
+        joint_increment_smoothness=joint_increment_smoothness,
+        required_static_mesh_name=required_static_mesh_name)
 
 
 def _tip_axis_waypoints(

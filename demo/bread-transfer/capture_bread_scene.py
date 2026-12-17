@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Measure bread and both holder instances from one four-view Capture4 session.
+
+This camera-only entry point intentionally estimates every object as an
+unconstrained full SE(3). It neither uses the table normal nor commands the
+robot. The resulting record is the sole pose input to bread transfer
+preflight/execution.
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+from uuid import uuid4
+
+import numpy as np
+
+from bread_transfer.perception import collect_and_refine_rigid_object
+from precision_insertion.camera_stream import (
+    attach_running_autodex_camera_stream,
+    open_autodex_camera_stream,
+)
+from precision_insertion.session_launch import (
+    load_session_launch,
+    open_session_cameras,
+)
+
+
+_ROLES = ("bread", "source_holder", "target_holder")
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _atomic_json(path: Path, record: dict) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(record, indent=2, sort_keys=True, allow_nan=False) + "\n",
+        encoding="utf-8")
+    temporary.replace(path)
+
+
+def _object_paths(
+    *, asset_root: Path, foundpose_root: Path, object_name: str,
+) -> tuple[Path, Path]:
+    raw_mesh = (
+        asset_root / "object_processing" / object_name /
+        "raw_mesh" / f"{object_name}.obj")
+    foundpose = foundpose_root / object_name
+    repre = (
+        foundpose / "object_repre" / "v1" / object_name / "1" / "repre.pth")
+    if not raw_mesh.is_file():
+        raise FileNotFoundError(raw_mesh)
+    if not repre.is_file():
+        raise FileNotFoundError(repre)
+    return raw_mesh.resolve(), foundpose.resolve()
+
+
+def capture_bread_scene(
+    *, launch_config: Path, runtime_config: Path, asset_root: Path,
+    foundpose_root: Path, remote_runtime_root: Path, output_dir: Path,
+    init_ports: tuple[int, int, int] = (15006, 15007, 16893),
+    silhouette_iterations: int = 100,
+) -> dict:
+    """Capture one bread and two holder poses without any support constraint."""
+    output = Path(output_dir).expanduser().resolve()
+    if output.exists():
+        raise FileExistsError(output)
+    output.mkdir(parents=True)
+    launch = load_session_launch(
+        launch_config,
+        evidence_dir_override=output / "unused_precision_session_evidence")
+    runtime_path = Path(runtime_config).expanduser().resolve()
+    runtime = json.loads(runtime_path.read_text(encoding="utf-8"))
+    if runtime.get("schema") != "bread_holder_transfer_runtime_v1":
+        raise ValueError("unknown bread-transfer runtime config")
+    if runtime.get("table_normal_constraint") is not False:
+        raise ValueError("bread transfer must use unconstrained full SE(3)")
+    objects = runtime.get("objects")
+    if not isinstance(objects, dict) or set(objects) != set(_ROLES):
+        raise ValueError("runtime config must define bread and both holders")
+
+    asset_root = Path(asset_root).expanduser().resolve()
+    foundpose_root = Path(foundpose_root).expanduser().resolve()
+    remote_root = Path(remote_runtime_root)
+    robot_from_world = np.linalg.inv(launch.c2r)
+    run_id = "bread_scene_" + uuid4().hex[:12]
+    record = {
+        "schema": "bread_transfer_scene_capture_v1",
+        "run_id": run_id,
+        "created_utc": datetime.now(timezone.utc).isoformat(),
+        "pose_policy": "autodex_multiview_full_se3_no_support_constraint",
+        "table_normal_constraint": False,
+        "camera_ids": sorted(launch.camera_ids),
+        "launch_config": str(Path(launch_config).expanduser().resolve()),
+        "launch_config_sha256": _sha256(
+            Path(launch_config).expanduser().resolve()),
+        "robot_from_world": robot_from_world.tolist(),
+        "base_scene": launch.base_scene,
+        "runtime_config": str(runtime_path),
+        "runtime_config_sha256": _sha256(runtime_path),
+        "objects": {},
+        "complete": False,
+    }
+    _atomic_json(output / "scene_poses.json", record)
+
+    if os.environ.get("PRECISION_ATTACH_CAMERAS") == "1":
+        stream_context = attach_running_autodex_camera_stream(
+            launch.pc_list, launch.capture_ips)
+    else:
+        stream_context = open_autodex_camera_stream(
+            launch.pc_list, capture_ips=launch.capture_ips,
+            name="bread_transfer_scene_capture",
+            acquisition_mode=launch.camera_acquisition_mode)
+
+    with stream_context:
+        with open_session_cameras(launch, init_ports=init_ports) as cameras:
+            for role in _ROLES:
+                item = objects[role]
+                object_name = item["object_name"]
+                prompt = item["sam_prompt"]
+                raw_mesh, local_foundpose = _object_paths(
+                    asset_root=asset_root, foundpose_root=foundpose_root,
+                    object_name=object_name)
+                remote_mesh = (
+                    remote_root / "meshes" / f"{object_name}.obj")
+                remote_foundpose = (
+                    remote_root / "foundpose_assets" / object_name)
+                measured = collect_and_refine_rigid_object(
+                    role=role,
+                    object_name=object_name,
+                    prompt=prompt,
+                    raw_mesh=raw_mesh,
+                    foundpose_assets_root=local_foundpose,
+                    init_orchestrator=cameras.init_orchestrator,
+                    daemon_raw_mesh=remote_mesh,
+                    daemon_foundpose_assets_root=remote_foundpose,
+                    intrinsics_full=launch.intrinsics_full,
+                    extrinsics_full=launch.extrinsics_full,
+                    image_hw=launch.image_hw,
+                    robot_from_world=robot_from_world,
+                    capture_id=f"{run_id}_{role}",
+                    capture_root=launch.capture_root,
+                    calibrated_camera_ids=set(launch.camera_ids),
+                    acquisition_metadata_for_request=(
+                        cameras.acquisition_metadata_for_request),
+                    view_limits=launch.view_limits,
+                    timeout_s=launch.socket_timeout_s,
+                    image_write_timeout_s=launch.image_write_timeout_s,
+                    minimum_refined_iou=0.0,
+                    perception_mode="ignore_sil_loss",
+                    silhouette_iterations=silhouette_iterations,
+                    evidence_output_dir=output / role)
+                row = measured.to_record()
+                row["raw_mesh"] = str(raw_mesh)
+                row["raw_mesh_sha256"] = _sha256(raw_mesh)
+                row["foundpose_root"] = str(local_foundpose)
+                record["objects"][role] = row
+                _atomic_json(output / "scene_poses.json", record)
+
+    record["complete"] = True
+    _atomic_json(output / "scene_poses.json", record)
+    return record
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--launch-config", type=Path, required=True)
+    parser.add_argument(
+        "--runtime-config", type=Path,
+        default=Path(__file__).resolve().parent / "config" / "runtime_v1.json")
+    parser.add_argument(
+        "--asset-root", type=Path,
+        default=Path(
+            "/home/hyunsu/precision_insertion_project/assets/"
+            "bread_transfer_20261217_final"))
+    parser.add_argument(
+        "--foundpose-root", type=Path,
+        default=Path(
+            "/home/hyunsu/precision_insertion_project/assets/"
+            "bread_transfer_20261217_final/foundpose_assets"))
+    parser.add_argument(
+        "--remote-runtime-root", type=Path,
+        default=Path(
+            "/home/capture4/hyunsu/bread_transfer_runtime_20261217"))
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--silhouette-iterations", type=int, default=100)
+    args = parser.parse_args(argv)
+    result = capture_bread_scene(
+        launch_config=args.launch_config,
+        runtime_config=args.runtime_config,
+        asset_root=args.asset_root,
+        foundpose_root=args.foundpose_root,
+        remote_runtime_root=args.remote_runtime_root,
+        output_dir=args.output_dir,
+        silhouette_iterations=args.silhouette_iterations)
+    print(json.dumps({
+        "scene_poses": str(
+            Path(args.output_dir).expanduser().resolve() / "scene_poses.json"),
+        "object_roles": sorted(result["objects"]),
+        "complete": result["complete"],
+    }, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

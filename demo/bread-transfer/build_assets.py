@@ -219,6 +219,71 @@ def _build_object_tree(
     )
 
 
+def _bread_tabletop_poses(
+    mesh: trimesh.Trimesh,
+) -> list[tuple[str, str, np.ndarray]]:
+    """Return only the two broad-face-down stable tabletop placements."""
+    rotations = (
+        (
+            "000",
+            "front_face_down",
+            np.asarray(
+                [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
+                dtype=np.float64,
+            ),
+        ),
+        (
+            "001",
+            "back_face_down",
+            np.asarray(
+                [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]],
+                dtype=np.float64,
+            ),
+        ),
+    )
+    poses = []
+    for stem, label, rotation in rotations:
+        transformed = (rotation @ mesh.vertices.T).T
+        pose = np.eye(4, dtype=np.float64)
+        pose[:3, :3] = rotation
+        pose[2, 3] = -float(transformed[:, 2].min())
+        poses.append((stem, label, pose))
+    return poses
+
+
+def _write_bread_tabletop_assets(root: Path, mesh: trimesh.Trimesh) -> None:
+    info = root / "processed_data" / "info"
+    tabletop = info / "tabletop"
+    tabletop.mkdir(parents=True, exist_ok=True)
+    records = []
+    for stem, label, pose in _bread_tabletop_poses(mesh):
+        np.save(tabletop / f"{stem}.npy", pose)
+        records.append({
+            "stem": stem,
+            "label": label,
+            "support_surface": "-Y cap" if stem == "000" else "+Y cap",
+        })
+    _json(
+        info / "tabletop_policy.json",
+        {
+            "schema_version": 1,
+            "poses": records,
+            "stable_pose_count": len(records),
+            "recommended_bringup_pose": "000",
+            "excluded": [
+                "flat_bottom_edge_down",
+                "crown_edge_down",
+                "left_edge_down",
+                "right_edge_down",
+            ],
+            "reason": (
+                "only the two broad photographed faces are approved as stable "
+                "tabletop supports; narrow-edge balancing is outside the task"
+            ),
+        },
+    )
+
+
 def build(args: argparse.Namespace) -> dict:
     config = json.loads(args.observations.read_text())
     cameras = tuple(config["cameras"])
@@ -240,8 +305,9 @@ def build(args: argparse.Namespace) -> dict:
         )
     records: list[dict] = []
     footprints = {}
+    geometry_roles = {"face_outline", "thickness"}
     for entry in config["observations"]:
-        if entry["role"] == "target_reference_only":
+        if entry["role"] not in geometry_roles:
             records.append({**entry, "used_for_geometry": False})
             continue
         directory = args.evidence_root / entry["directory"]
@@ -342,6 +408,7 @@ def build(args: argparse.Namespace) -> dict:
         object_name=BREAD_OBJECT, mesh=bread, color=(0.20, 0.78, 0.08),
         static_fixture=False,
     )
+    _write_bread_tabletop_assets(object_root / BREAD_OBJECT, bread)
     _build_object_tree(
         object_root / HOLDER_OBJECT,
         object_name=HOLDER_OBJECT, mesh=holder, color=(0.82, 0.82, 0.82),
@@ -373,6 +440,14 @@ def build(args: argparse.Namespace) -> dict:
         "holder_from_bread_seated": seated.tolist(),
         "placement_axis_holder": [0.0, 0.0, -1.0],
         "preplacement_offset_m": 0.03,
+        "bread_tabletop_pose_policy": {
+            "path": (
+                f"object_processing/{BREAD_OBJECT}/processed_data/info/"
+                "tabletop_policy.json"
+            ),
+            "allowed_stems": ["000", "001"],
+            "allowed_labels": ["front_face_down", "back_face_down"],
+        },
         "seated_transform_status": "geometry-derived; live pose validation required",
     }
     _json(output / "bread_transfer_task.json", task)

@@ -1,0 +1,32 @@
+{
+  "front_observation": "/home/hyunsu/precision_insertion_project/evidence/bread_sam3_overlay_lit_20261217",
+  "back_observation": "/home/hyunsu/precision_insertion_project/evidence/bread_flipped_sam3_overlay_20261217",
+  "side_observations": [
+    "bread_upright_alt_sam3_20261217",
+    "bread_upright_flipped_sam3_retry_20261217",
+    "bread_upright_free_sam3_20261217"
+  ],
+  "camera": "25322639",
+  "front_rgb_median": [
+    201.0,
+    189.0,
+    143.0
+  ],
+  "back_rgb_median": [
+    197.0,
+    187.0,
+    142.0
+  ],
+  "side_rgb_median": [
+    133.0,
+    86.0,
+    47.0
+  ],
+  "supplemental_face_observations": [
+    "/home/hyunsu/precision_insertion_project/evidence/bread_extra_pose01_raw_20261217_171220",
+    "/home/hyunsu/precision_insertion_project/evidence/bread_extra_pose02_raw_20261217_171704"
+  ],
+  "supplemental_edge_observations": [
+    "/home/hyunsu/precision_insertion_project/evidence/bread_extra_pose03_final_raw_20261217_172245"
+  ]
+}

@@ -1,8 +1,9 @@
 # Rigid Bread Holder Transfer Assets
 
-This branch adds pipeline-compatible geometry for moving a rigid bread model
-between two identical printed holders. It does not yet claim a validated robot
-grasp or transfer trajectory.
+This branch adds pipeline-compatible geometry, full-SE(3) multi-view
+perception, fixed-grasp planning, and execution entry points for moving a rigid
+bread model between two identical printed holders. It does not yet claim a
+physically validated grasp or transfer trajectory.
 
 ## Geometry method
 
@@ -19,6 +20,10 @@ grasp or transfer trajectory.
 Measured bread dimensions are approximately `104.93 x 20.94 x 130.31 mm`
 (width x thickness x height). The holder slot is `24 mm`, leaving `3.06 mm`
 total nominal clearance.
+
+The tabletop policy contains exactly two approved stable placements: the
+photographed front broad face down (`000`) and back broad face down (`001`).
+Narrow-edge balancing poses are deliberately excluded.
 
 Stereo validation used two independent flat captures. Their trimmed-mean
 thicknesses are `20.941 mm` and `20.946 mm`; the surrounding table-plane
@@ -60,9 +65,92 @@ manifest under `axis_visualization/`.
 `estimate_stereo_thickness.py` is intended to run in Capture4's existing
 `object_6d` environment and reuses its Fast-FoundationStereo TensorRT engines.
 
-## Remaining runtime onboarding
+## Runtime pipeline
 
-The mesh assets are ready for geometry-level use. Before autonomous transfer,
-the bread and holder still need their runtime pose representations, one or more
-Robotiq grasp candidates, collision-aware pick/transfer/place planning, and
-physical validation of the seated transform and actual material compliance.
+The runtime path uses the existing ZeroDex FR3/Robotiq stack, but estimates
+the bread, occupied source holder, and empty target holder independently as
+unconstrained full SE(3) objects:
+
+1. Role-specific SAM masks are acquired from all four calibrated Capture4
+   views.
+2. FoundPose proposes per-view CAD poses for the selected object identity.
+3. Candidates are scored across all views and jointly silhouette-refined.
+4. The fixed top grasp closes across bread thickness and approaches from the
+   measured bread crown direction.
+5. AutoDex collision/IK/approach checks preflight the grasp against both exact
+   holder collision meshes.
+6. The held bread is extracted along the measured source-holder outward axis.
+7. Its target pose is composed in the independently measured target-holder
+   frame. The hand moves to a preplacement pose 30 mm from the seated pose.
+8. Placement descends along the measured target-holder slot axis, releases,
+   retreats on that axis, and returns to clear view.
+
+No table normal, upright assumption, world-Z stroke, or support-plane pose
+constraint is used in these calculations. The two holder instances share one
+CAD/FoundPose representation but use distinct prompts and masks.
+
+The fixed top grasp and every trajectory are preflighted before robot motion.
+Plan-only is the default. Motion additionally requires
+`--execute --motion-confirmation MOVE_BREAD`.
+
+## Live commands
+
+Use the current local-only ZeroDex launch, calibration, robot configuration,
+meshes, and FoundPose representations:
+
+```bash
+cd /home/hyunsu/precision-moving-socket
+source demo/precision-insertion/config/zerodex_capture4_franka_20261204.env.sh
+source demo/precision-insertion/config/zerodex_capture4.env.sh
+export PYTHONPATH="$PWD/demo/bread-transfer:$PWD/demo/precision-insertion:$PWD${PYTHONPATH:+:$PYTHONPATH}"
+
+PY="$PRECISION_PLANNER_PY"
+LAUNCH=/home/hyunsu/precision_insertion_project/runtime/active_shared_data/AutoDex/precision_insertion/zerodex_capture4/launch.json
+ASSETS=/home/hyunsu/precision_insertion_project/assets/bread_transfer_20261217_final
+STAMP=$(date +%Y%m%d_%H%M%S)
+SCENE=/home/hyunsu/precision_insertion_project/runs/bread-transfer/scene_$STAMP
+
+"$PY" demo/bread-transfer/capture_bread_scene.py   --launch-config "$LAUNCH"   --asset-root "$ASSETS"   --foundpose-root "$ASSETS/foundpose_assets"   --output-dir "$SCENE"
+```
+
+Inspect the saved `bread/`, `source_holder/`, and `target_holder/` source,
+mask, and SAM-overlay images plus `scene_poses.json`. Then preflight from the
+live robot state without motion:
+
+```bash
+PLAN=/home/hyunsu/precision_insertion_project/runs/bread-transfer/plan_$STAMP
+"$PY" demo/bread-transfer/run_bread_transfer.py   --scene-poses "$SCENE/scene_poses.json"   --asset-root "$ASSETS"   --output-dir "$PLAN"   --read-live-start   --robot-config "$PRECISION_ROBOT_CONFIG"
+```
+
+After reviewing the measured poses and complete plan, execute from a fresh
+output directory:
+
+```bash
+EXEC=/home/hyunsu/precision_insertion_project/runs/bread-transfer/execute_$STAMP
+"$PY" demo/bread-transfer/run_bread_transfer.py   --scene-poses "$SCENE/scene_poses.json"   --asset-root "$ASSETS"   --output-dir "$EXEC"   --execute   --motion-confirmation MOVE_BREAD   --robot-config "$PRECISION_ROBOT_CONFIG"
+```
+
+All runtime inputs and outputs above are local SSD paths. NAS publication is a
+separate post-run operation.
+
+After both FoundPose representations are present, finalize and hash the runtime
+manifest:
+
+```bash
+"$PY" demo/bread-transfer/finalize_runtime_assets.py "$ASSETS" --write
+```
+
+`runtime_status.json` is authoritative for readiness. The initial PoC captures
+all three full-SE(3) object poses immediately before planning; it does not yet
+run online bread/holder tracking during robot motion. That extension is kept
+separate so the first physical validation does not silently claim a tracking
+capability that is not connected.
+
+## Validation boundary
+
+Geometry, full-SE(3) target construction, fixed-grasp planning, source/target
+axis strokes, and runtime entry points are covered by tests. The seated
+bread-to-holder transform is CAD-derived and must be confirmed from the first
+live pose overlay and plan-only result before the first physical execution.
+Actual holder contact, grasp compliance, and physical task success are not
+claimed until that execution is observed.

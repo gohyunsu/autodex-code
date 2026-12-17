@@ -36,49 +36,117 @@ def _mesh(path: Path, color, roughness: float = 0.75) -> pyrender.Mesh:
     return pyrender.Mesh.from_trimesh(source, material=material, smooth=True)
 
 
-def _bread_meshes(path: Path) -> list[pyrender.Mesh]:
-    """Render a dark crust shell with light inset crumb on both broad faces."""
+def _bread_meshes(
+    path: Path, texture_dir: Path | None = None
+) -> list[pyrender.Mesh]:
+    """Render independently photographed front, back, and crust surfaces."""
     source = trimesh.load(path, force="mesh", process=True)
+    if texture_dir is None:
+        face_paths = (None, None)
+        side_texture = None
+        side_color = (0.43, 0.30, 0.17, 1.0)
+    else:
+        import json
+
+        metadata = json.loads(
+            (texture_dir / "bread_texture_sources.json").read_text()
+        )
+        side_rgb = np.asarray(metadata["side_rgb_median"], dtype=np.float64) / 255.0
+        side_color = (*side_rgb.tolist(), 1.0)
+        face_paths = (
+            texture_dir / "bread_front_25322639.png",
+            texture_dir / "bread_back_25322639.png",
+        )
+        side_texture = Image.open(
+            texture_dir / "bread_side_upright.png"
+        ).convert("RGB")
     crust_material = pyrender.MetallicRoughnessMaterial(
-        baseColorFactor=(0.43, 0.30, 0.17, 1.0),
+        baseColorFactor=side_color,
+        baseColorTexture=side_texture,
+        emissiveTexture=side_texture,
+        emissiveFactor=(0.025, 0.025, 0.025) if side_texture else None,
         metallicFactor=0.0,
         roughnessFactor=0.96,
     )
-    crumb_material = pyrender.MetallicRoughnessMaterial(
-        baseColorFactor=(0.88, 0.70, 0.34, 1.0),
-        metallicFactor=0.0,
-        roughnessFactor=0.98,
+    vertices = np.asarray(source.vertices)
+    faces = np.asarray(source.faces)
+    min_cap = np.all(
+        np.isclose(vertices[faces, 1], source.bounds[0, 1], atol=1e-7), axis=1
+    )
+    max_cap = np.all(
+        np.isclose(vertices[faces, 1], source.bounds[1, 1], atol=1e-7), axis=1
+    )
+    side_faces = faces[~(min_cap | max_cap)]
+    used, inverse = np.unique(side_faces.reshape(-1), return_inverse=True)
+    side_vertices = vertices[used].copy()
+    center_x = float(np.mean(source.bounds[:, 0]))
+    center_z = float(np.mean(source.bounds[:, 2]))
+    side_uv = np.column_stack(
+        (
+            (
+                np.arctan2(
+                    side_vertices[:, 2] - center_z,
+                    side_vertices[:, 0] - center_x,
+                )
+                % (2.0 * np.pi)
+            )
+            / (2.0 * np.pi),
+            (side_vertices[:, 1] - source.bounds[0, 1])
+            / (source.bounds[1, 1] - source.bounds[0, 1]),
+        )
+    )
+    side_mesh = trimesh.Trimesh(
+        vertices=side_vertices,
+        faces=inverse.reshape((-1, 3)),
+        visual=trimesh.visual.texture.TextureVisuals(uv=side_uv),
+        process=False,
     )
     rendered = [
         pyrender.Mesh.from_trimesh(
-            source, material=crust_material, smooth=True
+            side_mesh, material=crust_material, smooth=True
         )
     ]
-    vertices = np.asarray(source.vertices)
-    faces = np.asarray(source.faces)
-    center_x = float(np.mean(source.bounds[:, 0]))
-    center_z = float(np.mean(source.bounds[:, 2]))
-    for face_y, outward_sign in (
-        (float(source.bounds[0, 1]), -1.0),
-        (float(source.bounds[1, 1]), 1.0),
+    for face_y, outward_sign, texture_path in (
+        (float(source.bounds[0, 1]), -1.0, face_paths[0]),
+        (float(source.bounds[1, 1]), 1.0, face_paths[1]),
     ):
+        face_texture = (
+            Image.open(texture_path).convert("RGB") if texture_path else None
+        )
+        face_material = pyrender.MetallicRoughnessMaterial(
+            baseColorFactor=(1.0, 1.0, 1.0, 1.0)
+            if face_texture
+            else (0.80, 0.75, 0.58, 1.0),
+            baseColorTexture=face_texture,
+            emissiveTexture=face_texture,
+            emissiveFactor=(0.025, 0.025, 0.025) if face_texture else None,
+            metallicFactor=0.0,
+            roughnessFactor=0.98,
+        )
         face_mask = np.all(
             np.isclose(vertices[faces, 1], face_y, atol=1e-7), axis=1
         )
         cap_faces = faces[face_mask]
         used, inverse = np.unique(cap_faces.reshape(-1), return_inverse=True)
         cap_vertices = vertices[used].copy()
-        cap_vertices[:, 0] = center_x + 0.86 * (cap_vertices[:, 0] - center_x)
-        cap_vertices[:, 2] = center_z + 0.86 * (cap_vertices[:, 2] - center_z)
         cap_vertices[:, 1] = face_y + outward_sign * 0.00015
+        uv = np.column_stack(
+            (
+                (cap_vertices[:, 0] - source.bounds[0, 0])
+                / (source.bounds[1, 0] - source.bounds[0, 0]),
+                (cap_vertices[:, 2] - source.bounds[0, 2])
+                / (source.bounds[1, 2] - source.bounds[0, 2]),
+            )
+        )
         crumb = trimesh.Trimesh(
             vertices=cap_vertices,
             faces=inverse.reshape((-1, 3)),
+            visual=trimesh.visual.texture.TextureVisuals(uv=uv),
             process=False,
         )
         rendered.append(
             pyrender.Mesh.from_trimesh(
-                crumb, material=crumb_material, smooth=False
+                crumb, material=face_material, smooth=False
             )
         )
     return rendered
@@ -91,14 +159,23 @@ def main() -> int:
     parser.add_argument("output", type=Path)
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
+    parser.add_argument("--bread-texture-dir", type=Path)
+    parser.add_argument(
+        "--bread-mesh", type=Path,
+        help="Optional appearance mesh; defaults to the processed metric mesh",
+    )
     args = parser.parse_args()
     root = args.asset_root.expanduser().resolve()
 
     bread_id = "bread_slice_rigid_v1"
     holder_id = "bread_slice_stand_v1"
-    bread_path = root / "object_processing" / bread_id / "processed_data/mesh/simplified.obj"
+    bread_path = (
+        args.bread_mesh.expanduser().resolve()
+        if args.bread_mesh
+        else root / "object_processing" / bread_id / "processed_data/mesh/simplified.obj"
+    )
     holder_path = root / "object_processing" / holder_id / "processed_data/mesh/simplified.obj"
-    bread_meshes = _bread_meshes(bread_path)
+    bread_meshes = _bread_meshes(bread_path, args.bread_texture_dir)
     holder = _mesh(holder_path, (0.46, 0.49, 0.54, 1.0), 0.90)
 
     scene = pyrender.Scene(
