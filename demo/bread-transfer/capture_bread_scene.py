@@ -91,6 +91,44 @@ def _holder_role_identity_diagnostic(
     }
 
 
+def _assign_holder_roles_by_bread(
+    *, objects: dict, holder_from_bread_seated: np.ndarray,
+) -> dict:
+    """Bind identical holder instances to task roles using measured geometry.
+
+    The source instance is the holder whose CAD-seated bread origin is nearest
+    the independently measured bread origin.  This only resolves a possible
+    semantic prompt swap; it does not alter any measured pose or impose a
+    support/table orientation.
+    """
+    bread = np.asarray(objects["bread"]["pose_robot"], dtype=np.float64)
+    errors = {}
+    for role in ("source_holder", "target_holder"):
+        holder = np.asarray(objects[role]["pose_robot"], dtype=np.float64)
+        predicted = holder @ holder_from_bread_seated
+        errors[role] = float(np.linalg.norm(
+            bread[:3, 3] - predicted[:3, 3]))
+    swapped = errors["target_holder"] < errors["source_holder"]
+    if swapped:
+        source = dict(objects["target_holder"])
+        target = dict(objects["source_holder"])
+        source["role"] = "source_holder"
+        target["role"] = "target_holder"
+        source["assigned_from_prompt_role"] = "target_holder"
+        target["assigned_from_prompt_role"] = "source_holder"
+        objects["source_holder"] = source
+        objects["target_holder"] = target
+    else:
+        objects["source_holder"]["assigned_from_prompt_role"] = "source_holder"
+        objects["target_holder"]["assigned_from_prompt_role"] = "target_holder"
+    return {
+        "method": "nearest_nominal_seated_bread_origin",
+        "translation_error_m_by_prompt_role": errors,
+        "swapped": bool(swapped),
+        "table_or_support_constraint": False,
+    }
+
+
 def _object_paths(
     *, asset_root: Path, foundpose_root: Path, object_name: str,
 ) -> tuple[Path, Path]:
@@ -233,6 +271,14 @@ def capture_bread_scene(
                 row["foundpose_root"] = str(local_foundpose)
                 record["objects"][role] = row
                 _atomic_json(output / "scene_poses.json", record)
+
+    # Resolve a possible semantic source/target prompt swap without changing
+    # either measured pose. The same-instance mask diagnostic below remains
+    # authoritative when both prompts collapsed to one physical holder.
+    record["holder_role_assignment"] = _assign_holder_roles_by_bread(
+        objects=record["objects"],
+        holder_from_bread_seated=holder_from_bread_seated)
+    _atomic_json(output / "scene_poses.json", record)
 
     # Keep bread and source-holder poses independent.  A bread slice can lean
     # in the source slot, so composing the source pose from a nominal seated

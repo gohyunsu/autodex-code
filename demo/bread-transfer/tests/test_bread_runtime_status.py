@@ -72,3 +72,26 @@ def test_holder_role_identity_uses_direct_multiview_mask_overlap(tmp_path):
         evidence_root=tmp_path, camera_ids=camera_ids)
     assert distinct["all_views_same_instance"] is False
     assert distinct["table_or_support_constraint"] is False
+
+def test_holder_roles_follow_nearest_measured_seated_relation():
+    import numpy as np
+    import capture_bread_scene
+
+    def pose(x):
+        value = np.eye(4)
+        value[0, 3] = x
+        return value
+
+    objects = {
+        "bread": {"pose_robot": pose(0.0).tolist()},
+        "source_holder": {"pose_robot": pose(0.5).tolist()},
+        "target_holder": {"pose_robot": pose(0.0).tolist()},
+    }
+    diagnostic = capture_bread_scene._assign_holder_roles_by_bread(
+        objects=objects, holder_from_bread_seated=np.eye(4))
+    assert diagnostic["swapped"] is True
+    assert objects["source_holder"]["assigned_from_prompt_role"] == (
+        "target_holder")
+    assert objects["target_holder"]["assigned_from_prompt_role"] == (
+        "source_holder")
+    assert diagnostic["table_or_support_constraint"] is False
