@@ -1,0 +1,49 @@
+{
+  "method": "capture4_fast_foundationstereo_table_plane_distance",
+  "requested_camera_pair": [
+    "25305462",
+    "25322642"
+  ],
+  "left_camera": "25322642",
+  "right_camera": "25305462",
+  "camera_order_auto_corrected": true,
+  "baseline_m": 0.07079913451842222,
+  "rectified_size": [
+    672,
+    448
+  ],
+  "K_rect": [
+    [
+      387.15175048405536,
+      0.0,
+      337.42842864990234
+    ],
+    [
+      0.0,
+      387.15175048405536,
+      225.1998634338379
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "valid_depth_fraction": 0.9240274234693877,
+  "bread_mask_pixels": 3668,
+  "bread_valid_pixels": 2637,
+  "bread_plausible_pixels": 2637,
+  "table_ring_pixels": 17754,
+  "table_plane_normal_rect_left": [
+    -0.037496347143504034,
+    -0.7096163705900814,
+    -0.7035898169682775
+  ],
+  "table_plane_offset_m": 0.618902767582139,
+  "table_plane_residual_median_mm": 0.7411418991918883,
+  "table_plane_residual_p90_mm": 2.221001190452166,
+  "thickness_median_mm": 21.430127694277434,
+  "thickness_trimmed_mean_mm": 20.946383145794123,
+  "thickness_p10_mm": 15.699060114795428,
+  "thickness_p90_mm": 24.05070481083427
+}

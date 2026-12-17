@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "cameras": ["25305462", "25322639", "25322642", "26053248"],
+  "stereo_thickness_results": [
+    {
+      "name": "flat_front",
+      "result": "../assets/measurements/stereo_flat_front_20261217.json"
+    },
+    {
+      "name": "flat_back",
+      "result": "../assets/measurements/stereo_flat_back_20261217.json"
+    }
+  ],
+  "observations": [
+    {
+      "name": "flat_front",
+      "role": "face_outline",
+      "directory": "bread_sam3_overlay_lit_20261217"
+    },
+    {
+      "name": "flat_back",
+      "role": "face_outline",
+      "directory": "bread_flipped_sam3_overlay_20261217"
+    },
+    {
+      "name": "upright_free",
+      "role": "thickness",
+      "directory": "bread_upright_free_sam3_20261217"
+    },
+    {
+      "name": "upright_alt",
+      "role": "thickness",
+      "directory": "bread_upright_alt_sam3_20261217"
+    },
+    {
+      "name": "upright_alt2",
+      "role": "thickness",
+      "directory": "bread_upright_alt2_sam3_20261217"
+    },
+    {
+      "name": "upright_flipped",
+      "role": "thickness",
+      "directory": "bread_upright_flipped_sam3_retry_20261217"
+    },
+    {
+      "name": "seated_reference",
+      "role": "target_reference_only",
+      "directory": "bread_seated_sam3_bread_only_20261217"
+    }
+  ]
+}
