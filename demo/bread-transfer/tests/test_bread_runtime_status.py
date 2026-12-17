@@ -47,3 +47,28 @@ def test_scene_capture_measures_bread_and_both_holders_independently():
 
     assert capture_bread_scene._MEASURED_ROLES == (
         "bread", "source_holder", "target_holder")
+
+def test_holder_role_identity_uses_direct_multiview_mask_overlap(tmp_path):
+    import cv2
+    import numpy as np
+    import capture_bread_scene
+
+    camera_ids = ("a", "b")
+    for role in ("source_holder", "target_holder"):
+        (tmp_path / role).mkdir()
+    mask = np.zeros((20, 20), dtype=np.uint8)
+    mask[4:16, 5:15] = 255
+    for serial in camera_ids:
+        cv2.imwrite(
+            str(tmp_path / "source_holder" / f"{serial}_mask.png"), mask)
+        cv2.imwrite(
+            str(tmp_path / "target_holder" / f"{serial}_mask.png"), mask)
+    same = capture_bread_scene._holder_role_identity_diagnostic(
+        evidence_root=tmp_path, camera_ids=camera_ids)
+    assert same["all_views_same_instance"] is True
+    shifted = np.roll(mask, 8, axis=1)
+    cv2.imwrite(str(tmp_path / "target_holder" / "b_mask.png"), shifted)
+    distinct = capture_bread_scene._holder_role_identity_diagnostic(
+        evidence_root=tmp_path, camera_ids=camera_ids)
+    assert distinct["all_views_same_instance"] is False
+    assert distinct["table_or_support_constraint"] is False

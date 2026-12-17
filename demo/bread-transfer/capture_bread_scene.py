@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
+import cv2
 import numpy as np
 
 from bread_transfer.perception import collect_and_refine_rigid_object
@@ -48,6 +49,46 @@ def _atomic_json(path: Path, record: dict) -> None:
         json.dumps(record, indent=2, sort_keys=True, allow_nan=False) + "\n",
         encoding="utf-8")
     temporary.replace(path)
+
+
+def _holder_role_identity_diagnostic(
+    *, evidence_root: Path, camera_ids: tuple[str, ...],
+    indistinguishable_iou: float = 0.98,
+) -> dict:
+    """Compare role masks directly; this is identity evidence, not geometry.
+
+    Two distinct rigid holders cannot project to effectively the same pixels
+    in every calibrated camera. This catches a semantic prompt collapse
+    without assuming a table plane, holder orientation, or inter-holder
+    distance.
+    """
+    root = Path(evidence_root)
+    per_view = {}
+    for serial in camera_ids:
+        source = cv2.imread(
+            str(root / "source_holder" / f"{serial}_mask.png"),
+            cv2.IMREAD_GRAYSCALE)
+        target = cv2.imread(
+            str(root / "target_holder" / f"{serial}_mask.png"),
+            cv2.IMREAD_GRAYSCALE)
+        if source is None or target is None or source.shape != target.shape:
+            raise ValueError(f"missing holder identity masks for {serial}")
+        source = source > 0
+        target = target > 0
+        union = int(np.count_nonzero(source | target))
+        per_view[serial] = (
+            0.0 if union == 0 else
+            float(np.count_nonzero(source & target) / union))
+    indistinguishable = bool(
+        per_view and all(value >= indistinguishable_iou
+                         for value in per_view.values()))
+    return {
+        "method": "per_view_role_mask_iou",
+        "per_view_iou": per_view,
+        "indistinguishable_iou": float(indistinguishable_iou),
+        "all_views_same_instance": indistinguishable,
+        "table_or_support_constraint": False,
+    }
 
 
 def _object_paths(
@@ -228,8 +269,14 @@ def capture_bread_scene(
         }
         for role in _MEASURED_ROLES
     }
-    record["planning_ready"] = True
-    record["planning_blockers"] = []
+    identity = _holder_role_identity_diagnostic(
+        evidence_root=output, camera_ids=tuple(sorted(launch.camera_ids)))
+    record["planning_diagnostics"]["holder_role_identity"] = identity
+    role_collapse = identity["all_views_same_instance"]
+    record["planning_ready"] = not role_collapse
+    record["planning_blockers"] = (
+        ["source_and_target_holder_masks_are_the_same_instance"]
+        if role_collapse else [])
     record["complete"] = True
     _atomic_json(output / "scene_poses.json", record)
     return record
