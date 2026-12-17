@@ -487,6 +487,7 @@ def register_profile_charuco_board(launch: SessionLaunch) -> None:
 def open_session_cameras(
     launch: SessionLaunch,
     *, init_ports: tuple[int, int, int] | None = None,
+    init_daemon_ips: tuple[str, ...] | None = None,
     init_command_timeout_ms: int = 5000,
     init_command_retries: int = 2,
 ) -> Iterator[OpenSessionCameras]:
@@ -540,8 +541,10 @@ def open_session_cameras(
         finally:
             sender_module.get_pc_ip = original_get_pc_ip
         init_ips_raw = os.environ.get("PRECISION_INIT_DAEMON_IPS")
-        init_ips = (tuple(part.strip() for part in init_ips_raw.split(","))
-                    if init_ips_raw else launch.capture_ips)
+        init_ips = (
+            tuple(init_daemon_ips) if init_daemon_ips is not None else
+            tuple(part.strip() for part in init_ips_raw.split(","))
+            if init_ips_raw else launch.capture_ips)
         if len(init_ips) != len(launch.pc_list):
             raise ValueError(
                 "PRECISION_INIT_DAEMON_IPS must have one IP per capture PC")

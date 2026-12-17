@@ -411,6 +411,7 @@ def test_open_camera_context_survives_socket_start_until_trial_is_done(
     _stub_time(monkeypatch)
     loaded = launch.load_session_launch(config)
     events = []
+    monkeypatch.setenv("PRECISION_INIT_DAEMON_IPS", "127.0.0.1")
 
     class Snapshot:
         def __init__(self, *_args):
@@ -421,6 +422,7 @@ def test_open_camera_context_survives_socket_start_until_trial_is_done(
 
     class Init:
         def __init__(self, *_args, **kwargs):
+            assert _args[1] == ["192.0.2.1"]
             assert kwargs == {"port_mask": 15006, "port_pose": 15007,
                               "port_cmd": 16893,
                               "command_timeout_ms": 5000,
@@ -458,7 +460,8 @@ def test_open_camera_context_survives_socket_start_until_trial_is_done(
 
     monkeypatch.setattr(launch, "start_precision_session", start)
     with launch.open_session_cameras(
-            loaded, init_ports=(15006, 15007, 16893)) as cameras:
+            loaded, init_ports=(15006, 15007, 16893),
+            init_daemon_ips=loaded.capture_ips) as cameras:
         assert cameras.start() is not None
         assert isinstance(cameras.init_orchestrator, Init)
         assert events == ["snapshot_open", "tap_open", "init_open",

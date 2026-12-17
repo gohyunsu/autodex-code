@@ -120,8 +120,15 @@ cd /home/hyunsu/precision-moving-socket
 source demo/precision-insertion/config/zerodex_capture4_franka_20261204.env.sh
 source demo/precision-insertion/config/zerodex_capture4.env.sh
 export PYTHONPATH="$PRECISION_EXTRA_PYTHONPATH:$PRECISION_CUROBO_PYTHONPATH:$PWD/demo/bread-transfer:$PWD/demo/precision-insertion:$PWD${PYTHONPATH:+:$PYTHONPATH}"
-export PRECISION_ATTACH_CAMERAS=0
-export PRECISION_INIT_DAEMON_IPS=147.46.219.136
+
+# Install once. This workstation-owned process keeps Capture4 streaming;
+# perception jobs attach without rearming or stopping the shared cameras.
+install -Dm644 \
+  demo/precision-insertion/config/precision-bread-camera-owner.service \
+  "$HOME/.config/systemd/user/precision-bread-camera-owner.service"
+systemctl --user daemon-reload
+systemctl --user enable --now precision-bread-camera-owner.service
+export PRECISION_ATTACH_CAMERAS=1
 
 PY="$PRECISION_PLANNER_PY"
 LAUNCH=/home/hyunsu/precision_insertion_project/runtime/active_shared_data/AutoDex/precision_insertion/zerodex_capture4/launch.json

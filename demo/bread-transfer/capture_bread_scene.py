@@ -230,6 +230,7 @@ def capture_bread_scene(
     with stream_context:
         with open_session_cameras(
                 launch, init_ports=init_ports,
+                init_daemon_ips=launch.capture_ips,
                 init_command_timeout_ms=init_command_timeout_ms,
                 init_command_retries=1) as cameras:
             for role in measured_roles:

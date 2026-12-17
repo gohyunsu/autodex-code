@@ -1,0 +1,14 @@
+[Unit]
+Description=ZeroDex bread-transfer camera stream owner
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hyunsu/precision-moving-socket
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/bin/bash -lc 'source demo/precision-insertion/config/zerodex_capture4_franka_20261204.env.sh && source demo/precision-insertion/config/zerodex_capture4.env.sh && export PYTHONPATH="$PRECISION_EXTRA_PYTHONPATH:$PRECISION_CUROBO_PYTHONPATH:$PWD/demo/precision-insertion:$PWD${PYTHONPATH:+:$PYTHONPATH}" && exec "$PRECISION_PLANNER_PY" demo/precision-insertion/hold_zerodex_camera_stream.py --launch-config /home/hyunsu/precision_insertion_project/runtime/active_shared_data/AutoDex/precision_insertion/zerodex_capture4/launch.json'
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
