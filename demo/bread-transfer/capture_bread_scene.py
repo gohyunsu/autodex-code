@@ -193,6 +193,10 @@ def main(argv: list[str] | None = None) -> int:
         default=Path(
             "/home/capture4/hyunsu/bread_transfer_runtime_20261217"))
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument(
+        "--init-ports", nargs=3, type=int, default=(15006, 15007, 16893),
+        metavar=("MASK", "POSE", "CMD"),
+        help="Mask, pose, and command ports for the selected Init daemon.")
     parser.add_argument("--silhouette-iterations", type=int, default=100)
     args = parser.parse_args(argv)
     result = capture_bread_scene(
