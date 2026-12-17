@@ -151,8 +151,13 @@ def capture_bread_scene(
     init_ports: tuple[int, int, int] = (15006, 15007, 16893),
     init_command_timeout_ms: int = 180000,
     silhouette_iterations: int = 100,
+    measured_roles: tuple[str, ...] = _MEASURED_ROLES,
 ) -> dict:
-    """Capture one bread and two holder poses without any support constraint."""
+    """Capture requested rigid-object roles without any support constraint."""
+    measured_roles = tuple(measured_roles)
+    if (not measured_roles or len(set(measured_roles)) != len(measured_roles)
+            or any(role not in _ROLES for role in measured_roles)):
+        raise ValueError("measured_roles must be a non-empty role subset")
     output = Path(output_dir).expanduser().resolve()
     if output.exists():
         raise FileExistsError(output)
@@ -227,7 +232,7 @@ def capture_bread_scene(
                 launch, init_ports=init_ports,
                 init_command_timeout_ms=init_command_timeout_ms,
                 init_command_retries=1) as cameras:
-            for role in _MEASURED_ROLES:
+            for role in measured_roles:
                 item = objects[role]
                 object_name = item["object_name"]
                 prompt = item["sam_prompt"]
@@ -271,6 +276,14 @@ def capture_bread_scene(
                 row["foundpose_root"] = str(local_foundpose)
                 record["objects"][role] = row
                 _atomic_json(output / "scene_poses.json", record)
+
+    if measured_roles != _MEASURED_ROLES:
+        record["capture_scope"] = "partial_object_observation"
+        record["planning_ready"] = False
+        record["planning_blockers"] = ["partial_capture_not_a_planning_scene"]
+        record["complete"] = True
+        _atomic_json(output / "scene_poses.json", record)
+        return record
 
     # Resolve a possible semantic source/target prompt swap without changing
     # either measured pose. The same-instance mask diagnostic below remains

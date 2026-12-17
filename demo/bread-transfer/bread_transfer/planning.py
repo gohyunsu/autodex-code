@@ -21,8 +21,9 @@ from precision_insertion.end_effector import end_effector_spec
 from precision_insertion.planner_factory import selected_fr3_planner_config_options
 
 from .targets import (
-    BreadTopGrasp, BreadTransferGeometry, BreadTransferTargets,
-    build_top_grasp, build_transfer_targets,
+    BreadAlignment, BreadTopGrasp, BreadTransferGeometry,
+    BreadTransferTargets, align_held_bread, build_top_grasp,
+    build_transfer_targets,
 )
 
 
@@ -94,6 +95,94 @@ def _fixed_candidate(grasp: BreadTopGrasp, *, grasp_q: float) -> tuple:
         [("bread_transfer", "fixed_top_grasp", "000")],
         [np.asarray([0.0], dtype=np.float32)],
     )
+
+
+@dataclass(frozen=True)
+class BreadPreplacementCorrection:
+    """Full-SE(3) correction from observed held bread to target bread pose."""
+
+    alignment: BreadAlignment
+    trajectory: np.ndarray
+
+    def to_record(self) -> dict:
+        return {
+            "schema": "bread_preplacement_correction_v1",
+            "frame_policy": "full_se3_no_table_normal_constraint",
+            "translation_m":
+                self.alignment.translation_m.tolist(),
+            "rotation_angle_deg":
+                self.alignment.rotation_angle_deg,
+            "T_robot_bread_observed":
+                self.alignment.T_robot_bread_observed.tolist(),
+            "T_robot_bread_target":
+                self.alignment.T_robot_bread_target.tolist(),
+            "T_bread_hand_observed":
+                self.alignment.T_bread_hand_observed.tolist(),
+            "T_robot_hand_target":
+                self.alignment.T_robot_hand_target.tolist(),
+            "waypoints": int(len(self.trajectory)),
+        }
+
+
+def plan_preplacement_correction(
+    *, planner, current_full_qpos: np.ndarray,
+    T_robot_bread_observed: np.ndarray,
+    T_robot_bread_target: np.ndarray, scene_cfg: dict,
+) -> BreadPreplacementCorrection:
+    """Plan one 6-DoF held-object correction at the target-holder mouth."""
+    current = np.asarray(current_full_qpos, dtype=np.float32)
+    if current.shape != (8,) or not np.all(np.isfinite(current)):
+        raise ValueError("bread correction needs one finite FR3+Robotiq 8-vector")
+    measured_hand = np.asarray(planner.fk_wrist(current), dtype=np.float64)
+    alignment = align_held_bread(
+        T_robot_bread_observed=T_robot_bread_observed,
+        T_robot_hand_measured=measured_hand,
+        T_robot_bread_target=T_robot_bread_target)
+    result = planner.plan_cartesian_pose(
+        current, alignment.T_robot_hand_target,
+        scene_cfg=scene_cfg, include_obj_obstacle=False,
+        return_result=True, lock_hand=True,
+        timing_phase="bread_preplacement_correction")
+    return BreadPreplacementCorrection(
+        alignment=alignment,
+        trajectory=_trajectory(result, "held bread preplacement correction"))
+
+
+def plan_target_axis_descent(
+    *, planner, start_full_qpos: np.ndarray, targets: BreadTransferTargets,
+    scene_cfg: dict, axis_step_m: float = 0.002,
+) -> np.ndarray:
+    """Plan the final stroke from the current corrected preplacement state."""
+    start = np.asarray(start_full_qpos, dtype=np.float32)
+    start_wrist = planner.fk_wrist(start)
+    end_wrist = np.asarray(start_wrist, dtype=np.float64).copy()
+    end_wrist[:3, 3] += (
+        targets.target_placement_axis_robot * targets.axial_travel_m)
+    result = plan_jacobian_axis_stroke(
+        planner, start, start_wrist, end_wrist,
+        axis_robot=targets.target_placement_axis_robot,
+        scene_cfg=scene_cfg, expected_travel_m=targets.axial_travel_m,
+        step_m=axis_step_m, required_static_mesh_name="target_holder")
+    return _trajectory(result, "target-holder-axis placement")
+
+
+def plan_target_axis_retreat(
+    *, planner, released_full_qpos: np.ndarray,
+    targets: BreadTransferTargets, scene_cfg: dict,
+    axis_step_m: float = 0.002,
+) -> np.ndarray:
+    """Plan open-gripper retreat opposite the measured holder axis."""
+    start = np.asarray(released_full_qpos, dtype=np.float32)
+    start_wrist = planner.fk_wrist(start)
+    end_wrist = np.asarray(start_wrist, dtype=np.float64).copy()
+    retreat_axis = -targets.target_placement_axis_robot
+    end_wrist[:3, 3] += retreat_axis * targets.axial_travel_m
+    result = plan_jacobian_axis_stroke(
+        planner, start, start_wrist, end_wrist,
+        axis_robot=retreat_axis, scene_cfg=scene_cfg,
+        expected_travel_m=targets.axial_travel_m, step_m=axis_step_m,
+        required_static_mesh_name="target_holder")
+    return _trajectory(result, "post-release holder-axis retreat")
 
 
 @dataclass(frozen=True)
@@ -183,16 +272,9 @@ def plan_bread_transfer(
         lock_hand=True, timing_phase="bread_transfer_preflight")
     transfer = _trajectory(transfer_result, "held bread transfer")
 
-    descent_start_wrist = planner.fk_wrist(transfer[-1])
-    descent_end_wrist = descent_start_wrist.copy()
-    descent_end_wrist[:3, 3] += (
-        targets.target_placement_axis_robot * targets.axial_travel_m)
-    descent_result = plan_jacobian_axis_stroke(
-        planner, transfer[-1], descent_start_wrist, descent_end_wrist,
-        axis_robot=targets.target_placement_axis_robot, scene_cfg=scene,
-        expected_travel_m=targets.axial_travel_m, step_m=axis_step_m,
-        required_static_mesh_name="target_holder")
-    descent = _trajectory(descent_result, "target-holder-axis placement")
+    descent = plan_target_axis_descent(
+        planner=planner, start_full_qpos=transfer[-1], targets=targets,
+        scene_cfg=scene, axis_step_m=axis_step_m)
 
     scene_released = {
         "cuboid": dict(base_cuboids),
@@ -205,16 +287,9 @@ def plan_bread_transfer(
     }
     release_start = np.asarray(descent[-1], dtype=np.float32).copy()
     release_start[7:] = 0.0
-    retreat_start_wrist = planner.fk_wrist(release_start)
-    retreat_end_wrist = retreat_start_wrist.copy()
-    retreat_end_wrist[:3, 3] -= (
-        targets.target_placement_axis_robot * targets.axial_travel_m)
-    retreat_result = plan_jacobian_axis_stroke(
-        planner, release_start, retreat_start_wrist, retreat_end_wrist,
-        axis_robot=-targets.target_placement_axis_robot,
-        scene_cfg=scene_released, expected_travel_m=targets.axial_travel_m,
-        step_m=axis_step_m, required_static_mesh_name="target_holder")
-    retreat = _trajectory(retreat_result, "post-release holder-axis retreat")
+    retreat = plan_target_axis_retreat(
+        planner=planner, released_full_qpos=release_start, targets=targets,
+        scene_cfg=scene_released, axis_step_m=axis_step_m)
     retract = planner.plan_js_to_init(
         scene_released, retreat[-1, :7],
         start_hand_qpos=np.asarray([0.0], dtype=np.float32))

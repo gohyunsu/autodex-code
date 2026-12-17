@@ -93,3 +93,35 @@ def test_scene_names_only_bread_as_moving_target(tmp_path: Path):
         T_robot_bread=_pose(), T_robot_source_holder=_pose(.1, 0, 0),
         T_robot_target_holder=_pose(.2, 0, 0))
     assert set(scene["mesh"]) == {"target", "source_holder", "target_holder"}
+
+
+def test_preplacement_correction_preserves_measured_held_relation():
+    observed = _pose(.46, .03, .31)
+    target = _pose(.58, -.08, .25)
+    measured_hand = _pose(.46, .03, .45)
+
+    class CorrectionPlanner:
+        def __init__(self):
+            self.target = None
+
+        def fk_wrist(self, _q):
+            return measured_hand
+
+        def plan_cartesian_pose(self, start, target_pose, **kwargs):
+            self.target = np.asarray(target_pose)
+            assert kwargs["include_obj_obstacle"] is False
+            assert kwargs["lock_hand"] is True
+            return SimpleNamespace(
+                success=True, trajectory=np.stack([start, start]))
+
+    planner = CorrectionPlanner()
+    result = planning.plan_preplacement_correction(
+        planner=planner, current_full_qpos=np.zeros(8),
+        T_robot_bread_observed=observed,
+        T_robot_bread_target=target, scene_cfg={"mesh": {}})
+    relation = np.linalg.inv(observed) @ measured_hand
+    np.testing.assert_allclose(planner.target, target @ relation)
+    np.testing.assert_allclose(
+        result.alignment.T_robot_hand_target, target @ relation)
+    assert result.to_record()["frame_policy"] == (
+        "full_se3_no_table_normal_constraint")

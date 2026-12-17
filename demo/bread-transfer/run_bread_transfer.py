@@ -2,8 +2,10 @@
 """Plan or execute one full-SE(3) bread transfer between measured holders.
 
 Planning is the default. Robot motion requires both --execute and the explicit
-MOVE_BREAD confirmation token. All trajectories are preflighted before the
-first command. The source extraction follows the local CAD axis of the
+MOVE_BREAD confirmation token. Nominal trajectories are preflighted before
+the first command. In online-correction mode, the final correction, descent,
+and retreat are planned from the observed state while the robot is stopped at
+preplacement. The source extraction follows the local CAD axis of the
 independently measured source-holder pose, while placement follows the
 independently measured target-holder axis;
 neither stroke is tied to robot/world Z.
@@ -21,7 +23,10 @@ from typing import Any
 
 import numpy as np
 
-from bread_transfer.planning import new_bread_planner, plan_bread_transfer
+from bread_transfer.planning import (
+    new_bread_planner, plan_bread_transfer, plan_preplacement_correction,
+    plan_target_axis_descent, plan_target_axis_retreat,
+)
 from bread_transfer.targets import BreadTransferGeometry
 
 
@@ -86,8 +91,10 @@ def _save_trajectories(path: Path, plan) -> None:
         wrist_pick=np.asarray(plan.pickup.wrist_se3, dtype=np.float64))
 
 
-def _execute_plan(*, executor, planner, plan) -> dict[str, Any]:
-    """Execute the already-preflighted chain without inventing new geometry."""
+def _execute_plan(
+    *, executor, planner, plan, observe_held_bread_pose=None,
+) -> dict[str, Any]:
+    """Execute nominal motion or correct from an online held-bread pose."""
     stages: list[dict[str, Any]] = []
 
     def run(name: str, function):
@@ -120,16 +127,51 @@ def _execute_plan(*, executor, planner, plan) -> dict[str, Any]:
         plan.extraction, measured_grasp_q))
     run("transfer_to_target_preplacement", lambda: executor.execute_lift(
         plan.transfer, measured_grasp_q))
+
+    correction = None
+    descent = plan.nominal_descent
+    if observe_held_bread_pose is not None:
+        observed_bread = run(
+            "observe_held_bread_at_preplacement",
+            observe_held_bread_pose)
+        current_arm = np.asarray(executor.get_arm_qpos(), dtype=np.float32)[:7]
+        current_hand, _held_state_source = executor.get_hand_qpos()
+        current = np.concatenate([
+            current_arm, np.asarray(current_hand, dtype=np.float32)])
+        correction = run(
+            "plan_full_se3_preplacement_correction",
+            lambda: plan_preplacement_correction(
+                planner=planner, current_full_qpos=current,
+                T_robot_bread_observed=observed_bread,
+                T_robot_bread_target=plan.targets.T_robot_bread_preplacement,
+                scene_cfg=plan.scene_pickup))
+        run("execute_full_se3_preplacement_correction",
+            lambda: executor.execute_lift(
+                correction.trajectory, measured_grasp_q))
+        descent = run(
+            "plan_corrected_target_holder_axis_descent",
+            lambda: plan_target_axis_descent(
+                planner=planner,
+                start_full_qpos=correction.trajectory[-1],
+                targets=plan.targets, scene_cfg=plan.scene_pickup))
     run("target_holder_axis_descent", lambda: executor.execute_lift(
-        plan.nominal_descent, measured_grasp_q))
+        descent, measured_grasp_q))
     run("release", lambda: executor.release(
         plan.pickup, open_to_init=True))
 
     open_q, open_source = executor.get_hand_qpos()
     open_q = np.asarray(open_q, dtype=np.float64)
+    retreat = plan.nominal_retreat
+    if correction is not None:
+        released = np.asarray(descent[-1], dtype=np.float32).copy()
+        released[7:] = open_q
+        retreat = run(
+            "plan_corrected_target_holder_axis_retreat",
+            lambda: plan_target_axis_retreat(
+                planner=planner, released_full_qpos=released,
+                targets=plan.targets, scene_cfg=plan.scene_released))
     run("target_holder_axis_retreat", lambda: executor.follow_joint_trajectory(
-        plan.nominal_retreat,
-        np.tile(open_q, (len(plan.nominal_retreat), 1))))
+        retreat, np.tile(open_q, (len(retreat), 1))))
     executor.set_speed_profile_object(plan.scene_released)
     run("clear_view_retract", lambda: executor.follow_joint_trajectory(
         plan.retract, np.tile(open_q, (len(plan.retract), 1))))
@@ -137,6 +179,8 @@ def _execute_plan(*, executor, planner, plan) -> dict[str, Any]:
         "measured_grasp_q": np.asarray(measured_grasp_q).tolist(),
         "open_hand_q": open_q.tolist(),
         "open_hand_source": open_source,
+        "preplacement_correction": (
+            None if correction is None else correction.to_record()),
         "stages": stages,
     }
 
@@ -145,6 +189,10 @@ def run_bread_transfer(
     *, scene_poses: Path, asset_root: Path, output_dir: Path,
     start_q: np.ndarray | None, execute: bool, read_live_start: bool,
     motion_confirmation: str, robot_config: Path | None,
+    online_preplacement_correction: bool = False,
+    remote_runtime_root: Path = Path(
+        "/home/capture4/hyunsu/bread_transfer_runtime_20261217"),
+    init_ports: tuple[int, int, int] = (15106, 15107, 16993),
 ) -> dict:
     output = Path(output_dir).expanduser().resolve()
     if output.exists():
@@ -202,14 +250,38 @@ def run_bread_transfer(
             "plan": plan.to_record(),
             "planned_trajectories": str(plan_path),
             "execution": None,
+            "online_preplacement_correction":
+                bool(online_preplacement_correction),
         }
         _atomic_json(output / "run.json", report)
         if execute:
             report["status"] = "execution_started"
             _atomic_json(output / "run.json", report)
             try:
+                observe_held_bread_pose = None
+                if online_preplacement_correction:
+                    def observe_held_bread_pose():
+                        from capture_bread_scene import capture_bread_scene
+
+                        observed_dir = output / "held_bread_preplacement"
+                        observed = capture_bread_scene(
+                            launch_config=Path(scene["launch_config"]),
+                            runtime_config=Path(scene["runtime_config"]),
+                            asset_root=Path(asset_root),
+                            foundpose_root=Path(
+                                scene["objects"]["bread"]["foundpose_root"]
+                            ).parent,
+                            remote_runtime_root=Path(remote_runtime_root),
+                            output_dir=observed_dir,
+                            init_ports=tuple(init_ports),
+                            measured_roles=("bread",))
+                        return np.asarray(
+                            observed["objects"]["bread"]["pose_robot"],
+                            dtype=np.float64)
+
                 report["execution"] = _execute_plan(
-                    executor=executor, planner=planner, plan=plan)
+                    executor=executor, planner=planner, plan=plan,
+                    observe_held_bread_pose=observe_held_bread_pose)
                 report["status"] = "executed"
             except BaseException as exc:
                 report["status"] = "execution_failed"
@@ -245,6 +317,18 @@ def main(argv: list[str] | None = None) -> int:
         "--robot-config", type=Path,
         default=(Path(os.environ["PRECISION_ROBOT_CONFIG"])
                  if os.environ.get("PRECISION_ROBOT_CONFIG") else None))
+    parser.add_argument(
+        "--online-preplacement-correction", action="store_true",
+        help=(
+            "Reobserve held bread with four views at preplacement, correct "
+            "full SE(3), then plan the holder-axis descent."))
+    parser.add_argument(
+        "--remote-runtime-root", type=Path,
+        default=Path(
+            "/home/capture4/hyunsu/bread_transfer_runtime_20261217"))
+    parser.add_argument(
+        "--init-ports", nargs=3, type=int, default=(15106, 15107, 16993),
+        metavar=("MASK", "POSE", "CMD"))
     args = parser.parse_args(argv)
     result = run_bread_transfer(
         scene_poses=args.scene_poses,
@@ -255,7 +339,10 @@ def main(argv: list[str] | None = None) -> int:
         execute=args.execute,
         read_live_start=args.read_live_start,
         motion_confirmation=args.motion_confirmation,
-        robot_config=args.robot_config)
+        robot_config=args.robot_config,
+        online_preplacement_correction=args.online_preplacement_correction,
+        remote_runtime_root=args.remote_runtime_root,
+        init_ports=tuple(args.init_ports))
     print(json.dumps({
         "status": result["status"],
         "run": str(Path(args.output_dir).expanduser().resolve() / "run.json"),

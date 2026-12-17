@@ -93,9 +93,14 @@ unconstrained full SE(3) objects:
    holder collision meshes.
 6. The held bread is extracted along the measured source-holder outward axis.
 7. Its target pose is composed in the independently measured target-holder
-   frame. The hand moves to a preplacement pose 30 mm from the seated pose.
-8. Placement descends along the measured target-holder slot axis, releases,
-   retreats on that axis, and returns to clear view.
+   frame. The hand moves to the closest CAD-clear preplacement pose, 30 mm
+   from the seated pose for the current holder.
+8. In online-correction mode, all four views remeasure the held bread there.
+   The measured bread-to-hand relation maps the full target bread pose to a
+   corrected hand pose, jointly correcting translation and orientation.
+9. Placement is replanned from that corrected state, descends along the
+   measured target-holder slot axis, releases, retreats on that axis, and
+   returns to clear view.
 
 No table normal, upright assumption, world-Z stroke, or support-plane pose
 constraint is used in these calculations. The two holder instances share one
@@ -154,7 +159,7 @@ output directory:
 
 ```bash
 EXEC=/home/hyunsu/precision_insertion_project/runs/bread-transfer/execute_$STAMP
-demo/bread-transfer/run_local.sh   --scene-poses "$SCENE/scene_poses.json"   --asset-root "$ASSETS"   --output-dir "$EXEC"   --execute   --motion-confirmation MOVE_BREAD   --robot-config "$PRECISION_ROBOT_CONFIG"
+demo/bread-transfer/run_local.sh   --scene-poses "$SCENE/scene_poses.json"   --asset-root "$ASSETS"   --output-dir "$EXEC"   --execute   --online-preplacement-correction   --motion-confirmation MOVE_BREAD   --robot-config "$PRECISION_ROBOT_CONFIG"
 ```
 
 All runtime inputs and outputs above are local SSD paths. NAS publication is a
@@ -179,5 +184,6 @@ Geometry, full-SE(3) target construction, fixed-grasp planning, source/target
 axis strokes, and runtime entry points are covered by tests. The seated
 bread-to-holder transform is CAD-derived and must be confirmed from the first
 live pose overlay and plan-only result before the first physical execution.
-Actual holder contact, grasp compliance, and physical task success are not
-claimed until that execution is observed.
+The online correction path is connected but is not claimed successful until
+its held-bread observation, corrected motion, holder contact, grasp compliance,
+and final physical placement are observed in a complete execution.
