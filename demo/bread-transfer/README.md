@@ -133,18 +133,16 @@ SCENE=/home/hyunsu/precision_insertion_project/runs/bread-transfer/scene_$STAMP
   --init-ports 15106 15107 16993
 ```
 
-Inspect the saved `bread/` and `target_holder/` source,
-mask, SAM-overlay, CAD-overlay images, and `scene_poses.json`. The scene record
-also freezes SHA-256 hashes for intrinsics, camera extrinsics, and Franka C2R.
-Bread and independently visible target-holder translations are initialized by
+Inspect the saved `bread/`, `source_holder/`, and `target_holder/`
+source, mask, SAM-overlay, CAD-overlay images, and `scene_poses.json`. The
+scene record also freezes SHA-256 hashes for intrinsics, camera extrinsics, and
+Franka C2R. All three translations are initialized independently by robustly
 triangulating their admitted mask-centroid rays while retaining FoundPose
 rotation candidates; refinement remains a joint multi-view CAD silhouette fit.
-Because the occupied source holder is occluded, it is not directly segmented
-or fitted; its planning pose is composed from the measured bread pose and the
-CAD seated transform. No table
-normal or upright constraint is introduced. Only a scene with
-`planning_ready: true` can enter preflight. Then preflight from the live robot
-state without motion:
+The source-holder pose is never composed from the bread pose: their measured
+relative transform is saved only as a lean/seating diagnostic. No table normal
+or upright constraint is introduced. Only a scene with `planning_ready: true`
+can enter preflight. Then preflight from the live robot state without motion:
 
 ```bash
 PLAN=/home/hyunsu/precision_insertion_project/runs/bread-transfer/plan_$STAMP

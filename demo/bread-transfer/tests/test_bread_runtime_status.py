@@ -34,7 +34,16 @@ def test_runtime_prompts_are_role_specific_object_only():
     assert len(set(prompts.values())) == 3
     assert prompts["bread"] == "slice of bread"
     assert prompts["source_holder"] == (
-        "white plastic holder directly touching the bread slice")
+        "white plastic bread holder directly touching and surrounding the "
+        "bread slice; holder only, exclude the bread")
     assert prompts["target_holder"] == (
-        "empty white plastic holder not touching the bread slice")
+        "empty white plastic bread holder separated from the bread slice; "
+        "holder only")
     assert all("board" not in prompt.lower() for prompt in prompts.values())
+
+
+def test_scene_capture_measures_bread_and_both_holders_independently():
+    import capture_bread_scene
+
+    assert capture_bread_scene._MEASURED_ROLES == (
+        "bread", "source_holder", "target_holder")

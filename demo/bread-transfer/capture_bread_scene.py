@@ -31,7 +31,7 @@ from precision_insertion.session_launch import (
 
 
 _ROLES = ("bread", "source_holder", "target_holder")
-_MEASURED_ROLES = ("bread", "target_holder")
+_MEASURED_ROLES = _ROLES
 
 
 def _sha256(path: Path) -> str:
@@ -193,39 +193,27 @@ def capture_bread_scene(
                 record["objects"][role] = row
                 _atomic_json(output / "scene_poses.json", record)
 
-    # The occupied source holder is intentionally not segmented or fitted:
-    # bread occludes the geometry that would determine a reliable holder pose.
-    # Its full-SE(3) pose follows from the measured bread pose and the CAD
-    # seated relation, with no table-normal or upright constraint.
-    source_item = objects["source_holder"]
-    source_mesh, source_foundpose = _object_paths(
-        asset_root=asset_root, foundpose_root=foundpose_root,
-        object_name=source_item["object_name"])
+    # Keep bread and source-holder poses independent.  A bread slice can lean
+    # in the source slot, so composing the source pose from a nominal seated
+    # bread relation would rotate the extraction axis with the bread.  The
+    # relative transform below is diagnostic evidence of the actual lean; it
+    # is never used as a table/upright constraint.
     robot_from_bread = np.asarray(
         record["objects"]["bread"]["pose_robot"], dtype=np.float64)
-    robot_from_source_holder = (
-        robot_from_bread @ np.linalg.inv(holder_from_bread_seated))
-    world_from_source_holder = launch.c2r @ robot_from_source_holder
-    record["objects"]["source_holder"] = {
-        "role": "source_holder",
-        "object_name": source_item["object_name"],
-        "pose_world": world_from_source_holder.tolist(),
-        "pose_robot": robot_from_source_holder.tolist(),
-        "pose_source": (
-            "measured_bread_pose_composed_with_cad_seated_transform"),
-        "pose_policy": (
-            "full_se3_derived_from_measured_bread_without_table_constraint"),
-        "pose_initialization": "cad_seated_relation",
-        "accepted_camera_ids": [],
-        "selected_camera_id": None,
-        "per_view_iou": {},
-        "direct_observation": None,
-        "raw_mesh": str(source_mesh),
-        "raw_mesh_sha256": _sha256(source_mesh),
-        "foundpose_root": str(source_foundpose),
-        "note": (
-            "occupied source holder excluded from direct perception; pose "
-            "derived from measured bread and the calibrated CAD relation"),
+    robot_from_source_holder = np.asarray(
+        record["objects"]["source_holder"]["pose_robot"], dtype=np.float64)
+    holder_from_bread_observed = (
+        np.linalg.inv(robot_from_source_holder) @ robot_from_bread)
+    delta = holder_from_bread_observed @ np.linalg.inv(holder_from_bread_seated)
+    cosine = np.clip((np.trace(delta[:3, :3]) - 1.0) / 2.0, -1.0, 1.0)
+    record["source_seating_diagnostic"] = {
+        "policy": "independent_full_se3_measurements_no_constraint",
+        "holder_from_bread_observed": holder_from_bread_observed.tolist(),
+        "holder_from_bread_nominal": holder_from_bread_seated.tolist(),
+        "nominal_translation_error_m": delta[:3, 3].tolist(),
+        "nominal_rotation_error_deg": float(
+            np.degrees(np.arccos(cosine))),
+        "used_for_source_holder_pose": False,
     }
     _atomic_json(output / "scene_poses.json", record)
 
@@ -238,7 +226,7 @@ def capture_bread_scene(
                 "accepted_camera_ids"],
             "per_view_iou": record["objects"][role]["per_view_iou"],
         }
-        for role in ("bread", "target_holder")
+        for role in _MEASURED_ROLES
     }
     record["planning_ready"] = True
     record["planning_blockers"] = []

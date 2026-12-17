@@ -3,8 +3,9 @@
 
 Planning is the default. Robot motion requires both --execute and the explicit
 MOVE_BREAD confirmation token. All trajectories are preflighted before the
-first command. The source extraction follows the CAD-derived source-holder
-axis, while placement follows the independently measured target-holder axis;
+first command. The source extraction follows the local CAD axis of the
+independently measured source-holder pose, while placement follows the
+independently measured target-holder axis;
 neither stroke is tied to robot/world Z.
 """
 

@@ -57,6 +57,8 @@ class RigidObjectPose:
             "evidence_dir": (None if self.evidence_dir is None else
                              str(self.evidence_dir)),
             "pose_initialization": self.pose_initialization,
+            "direct_observation": True,
+            "pose_source": "multiview_cad_refinement",
             "pose_policy": (
                 "full_se3_multiview_cad_no_table_normal_constraint"),
         }
@@ -222,7 +224,7 @@ def reanchor_candidates_from_mask_centroids(
         "rotation_source": "per_view_foundpose",
         "table_or_support_constraint": False,
         "failure_gate": False,
-        "instance_association": "pair_seeded_cauchy_irls_all_views",
+        "instance_association": "pair_seeded_n_minus_one_consensus_soft_outlier",
         "camera_ids": [serial for serial, _origin, _direction in rays],
         "seed_pair_camera_ids": [rays[index][0] for index in seed_pair],
         "triangulated_silhouette_centroid_world_m": center_world.tolist(),

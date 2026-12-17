@@ -7,11 +7,11 @@
     },
     "source_holder": {
       "object_name": "bread_slice_stand_v1",
-      "sam_prompt": "white plastic holder directly touching the bread slice"
+      "sam_prompt": "white plastic bread holder directly touching and surrounding the bread slice; holder only, exclude the bread"
     },
     "target_holder": {
       "object_name": "bread_slice_stand_v1",
-      "sam_prompt": "empty white plastic holder not touching the bread slice"
+      "sam_prompt": "empty white plastic bread holder separated from the bread slice; holder only"
     }
   },
   "pose_policy": "autodex_multiview_full_se3",
