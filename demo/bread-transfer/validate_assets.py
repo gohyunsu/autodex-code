@@ -53,6 +53,26 @@ def validate(root: Path) -> dict:
         {"name": "bread_positive_volume", "pass": bool(bread_mesh.volume > 0)},
         {"name": "holder_positive_volume", "pass": bool(holder_mesh.volume > 0)},
     ])
+    holder_base_center = np.array([
+        *np.mean(holder_mesh.bounds[:, :2], axis=0), holder_mesh.bounds[0, 2],
+    ])
+    checks.append({
+        "name": "holder_object_origin_is_base_center",
+        "pass": bool(np.linalg.norm(holder_base_center) <= 1e-9),
+        "derived_base_center_m": holder_base_center.tolist(),
+    })
+    seated = np.asarray(task["holder_from_bread_seated"], dtype=np.float64)
+    checks.append({
+        "name": "seated_bread_is_centered_in_holder_xy",
+        "pass": bool(np.linalg.norm(seated[:2, 3]) <= 1e-12),
+        "seated_translation_m": seated[:3, 3].tolist(),
+    })
+    checks.append({
+        "name": "holder_frame_origin_is_documented",
+        "pass": task.get("holder_frame", {}).get("origin")
+        == "center of the support footprint on the base plane",
+    })
+
     checks.append(_close(
         "bread_mesh_thickness_matches_task",
         float(bread_mesh.extents[1]), float(task["bread_thickness_m"]), 1e-8))

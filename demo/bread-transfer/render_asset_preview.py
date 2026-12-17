@@ -49,40 +49,40 @@ def main() -> int:
     holder_id = "bread_slice_stand_v1"
     bread_path = root / "object_processing" / bread_id / "processed_data/mesh/simplified.obj"
     holder_path = root / "object_processing" / holder_id / "processed_data/mesh/simplified.obj"
-    bread = _mesh(bread_path, (0.35, 0.78, 0.10, 1.0), 0.65)
-    holder = _mesh(holder_path, (0.86, 0.88, 0.92, 1.0), 0.48)
+    bread = _mesh(bread_path, (0.56, 0.30, 0.10, 1.0), 0.94)
+    holder = _mesh(holder_path, (0.46, 0.49, 0.54, 1.0), 0.90)
 
     scene = pyrender.Scene(
-        bg_color=np.array([8, 12, 19, 255], dtype=np.uint8),
-        ambient_light=np.array([0.035, 0.040, 0.055]))
+        bg_color=np.array([15, 17, 20, 255], dtype=np.uint8),
+        ambient_light=np.array([0.024, 0.023, 0.022]))
     left_holder = np.eye(4)
-    left_holder[:3, 3] = [-0.15, 0.0, 0.012]
+    left_holder[:3, 3] = [-0.125, 0.0, 0.009]
     right_holder = np.eye(4)
-    right_holder[:3, 3] = [0.10, 0.0, 0.012]
+    right_holder[:3, 3] = [0.125, 0.0, 0.009]
     scene.add(holder, pose=left_holder)
     scene.add(holder, pose=right_holder)
 
     seated = left_holder.copy()
-    seated[:3, 3] += [0.025, 0.0, 0.005]
+    seated[:3, 3] += [0.0, 0.0, 0.005]
     scene.add(bread, pose=seated)
 
     table = trimesh.creation.box(extents=(0.46, 0.32, 0.018))
     table.apply_translation((0.0, 0.0, 0.0))
     table_material = pyrender.MetallicRoughnessMaterial(
-        baseColorFactor=(0.12, 0.15, 0.20, 1.0),
-        metallicFactor=0.04, roughnessFactor=0.88)
+        baseColorFactor=(0.15, 0.14, 0.13, 1.0),
+        metallicFactor=0.01, roughnessFactor=0.94)
     scene.add(pyrender.Mesh.from_trimesh(
         table, material=table_material, smooth=False))
 
     camera = pyrender.PerspectiveCamera(yfov=np.deg2rad(43.0), aspectRatio=args.width / args.height)
     scene.add(camera, pose=_camera_pose((0.34, -0.50, 0.30), (-0.015, 0.0, 0.065)))
-    key = pyrender.DirectionalLight(color=np.ones(3), intensity=1.25)
+    key = pyrender.DirectionalLight(color=np.array([1.0, 0.94, 0.86]), intensity=0.34)
     scene.add(key, pose=_camera_pose((0.10, -0.20, 0.55), (0.0, 0.0, 0.05)))
-    fill = pyrender.PointLight(color=np.array([0.70, 0.82, 1.0]), intensity=2.8)
+    fill = pyrender.PointLight(color=np.array([0.78, 0.86, 1.0]), intensity=0.16)
     fill_pose = np.eye(4)
     fill_pose[:3, 3] = [-0.25, -0.12, 0.22]
     scene.add(fill, pose=fill_pose)
-    rim = pyrender.PointLight(color=np.array([1.0, 0.68, 0.40]), intensity=1.8)
+    rim = pyrender.PointLight(color=np.array([1.0, 0.76, 0.56]), intensity=0.10)
     rim_pose = np.eye(4)
     rim_pose[:3, 3] = [0.26, 0.18, 0.24]
     scene.add(rim, pose=rim_pose)

@@ -11,7 +11,8 @@ grasp or transfer trajectory.
 - Bread thickness: Capture4 Fast-FoundationStereo on the near-parallel front
   pair. The latest extrinsic requires the automatic order
   `25322642 -> 25305462`; the legacy order produces invalid disparity.
-- Holder: the supplied metric STL, preserved as exact concave static collision.
+- Holder: the supplied metric STL, rebased to the center of its support
+  footprint on the base plane, and preserved as exact concave static collision.
 - Bread collision: a convex collision proxy of the reconstructed watertight
   prism.
 

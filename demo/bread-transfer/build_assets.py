@@ -324,6 +324,13 @@ def build(args: argparse.Namespace) -> dict:
     holder.fix_normals(multibody=True)
     if not holder.is_watertight:
         raise RuntimeError("holder STL is not watertight")
+    # Use the center of the holder support footprint as the object-frame
+    # origin. This makes measured translations and rotations directly describe
+    # the fixture center rather than one end of the source STL.
+    holder_source_base_center = np.array([
+        *np.mean(holder.bounds[:, :2], axis=0), holder.bounds[0, 2],
+    ])
+    holder.apply_translation(-holder_source_base_center)
 
     output = args.output_root.resolve()
     if output.exists() and any(output.iterdir()):
@@ -343,7 +350,7 @@ def build(args: argparse.Namespace) -> dict:
 
     slot_clear_width_m = 0.024
     seated = np.eye(4)
-    seated[:3, 3] = [0.025, 0.0, 0.005]
+    seated[:3, 3] = [0.0, 0.0, 0.005]
     task = {
         "schema_version": 1,
         "units": "m",
@@ -355,6 +362,7 @@ def build(args: argparse.Namespace) -> dict:
             "z": "height from flat bottom to crown",
         },
         "holder_frame": {
+            "origin": "center of the support footprint on the base plane",
             "x": "50 mm trough length",
             "y": "slot-width direction",
             "z": "up / placement direction",
@@ -401,6 +409,8 @@ def build(args: argparse.Namespace) -> dict:
         "holder_mesh": {
             "source": str(args.holder_stl),
             "source_sha256": _sha256(args.holder_stl),
+            "source_base_center_m": holder_source_base_center.tolist(),
+            "object_from_source_translation_m": (-holder_source_base_center).tolist(),
             "vertices": int(len(holder.vertices)),
             "faces": int(len(holder.faces)),
             "watertight": bool(holder.is_watertight),

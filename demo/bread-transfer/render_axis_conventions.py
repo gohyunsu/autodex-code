@@ -143,7 +143,7 @@ def build_assets(runtime_root: Path) -> list[AssetView]:
             object_root / "bread_slice_stand_v1/processed_data/mesh/simplified.obj",
             "X: trough length   Y: slot width   Z: upward placement direction",
             "symmetry: none",
-            "one end of the holder centerline on its base plane",
+            "center of the holder support footprint on its base plane",
             "#b8c4cf",
             elev=24,
             azim=-55,
